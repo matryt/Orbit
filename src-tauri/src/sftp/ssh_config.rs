@@ -14,7 +14,7 @@ use std::path::Path;
 use crate::error::AppError;
 use crate::models::{BastionConfig, ConnectionProfile, SshConfigImportResult};
 use crate::sftp::agent;
-use crate::sftp::host_key::validate_ssh_host;
+use crate::sftp::host_key::{validate_ssh_host, validate_ssh_username};
 
 /// Raw directive values extracted for a block.
 #[derive(Debug, Clone, Default)]
@@ -330,6 +330,16 @@ pub fn parse_ssh_config(
         }
 
         let user_val = merged.user.or_else(|| local_user.clone());
+        if let Some(err) = user_val
+            .as_deref()
+            .and_then(|u| validate_ssh_username(u).err())
+        {
+            warnings.push(format!(
+                "Hôte '{}' ignoré car le nom d'utilisateur est invalide : {}",
+                alias, err
+            ));
+            continue;
+        }
         let port_val = merged.port.unwrap_or(22);
 
         let (primary_key, dropped_keys) = if !all_identity_files.is_empty() {
@@ -453,13 +463,22 @@ pub fn parse_ssh_config(
 
             if let Some(&first_hop) = hops.first() {
                 let (jump_user, jump_host, jump_port) = parse_jump_target(first_hop);
+                let jump_user_err = jump_user
+                    .as_deref()
+                    .and_then(|u| validate_ssh_username(u).err());
 
                 // Look up matching bastion by host or full alias
                 let matching_idx = alias_to_profile_idx
                     .get(&first_hop.to_lowercase())
                     .or_else(|| alias_to_profile_idx.get(&jump_host.to_lowercase()));
 
-                if let Some(&b_idx) = matching_idx {
+                if let Some(err) = jump_user_err {
+                    // The profile is kept, only its bastion is dropped.
+                    warnings.push(format!(
+                        "Le bastion ProxyJump '{}' pour '{}' est ignoré : {}",
+                        first_hop, profile.name, err
+                    ));
+                } else if let Some(&b_idx) = matching_idx {
                     let b_prof = &base_profiles[b_idx];
                     profile.bastion = Some(BastionConfig {
                         enabled: true,
@@ -848,6 +867,29 @@ Host bad-chars
         assert!(res.warnings[0].contains("bad-injection"));
         assert!(res.warnings[0].contains("bad;host/injection"));
         assert!(res.warnings[1].contains("bad[host]"));
+    }
+
+    #[test]
+    fn test_parse_ssh_config_rejects_option_injection() {
+        let config = r#"
+Host dash-host
+    HostName -oProxyCommand=calc
+
+Host dash-user
+    HostName 10.0.0.2
+    User -oProxyCommand=calc
+
+Host dash-jump
+    HostName 10.0.0.3
+    User deploy
+    ProxyJump -oProxyCommand=calc@jump.corp
+"#;
+        let res = parse_ssh_config(config, &[], None);
+        // The target-level injections drop the host; the jump-level one only drops the bastion.
+        assert_eq!(res.profiles.len(), 1);
+        assert_eq!(res.profiles[0].name, "dash-jump");
+        assert!(res.profiles[0].bastion.is_none());
+        assert_eq!(res.warnings.len(), 3, "{:?}", res.warnings);
     }
 
     #[test]

@@ -21,7 +21,8 @@ use crate::models::{
 use crate::provider::StorageProvider;
 use crate::sftp::agent;
 use crate::sftp::host_key::{
-    HostKeyPromptHandler, HostKeyPromptManager, replace_known_hosts_entry_atomic, validate_ssh_host,
+    HostCertCheck, HostKeyPromptHandler, HostKeyPromptManager, check_host_certificate,
+    is_key_revoked, replace_known_hosts_entry_atomic, validate_ssh_host, validate_ssh_username,
 };
 use crate::transfer::{
     TransferHandle, create_partial_download_file, finalize_partial_download, partial_download_path,
@@ -58,72 +59,11 @@ enum AgentAuthOutcome {
 static KNOWN_HOSTS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Vérifie si un certificat OpenSSH est validé par une autorité @cert-authority déclarée dans ~/.ssh/known_hosts.
-pub fn check_cert_authority(
-    host: &str,
-    port: u16,
-    cert: &russh::keys::ssh_key::Certificate,
-) -> Result<bool, russh::keys::Error> {
-    let known_hosts_path = match dirs::home_dir() {
-        Some(h) => h.join(".ssh").join("known_hosts"),
-        None => return Ok(false),
-    };
-
-    let f = match std::fs::File::open(&known_hosts_path) {
-        Ok(f) => f,
-        Err(_) => return Ok(false),
-    };
-
-    use std::io::BufRead;
-    let reader = std::io::BufReader::new(f);
-    let ca_key_data = cert.signature_key();
-
-    let host_port = if port == 22 {
-        host.to_string()
-    } else {
-        format!("[{host}]:{port}")
-    };
-
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => continue,
-        };
-        let trimmed = line.trim();
-        if !trimmed.starts_with("@cert-authority") {
-            continue;
-        }
-
-        // Format OpenSSH : @cert-authority <patterns> <key-type> <base64-key> [comment]
-        let parts: Vec<&str> = trimmed.split_whitespace().collect();
-        if parts.len() < 4 {
-            continue;
-        }
-
-        let patterns = parts[1];
-        let ca_base64 = parts[3];
-
-        let host_matches = patterns.split(',').any(|pattern| {
-            if pattern == "*" || pattern == host || pattern == host_port {
-                true
-            } else if let Some(suffix) = pattern.strip_prefix("*.") {
-                host.ends_with(suffix) && host.len() > suffix.len()
-            } else {
-                false
-            }
-        });
-
-        if !host_matches {
-            continue;
-        }
-
-        if let Ok(ca_pubkey) = russh::keys::parse_public_key_base64(ca_base64) {
-            if ca_pubkey.key_data() == ca_key_data {
-                return Ok(true);
-            }
-        }
-    }
-
-    Ok(false)
+/// Reads `~/.ssh/known_hosts`; a missing or unreadable file reads as empty.
+fn read_known_hosts() -> String {
+    dirs::home_dir()
+        .and_then(|h| std::fs::read_to_string(h.join(".ssh").join("known_hosts")).ok())
+        .unwrap_or_default()
 }
 
 struct PromptGuard<'a>(&'a AtomicBool);
@@ -216,59 +156,43 @@ impl Handler for SshHandler {
         let port = self.port;
         let key_status = Arc::clone(&self.key_status);
 
-        // Si le serveur présente un certificat OpenSSH, valider la signature, les dates et @cert-authority
+        // Markers (@cert-authority, @revoked) are read once, outside the async runtime.
+        let known_hosts = tokio::task::spawn_blocking(read_known_hosts)
+            .await
+            .unwrap_or_default();
+
+        // An OpenSSH certificate: signature, host type, validity, principals, revocation, CA.
         let pubkey = match server_public_key {
             PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
             PublicKeyOrCertificate::Certificate(cert) => {
-                if let Err(e) = cert.verify_signature() {
-                    let mut status = key_status.lock().await;
-                    *status = Some(HostKeyStatus::CheckFailed(format!(
-                        "Signature du certificat d'hôte invalide : {e}"
-                    )));
-                    return Ok(false);
+                let now_ts = Utc::now().timestamp().max(0) as u64;
+                match check_host_certificate(cert, &host, port, &known_hosts, now_ts) {
+                    HostCertCheck::Trusted => {
+                        let mut status = key_status.lock().await;
+                        *status = Some(HostKeyStatus::Verified);
+                        return Ok(true);
+                    }
+                    HostCertCheck::Invalid(reason) => {
+                        let mut status = key_status.lock().await;
+                        *status = Some(HostKeyStatus::CheckFailed(reason));
+                        return Ok(false);
+                    }
+                    // No trusted CA: the certified key is checked like a plain host key.
+                    HostCertCheck::UnknownAuthority => {
+                        russh::keys::ssh_key::PublicKey::from(cert.public_key().clone())
+                    }
                 }
-
-                let now_ts = Utc::now().timestamp() as u64;
-                if now_ts < cert.valid_after() || now_ts >= cert.valid_before() {
-                    let mut status = key_status.lock().await;
-                    *status = Some(HostKeyStatus::CheckFailed(format!(
-                        "Certificat d'hôte SSH expiré ou pas encore valide (validité: {} - {})",
-                        cert.valid_after(),
-                        cert.valid_before()
-                    )));
-                    return Ok(false);
-                }
-
-                let principals = cert.valid_principals();
-                if !principals.is_empty()
-                    && !principals
-                        .iter()
-                        .any(|p| p == &host || (p.starts_with("*.") && host.ends_with(&p[1..])))
-                {
-                    let mut status = key_status.lock().await;
-                    *status = Some(HostKeyStatus::CheckFailed(format!(
-                        "Le certificat d'hôte n'est pas valide pour {host} (principaux autorisés: {principals:?})"
-                    )));
-                    return Ok(false);
-                }
-
-                // Vérifier si une autorité de certification @cert-authority valide ce certificat
-                let cert_clone = cert.clone();
-                let host_clone = host.clone();
-                let ca_check = tokio::task::spawn_blocking(move || {
-                    check_cert_authority(&host_clone, port, &cert_clone)
-                })
-                .await;
-
-                if let Ok(Ok(true)) = ca_check {
-                    let mut status = key_status.lock().await;
-                    *status = Some(HostKeyStatus::Verified);
-                    return Ok(true);
-                }
-
-                russh::keys::ssh_key::PublicKey::from(cert.public_key().clone())
             }
         };
+
+        // A key listed under @revoked is refused even if it is also in known_hosts.
+        if is_key_revoked(&known_hosts, &host, port, pubkey.key_data()) {
+            let mut status = key_status.lock().await;
+            *status = Some(HostKeyStatus::CheckFailed(format!(
+                "La clé d'hôte de {host} est révoquée dans known_hosts (@revoked)."
+            )));
+            return Ok(false);
+        }
 
         // Sérialisation des opérations known_hosts pour la vérification (verrou relâché immédiatement après)
         let check_res = {
@@ -1295,6 +1219,18 @@ impl SftpProvider {
         ] {
             if let Some(host) = host {
                 if let Err(err) = validate_ssh_host(host) {
+                    logs.push(format!("[{}] ❌ [{label}] {err}", now()));
+                    return Err((err, logs));
+                }
+            }
+        }
+        let bastion_user = bastion_opt.as_ref().and_then(|b| b.username.as_deref());
+        for (label, user) in [
+            ("Serveur Cible", Some(config.username.as_str())),
+            ("Bastion SSH", bastion_user),
+        ] {
+            if let Some(user) = user {
+                if let Err(err) = validate_ssh_username(user) {
                     logs.push(format!("[{}] ❌ [{label}] {err}", now()));
                     return Err((err, logs));
                 }
@@ -2369,7 +2305,7 @@ impl StorageProvider for SftpProvider {
             .await
             .map_err(|e| AppError::Sftp(format!("Failed to open file {path}: {e}")))?;
 
-        let mut buffer = vec![0u8; max_bytes];
+        let mut buffer = vec![0u8; crate::provider::clamp_preview_len(max_bytes)];
         let bytes_read = file
             .read(&mut buffer)
             .await
@@ -2626,14 +2562,7 @@ impl StorageProvider for SftpProvider {
 
         if recursive {
             let entries = self.walk(path).await?;
-            let mut sorted_entries = entries;
-            sorted_entries.sort_by_key(|a| std::cmp::Reverse(a.relative_path.len()));
-
-            for entry in sorted_entries {
-                if entry.is_symlink {
-                    continue;
-                }
-                let child_path = crate::walk::join_remote(path, &entry.relative_path);
+            for child_path in crate::walk::recursive_attribute_targets(path, &entries) {
                 validate_path_safety(&child_path)?;
 
                 let mut child_attrs = russh_sftp::protocol::FileAttributes::empty();

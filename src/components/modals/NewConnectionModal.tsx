@@ -90,6 +90,13 @@ export const NewConnectionModal: React.FC = () => {
   // Network accordion toggle
   const [showNetworkSettings, setShowNetworkSettings] = useState(false);
 
+  // Secrets already in the OS keyring. They are never loaded into the webview: an empty field
+  // keeps the stored value, typing a new one replaces it.
+  const [storedSecret, setStoredSecret] = useState(false);
+  const [storedBastionSecret, setStoredBastionSecret] = useState(false);
+  const [storedProxySecret, setStoredProxySecret] = useState(false);
+  const STORED_SECRET_PLACEHOLDER = 'Enregistré dans le trousseau (laisser vide pour conserver)';
+
   const otherSftpProfiles = profiles.filter((p) => p.type === 'sftp' && p.id !== editingProfile?.id);
   const effectiveBastionMode = otherSftpProfiles.length > 0 ? bastionMode : 'custom';
 
@@ -123,13 +130,17 @@ export const NewConnectionModal: React.FC = () => {
       setAgentKeyPath(profileAuth === 'agent' ? editingProfile.keyPath || '' : '');
       setAgentSocket(editingProfile.agentSocket || '');
       setUseSudo(Boolean(editingProfile.useSudo));
-      storageApi.getSecret(editingProfile.id).then((sec) => {
-        if (!cancelled && sec) {
-          if (editingProfile.type === 's3') setSecretKey(sec);
-          else if (editingProfile.authType === 'password') setPassword(sec);
-          else if (editingProfile.authType !== 'agent') setPassphrase(sec);
-        }
-      });
+      setSecretKey('');
+      setPassword('');
+      setPassphrase('');
+      setStoredSecret(false);
+      setStoredBastionSecret(false);
+      setStoredProxySecret(false);
+      if (editingProfile.type === 's3' || editingProfile.authType !== 'agent') {
+        storageApi.hasSecret(editingProfile.id).then((has) => {
+          if (!cancelled) setStoredSecret(has);
+        });
+      }
 
       if (editingProfile.bastion?.enabled) {
         setBastionEnabled(true);
@@ -150,12 +161,13 @@ export const NewConnectionModal: React.FC = () => {
           setBastionAgentSocket(bastionAuth === 'agent' ? editingProfile.bastion.agentSocket || '' : '');
         }
         setShowNetworkSettings(true);
-        storageApi.getSecret(`${editingProfile.id}:bastion`).then((sec) => {
-          if (!cancelled && sec) {
-            if (editingProfile.bastion?.authType === 'password') setBastionPassword(sec);
-            else if (editingProfile.bastion?.authType !== 'agent') setBastionPassphrase(sec);
-          }
-        });
+        setBastionPassword('');
+        setBastionPassphrase('');
+        if (!editingProfile.bastion.profileId && editingProfile.bastion.authType !== 'agent') {
+          storageApi.hasSecret(`${editingProfile.id}:bastion`).then((has) => {
+            if (!cancelled) setStoredBastionSecret(has);
+          });
+        }
       } else {
         setBastionEnabled(false);
         setBastionMode('profile');
@@ -178,8 +190,9 @@ export const NewConnectionModal: React.FC = () => {
         setProxyPort(editingProfile.proxy.port || (editingProfile.proxy.proxyType === 'http' ? 8080 : 1080));
         setProxyUsername(editingProfile.proxy.username || '');
         setShowNetworkSettings(true);
-        storageApi.getSecret(`${editingProfile.id}:proxy`).then((sec) => {
-          if (!cancelled && sec) setProxyPassword(sec);
+        setProxyPassword('');
+        storageApi.hasSecret(`${editingProfile.id}:proxy`).then((has) => {
+          if (!cancelled) setStoredProxySecret(has);
         });
       } else {
         setProxyEnabled(false);
@@ -225,6 +238,9 @@ export const NewConnectionModal: React.FC = () => {
       setProxyPort(1080);
       setProxyUsername('');
       setProxyPassword('');
+      setStoredSecret(false);
+      setStoredBastionSecret(false);
+      setStoredProxySecret(false);
       setShowNetworkSettings(false);
       setTestResult(null);
       setIsTesting(false);
@@ -450,7 +466,8 @@ export const NewConnectionModal: React.FC = () => {
           port: resolvePort(port, 22),
           username: username.trim(),
           auth_type: authType,
-          password: authType === 'password' ? password.trim() : undefined,
+          // Empty: the backend falls back to the secret stored for this profile.
+          password: authType === 'password' ? password.trim() || undefined : undefined,
           key_path: effectiveKeyPath(),
           passphrase: authType === 'key' ? passphrase.trim() || undefined : undefined,
           agent_socket: effectiveAgentSocket(),
@@ -551,6 +568,15 @@ export const NewConnectionModal: React.FC = () => {
               : bastionAuthType === 'key'
                 ? bastionPassphrase.trim()
                 : '';
+          // Empty field with the same auth type: keep the secret already in the keyring.
+          if (
+            bastionSecretToSave === '' &&
+            storedBastionSecret &&
+            bastionAuthType !== 'agent' &&
+            bastionAuthType === (editingProfile?.bastion?.authType || 'key')
+          ) {
+            bastionSecretToSave = undefined;
+          }
         }
       } else {
         bastionSecretToSave = '';
@@ -569,6 +595,7 @@ export const NewConnectionModal: React.FC = () => {
           username: proxyUsername.trim() || undefined,
         };
         proxySecretToSave = proxyPassword.trim();
+        if (proxySecretToSave === '' && storedProxySecret) proxySecretToSave = undefined;
       } else {
         proxySecretToSave = '';
       }
@@ -818,7 +845,7 @@ export const NewConnectionModal: React.FC = () => {
                   spellCheck={false}
                   value={secretKey}
                   onChange={(e) => setSecretKey(e.target.value)}
-                  placeholder="••••••••••••••••••••••••••••••"
+                  placeholder={storedSecret ? STORED_SECRET_PLACEHOLDER : '••••••••••••••••••••••••••••••'}
                   className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500/50 font-mono"
                 />
               </div>
@@ -1088,7 +1115,7 @@ export const NewConnectionModal: React.FC = () => {
                         setPassphrase(e.target.value);
                         setTestResult(null);
                       }}
-                      placeholder="Laisser vide si la clé n'a pas de passphrase"
+                      placeholder={storedSecret ? STORED_SECRET_PLACEHOLDER : "Laisser vide si la clé n'a pas de passphrase"}
                       className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
                     />
                   </div>
@@ -1107,7 +1134,7 @@ export const NewConnectionModal: React.FC = () => {
                   <div className="relative flex items-center">
                     <input
                       type={showPassword ? 'text' : 'password'}
-                      required
+                      required={!storedSecret}
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
@@ -1116,7 +1143,7 @@ export const NewConnectionModal: React.FC = () => {
                         setPassword(e.target.value);
                         setTestResult(null);
                       }}
-                      placeholder="••••••••••••••••••••••••••••••"
+                      placeholder={storedSecret ? STORED_SECRET_PLACEHOLDER : '••••••••••••••••••••••••••••••'}
                       className="w-full bg-surface-muted border border-border-subtle rounded-md pl-3 pr-9 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
                     />
                     <button
@@ -1376,7 +1403,7 @@ export const NewConnectionModal: React.FC = () => {
                                       type="password"
                                       value={bastionPassphrase}
                                       onChange={(e) => setBastionPassphrase(e.target.value)}
-                                      placeholder="Passphrase Bastion (si chiffrée)"
+                                      placeholder={storedBastionSecret ? STORED_SECRET_PLACEHOLDER : 'Passphrase Bastion (si chiffrée)'}
                                       className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-sky-500/50"
                                     />
                                   </div>
@@ -1386,7 +1413,7 @@ export const NewConnectionModal: React.FC = () => {
                                       type={showBastionPassword ? 'text' : 'password'}
                                       value={bastionPassword}
                                       onChange={(e) => setBastionPassword(e.target.value)}
-                                      placeholder="Mot de passe Bastion"
+                                      placeholder={storedBastionSecret ? STORED_SECRET_PLACEHOLDER : 'Mot de passe Bastion'}
                                       className="w-full bg-surface-muted border border-border-subtle rounded-md pl-2.5 pr-8 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-sky-500/50"
                                     />
                                     <button
@@ -1527,7 +1554,7 @@ export const NewConnectionModal: React.FC = () => {
                                     setProxyPassword(e.target.value);
                                     setTestResult(null);
                                   }}
-                                  placeholder="••••••••"
+                                  placeholder={storedProxySecret ? STORED_SECRET_PLACEHOLDER : '••••••••'}
                                   className="w-full bg-surface-muted border border-border-subtle rounded-md pl-2.5 pr-8 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-emerald-500/50"
                                 />
                                 <button

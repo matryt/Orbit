@@ -52,6 +52,34 @@ jobs:
       - name: TypeScript type-check and Vite build
         run: npm run build
 
+  # Tier 1: known vulnerabilities in dependencies (RustSec advisory DB and npm advisories)
+  dependency-audit:
+    name: Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Audit Rust dependencies
+        working-directory: src-tauri
+        run: cargo audit
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Audit npm dependencies (runtime, high and above)
+        run: npm audit --omit=dev --audit-level=high
+
   # Tier 2: Rust Lint (Clippy) & Unit Tests on Linux
   rust-lint:
     name: Rust Lint & Tests (Linux)
