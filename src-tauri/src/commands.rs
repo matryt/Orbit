@@ -8,7 +8,7 @@ use crate::error::AppError;
 use crate::keyring_service::KeyringService;
 use crate::local_edit::{LocalEditAction, LocalEditInfo, LocalEditManager};
 use crate::models::{
-    ConnectionProfile, ConnectionTestResult, FileEntry, HostKeyDecision, S3ConnectConfig,
+    ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, S3ConnectConfig,
     SftpConnectConfig, TransferProgress,
 };
 use crate::provider::StorageProvider;
@@ -380,6 +380,38 @@ pub async fn storage_rename(
 }
 
 #[tauri::command]
+pub async fn storage_create_file(
+    profile_id: Option<String>,
+    path: String,
+    state: State<'_, SessionManager>,
+) -> Result<(), AppError> {
+    let provider = state.get_provider(profile_id.as_deref()).await?;
+    provider.create_file(&path).await
+}
+
+#[tauri::command]
+pub async fn storage_copy(
+    profile_id: Option<String>,
+    src_path: String,
+    dst_path: String,
+    is_dir: bool,
+    state: State<'_, SessionManager>,
+) -> Result<(), AppError> {
+    let provider = state.get_provider(profile_id.as_deref()).await?;
+    provider.copy(&src_path, &dst_path, is_dir).await
+}
+
+#[tauri::command]
+pub async fn storage_dir_size(
+    profile_id: Option<String>,
+    path: String,
+    state: State<'_, SessionManager>,
+) -> Result<DirSize, AppError> {
+    let provider = state.get_provider(profile_id.as_deref()).await?;
+    provider.dir_size(&path).await
+}
+
+#[tauri::command]
 pub async fn storage_read_preview(
     profile_id: Option<String>,
     path: String,
@@ -591,6 +623,27 @@ pub async fn local_create_dir(path: String) -> Result<(), AppError> {
 #[tauri::command]
 pub async fn local_delete(path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::delete_local_item(&path))
+        .await
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn local_create_file(path: String) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || crate::local_fs::create_local_file(&path))
+        .await
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn local_copy(src_path: String, dst_path: String) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || crate::local_fs::copy_local_item(&src_path, &dst_path))
+        .await
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn local_dir_size(path: String) -> Result<DirSize, AppError> {
+    tokio::task::spawn_blocking(move || crate::walk::dir_size_local(std::path::Path::new(&path)))
         .await
         .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
 }

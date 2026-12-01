@@ -36,6 +36,43 @@ export function buildRenamePath(oldPath: string, newName: string): string | null
   return newPath === oldPath ? null : newPath;
 }
 
+/**
+ * Name for a copy of `name` that does not collide with `existingNames`:
+ * `report.pdf` → `report (copie).pdf`, then `report (copie 2).pdf`, ...
+ * Folders and dotfiles without a further extension keep the suffix at the end.
+ */
+export function buildCopyName(name: string, isDir: boolean, existingNames: Iterable<string>): string {
+  const taken = new Set(existingNames);
+  const dot = name.lastIndexOf('.');
+  const hasExt = !isDir && dot > 0 && dot < name.length - 1;
+  const stem = hasExt ? name.substring(0, dot) : name;
+  const ext = hasExt ? name.substring(dot) : '';
+  for (let i = 1; ; i++) {
+    const candidate = `${stem} (copie${i === 1 ? '' : ` ${i}`})${ext}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/**
+ * Joins an existing entry name to `parentPath` verbatim. Unlike `buildNewFolderPath`, the name
+ * is not trimmed: it comes from the storage, where leading/trailing spaces are significant.
+ */
+export function joinChildPath(parentPath: string, name: string): string | null {
+  if (!parentPath || !name || name === '.' || name === '..' || name.includes('/')) return null;
+  const separator = parentPath.includes('\\') && !parentPath.includes('/') ? '\\' : '/';
+  return parentPath.endsWith(separator) ? `${parentPath}${name}` : `${parentPath}${separator}${name}`;
+}
+
+/** Parent directory of a `/` or `\` separated path (`/` for top-level remote entries). */
+export function parentPath(path: string): string {
+  const lastIdx = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  if (lastIdx < 0) return path;
+  const parent = path.substring(0, lastIdx);
+  if (!parent) return path.startsWith('/') ? '/' : path;
+  if (parent.endsWith(':')) return `${parent}\\`;
+  return parent;
+}
+
 export function canOpenTerminal(profile?: { type?: string } | null): boolean {
   return Boolean(profile && profile.type === 'sftp');
 }

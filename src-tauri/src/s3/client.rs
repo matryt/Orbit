@@ -10,12 +10,20 @@ use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use tokio::io::AsyncWriteExt;
 
 use crate::error::AppError;
-use crate::models::{FileEntry, RemoteFingerprint, S3ConnectConfig};
+use crate::models::{DirSize, FileEntry, RemoteFingerprint, S3ConnectConfig};
 use crate::provider::StorageProvider;
 use crate::transfer::{
     TransferHandle, create_partial_download_file, finalize_partial_download, partial_download_path,
 };
-use crate::walk::{MAX_WALK_ENTRIES, WalkEntry, is_safe_relative_path, too_many_entries};
+use crate::walk::{
+    MAX_WALK_ENTRIES, WalkEntry, is_safe_relative_path, is_same_or_inside, too_many_entries,
+};
+
+/// Largest object copied with a single `CopyObject` call. S3 documents the limit as "5 GB";
+/// the decimal value stays below it whichever unit is meant. Bigger objects use a multipart copy.
+const MAX_SINGLE_COPY_BYTES: u64 = 5_000_000_000;
+/// Part size used by multipart copies (well within S3's 5 MiB..5 GiB and 10 000 parts limits).
+const MULTIPART_COPY_PART_BYTES: u64 = 512 * 1024 * 1024;
 
 pub struct S3Provider {
     client: Client,
@@ -172,6 +180,167 @@ impl S3Provider {
         path.trim_start_matches('/').to_string()
     }
 
+    fn copy_source(&self, key: &str) -> String {
+        format!("{}/{}", self.bucket, urlencoding::encode(key))
+    }
+
+    /// Size of the object at `key`, or `None` when it does not exist.
+    async fn object_size(&self, key: &str) -> Result<Option<u64>, AppError> {
+        match self
+            .client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .send()
+            .await
+        {
+            Ok(resp) => Ok(Some(resp.content_length().unwrap_or(0).max(0) as u64)),
+            Err(e) if e.as_service_error().is_some_and(|se| se.is_not_found()) => Ok(None),
+            Err(e) => Err(AppError::S3(format!(
+                "Impossible de lire les métadonnées de '{key}' : {e}"
+            ))),
+        }
+    }
+
+    /// True when at least one object lives under `prefix`.
+    async fn prefix_exists(&self, prefix: &str) -> Result<bool, AppError> {
+        let resp = self
+            .client
+            .list_objects_v2()
+            .bucket(&self.bucket)
+            .prefix(prefix)
+            .max_keys(1)
+            .send()
+            .await
+            .map_err(|e| AppError::S3(format!("Erreur lors du listage de '{prefix}' : {e}")))?;
+        Ok(!resp.contents().is_empty())
+    }
+
+    /// Server-side copy of one object, switching to a multipart copy above 5 GiB.
+    async fn copy_object_key(
+        &self,
+        src_key: &str,
+        dst_key: &str,
+        size: u64,
+    ) -> Result<(), AppError> {
+        if size <= MAX_SINGLE_COPY_BYTES {
+            self.client
+                .copy_object()
+                .bucket(&self.bucket)
+                .copy_source(self.copy_source(src_key))
+                .key(dst_key)
+                .send()
+                .await
+                .map_err(|e| AppError::S3(format!("Erreur de copie de '{src_key}' : {e}")))?;
+            return Ok(());
+        }
+
+        // Unlike CopyObject, a multipart upload does not inherit the source's headers and
+        // metadata: carry them over, and pin the source revision through its ETag so every
+        // part reads the same version.
+        let source = self
+            .client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(src_key)
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::S3(format!(
+                    "Impossible de lire les métadonnées de '{src_key}' : {e}"
+                ))
+            })?;
+        let size = source
+            .content_length()
+            .map(|len| len.max(0) as u64)
+            .unwrap_or(size);
+        let source_etag = source.e_tag().map(String::from);
+
+        let upload = self
+            .client
+            .create_multipart_upload()
+            .bucket(&self.bucket)
+            .key(dst_key)
+            .set_content_type(source.content_type().map(String::from))
+            .set_content_encoding(source.content_encoding().map(String::from))
+            .set_content_disposition(source.content_disposition().map(String::from))
+            .set_content_language(source.content_language().map(String::from))
+            .set_cache_control(source.cache_control().map(String::from))
+            .set_metadata(source.metadata().cloned())
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::S3(format!("Impossible de démarrer la copie multipart : {e}"))
+            })?;
+        let upload_id = upload
+            .upload_id()
+            .ok_or_else(|| AppError::S3("Identifiant de copie multipart manquant".into()))?
+            .to_string();
+
+        let result = async {
+            let mut parts = Vec::new();
+            let mut offset = 0u64;
+            let mut part_number = 1i32;
+            while offset < size {
+                let end = (offset + MULTIPART_COPY_PART_BYTES).min(size) - 1;
+                let resp = self
+                    .client
+                    .upload_part_copy()
+                    .bucket(&self.bucket)
+                    .key(dst_key)
+                    .upload_id(&upload_id)
+                    .part_number(part_number)
+                    .copy_source(self.copy_source(src_key))
+                    .set_copy_source_if_match(source_etag.clone())
+                    .copy_source_range(format!("bytes={offset}-{end}"))
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        AppError::S3(format!("Erreur de copie de la partie {part_number} : {e}"))
+                    })?;
+                let etag = resp
+                    .copy_part_result()
+                    .and_then(|r| r.e_tag())
+                    .map(String::from);
+                parts.push(
+                    CompletedPart::builder()
+                        .set_e_tag(etag)
+                        .part_number(part_number)
+                        .build(),
+                );
+                offset = end + 1;
+                part_number += 1;
+            }
+            self.client
+                .complete_multipart_upload()
+                .bucket(&self.bucket)
+                .key(dst_key)
+                .upload_id(&upload_id)
+                .multipart_upload(
+                    CompletedMultipartUpload::builder()
+                        .set_parts(Some(parts))
+                        .build(),
+                )
+                .send()
+                .await
+                .map_err(|e| AppError::S3(format!("Impossible de finaliser la copie : {e}")))?;
+            Ok::<(), AppError>(())
+        }
+        .await;
+
+        if result.is_err() {
+            let _ = self
+                .client
+                .abort_multipart_upload()
+                .bucket(&self.bucket)
+                .key(dst_key)
+                .upload_id(&upload_id)
+                .send()
+                .await;
+        }
+        result
+    }
+
     fn normalize_prefix(path: &str) -> String {
         let trimmed = path.trim_start_matches('/').trim_end_matches('/');
         if trimmed.is_empty() {
@@ -224,7 +393,8 @@ impl StorageProvider for S3Provider {
                             is_dir: true,
                             is_symlink: false,
                             size: 0,
-                            modified_at: chrono::Utc::now().to_rfc3339(),
+                            // Virtual folders carry no timestamp in S3.
+                            modified_at: String::new(),
                             permissions: Some("drwxr-xr-x".into()),
                             owner: None,
                             group: None,
@@ -419,7 +589,7 @@ impl StorageProvider for S3Provider {
 
         if !is_dir {
             // S3 rename = copy + delete
-            let copy_source = format!("{}/{}", self.bucket, urlencoding::encode(&old_key));
+            let copy_source = self.copy_source(&old_key);
             self.client
                 .copy_object()
                 .bucket(&self.bucket)
@@ -478,7 +648,7 @@ impl StorageProvider for S3Provider {
                     let relative = key.strip_prefix(&old_prefix).unwrap_or(key);
                     let target_key = format!("{}{}", new_prefix, relative);
 
-                    let copy_source = format!("{}/{}", self.bucket, urlencoding::encode(key));
+                    let copy_source = self.copy_source(key);
                     self.client
                         .copy_object()
                         .bucket(&self.bucket)
@@ -510,6 +680,166 @@ impl StorageProvider for S3Provider {
         }
 
         Ok(())
+    }
+
+    async fn create_file(&self, path: &str) -> Result<(), AppError> {
+        let key = Self::normalize_key(path);
+        if key.is_empty() || key.ends_with('/') {
+            return Err(AppError::InvalidPath(format!(
+                "Nom de fichier invalide : {path}"
+            )));
+        }
+        if self.object_size(&key).await?.is_some() || self.prefix_exists(&format!("{key}/")).await?
+        {
+            return Err(AppError::InvalidPath(format!(
+                "Un élément nommé '{path}' existe déjà"
+            )));
+        }
+        self.client
+            .put_object()
+            .bucket(&self.bucket)
+            .key(&key)
+            .content_length(0)
+            .body(ByteStream::from(Vec::new()))
+            .send()
+            .await
+            .map_err(|e| AppError::S3(format!("Impossible de créer le fichier '{key}' : {e}")))?;
+        Ok(())
+    }
+
+    async fn copy(&self, src: &str, dst: &str, is_dir: bool) -> Result<(), AppError> {
+        if !is_dir {
+            let src_key = Self::normalize_key(src);
+            let dst_key = Self::normalize_key(dst);
+            if src_key.is_empty() || dst_key.is_empty() || dst_key.ends_with('/') {
+                return Err(AppError::InvalidPath("Chemin de copie invalide".into()));
+            }
+            let size = self
+                .object_size(&src_key)
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("Objet introuvable : {src}")))?;
+            // A visible name is taken by an object or by a folder prefix.
+            if self.object_size(&dst_key).await?.is_some()
+                || self.prefix_exists(&format!("{dst_key}/")).await?
+            {
+                return Err(AppError::InvalidPath(format!(
+                    "Un élément nommé '{dst}' existe déjà"
+                )));
+            }
+            return self.copy_object_key(&src_key, &dst_key, size).await;
+        }
+
+        let src_prefix = Self::normalize_prefix(src);
+        let dst_prefix = Self::normalize_prefix(dst);
+        if src_prefix.is_empty() || dst_prefix.is_empty() {
+            return Err(AppError::InvalidPath(
+                "Impossible de copier la racine du bucket".into(),
+            ));
+        }
+        if is_same_or_inside(&src_prefix, &dst_prefix) {
+            return Err(AppError::InvalidPath(
+                "Impossible de copier un dossier dans lui-même".into(),
+            ));
+        }
+        if self.prefix_exists(&dst_prefix).await?
+            || self
+                .object_size(dst_prefix.trim_end_matches('/'))
+                .await?
+                .is_some()
+        {
+            return Err(AppError::InvalidPath(format!(
+                "Un élément nommé '{dst}' existe déjà"
+            )));
+        }
+
+        // Snapshot the listing first so objects created by the copy itself are never revisited.
+        let mut objects = Vec::new();
+        let mut continuation_token = None;
+        loop {
+            let mut req = self
+                .client
+                .list_objects_v2()
+                .bucket(&self.bucket)
+                .prefix(&src_prefix);
+            if let Some(token) = continuation_token {
+                req = req.continuation_token(token);
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| AppError::S3(format!("Erreur lors du listage pour copie : {e}")))?;
+            for obj in resp.contents() {
+                if let Some(key) = obj.key() {
+                    objects.push((key.to_string(), obj.size().unwrap_or(0).max(0) as u64));
+                }
+            }
+            match resp.next_continuation_token() {
+                Some(token) if resp.is_truncated() == Some(true) => {
+                    continuation_token = Some(token.to_string());
+                }
+                _ => break,
+            }
+        }
+
+        if objects.is_empty() {
+            // Empty virtual folder: materialise the destination marker.
+            return self.create_dir(dst).await;
+        }
+        for (key, size) in objects {
+            let relative = key.strip_prefix(&src_prefix).unwrap_or(&key);
+            let target_key = format!("{dst_prefix}{relative}");
+            self.copy_object_key(&key, &target_key, size).await?;
+        }
+        Ok(())
+    }
+
+    async fn dir_size(&self, path: &str) -> Result<DirSize, AppError> {
+        let prefix = Self::normalize_prefix(path);
+        let mut total = DirSize::default();
+        let mut dirs = HashSet::new();
+        let mut continuation_token = None;
+        loop {
+            let mut req = self
+                .client
+                .list_objects_v2()
+                .bucket(&self.bucket)
+                .prefix(&prefix);
+            if let Some(token) = continuation_token {
+                req = req.continuation_token(token);
+            }
+            let resp = req.send().await.map_err(|e| {
+                AppError::S3(format!(
+                    "Erreur lors du calcul de la taille de '{prefix}' : {e}"
+                ))
+            })?;
+            for obj in resp.contents() {
+                let Some(relative) = obj.key().and_then(|k| k.strip_prefix(prefix.as_str())) else {
+                    continue;
+                };
+                if relative.is_empty() {
+                    continue;
+                }
+                let trimmed = relative.trim_end_matches('/');
+                let segments: Vec<&str> = trimmed.split('/').collect();
+                for depth in 1..segments.len() {
+                    dirs.insert(segments[..depth].join("/"));
+                }
+                if relative.ends_with('/') {
+                    dirs.insert(trimmed.to_string());
+                } else {
+                    total.file_count += 1;
+                    total.total_bytes += obj.size().unwrap_or(0).max(0) as u64;
+                }
+            }
+            match resp.next_continuation_token() {
+                Some(token) if resp.is_truncated() == Some(true) => {
+                    continuation_token = Some(token.to_string());
+                }
+                _ => break,
+            }
+        }
+        total.dir_count = dirs.len() as u64;
+        Ok(total)
     }
 
     async fn fingerprint(&self, path: &str) -> Result<RemoteFingerprint, AppError> {
