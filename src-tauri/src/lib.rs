@@ -77,6 +77,7 @@ pub fn run() {
             commands::storage_create_file,
             commands::storage_copy,
             commands::storage_dir_size,
+            commands::storage_presigned_url,
             commands::storage_read_preview,
             commands::storage_upload_file,
             commands::storage_download_file,

@@ -1,6 +1,6 @@
 import test, { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeS3Endpoint, isValidBucketName, formatS3Uri } from './s3Utils.ts';
+import { normalizeS3Endpoint, isValidBucketName, formatS3Uri, isInsecureRemoteEndpoint } from './s3Utils.ts';
 
 describe('normalizeS3Endpoint', () => {
   it('returns undefined for empty or undefined input', () => {
@@ -71,5 +71,22 @@ describe('formatS3Uri', () => {
     assert.equal(formatS3Uri('my-bucket', 'photos/cat.jpg'), 's3://my-bucket/photos/cat.jpg');
     assert.equal(formatS3Uri('my-bucket', '/photos/cat.jpg'), 's3://my-bucket/photos/cat.jpg');
     assert.equal(formatS3Uri('my-bucket', '///documents/report.pdf'), 's3://my-bucket/documents/report.pdf');
+  });
+});
+
+describe('isInsecureRemoteEndpoint', () => {
+  it('flags plain HTTP to remote hosts', () => {
+    assert.equal(isInsecureRemoteEndpoint('http://minio.lan:9000'), true);
+    assert.equal(isInsecureRemoteEndpoint('http://192.168.1.10:9000/'), true);
+  });
+
+  it('accepts HTTPS, loopback and the default AWS endpoint', () => {
+    assert.equal(isInsecureRemoteEndpoint(undefined), false);
+    assert.equal(isInsecureRemoteEndpoint(''), false);
+    assert.equal(isInsecureRemoteEndpoint('minio.example.com'), false);
+    assert.equal(isInsecureRemoteEndpoint('https://s3.example.com'), false);
+    assert.equal(isInsecureRemoteEndpoint('http://localhost:9000'), false);
+    assert.equal(isInsecureRemoteEndpoint('http://127.0.0.1:9000'), false);
+    assert.equal(isInsecureRemoteEndpoint('http://[::1]:9000'), false);
   });
 });
