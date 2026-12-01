@@ -253,8 +253,8 @@ export const NewConnectionModal: React.FC = () => {
     bastionAuthType === 'key'
       ? bastionKeyPath.trim() || undefined
       : bastionAuthType === 'agent'
-      ? bastionAgentKeyPath.trim() || undefined
-      : undefined;
+        ? bastionAgentKeyPath.trim() || undefined
+        : undefined;
   const effectiveAgentSocket = (): string | undefined =>
     authType === 'agent' ? agentSocket.trim() || undefined : undefined;
   const effectiveBastionAgentSocket = (): string | undefined =>
@@ -519,10 +519,10 @@ export const NewConnectionModal: React.FC = () => {
       type === 's3'
         ? secretKey.trim()
         : authType === 'key'
-        ? passphrase.trim()
-        : authType === 'password'
-        ? password.trim()
-        : '';
+          ? passphrase.trim()
+          : authType === 'password'
+            ? password.trim()
+            : '';
 
     let bastionConfig = undefined;
     let bastionSecretToSave: string | undefined = undefined;
@@ -549,8 +549,8 @@ export const NewConnectionModal: React.FC = () => {
             bastionAuthType === 'password'
               ? bastionPassword.trim()
               : bastionAuthType === 'key'
-              ? bastionPassphrase.trim()
-              : '';
+                ? bastionPassphrase.trim()
+                : '';
         }
       } else {
         bastionSecretToSave = '';
@@ -581,34 +581,34 @@ export const NewConnectionModal: React.FC = () => {
         type,
         ...(type === 's3'
           ? {
-              endpoint: endpoint.trim() || undefined,
-              bucket: bucket.trim() || undefined,
-              region: region.trim() || undefined,
-              accessKey: accessKey.trim() || undefined,
-              host: undefined,
-              port: undefined,
-              username: undefined,
-              authType: undefined,
-              keyPath: undefined,
-              agentSocket: undefined,
-              bastion: undefined,
-              proxy: undefined,
-            }
+            endpoint: endpoint.trim() || undefined,
+            bucket: bucket.trim() || undefined,
+            region: region.trim() || undefined,
+            accessKey: accessKey.trim() || undefined,
+            host: undefined,
+            port: undefined,
+            username: undefined,
+            authType: undefined,
+            keyPath: undefined,
+            agentSocket: undefined,
+            bastion: undefined,
+            proxy: undefined,
+          }
           : {
-              host: host.trim(),
-              port: resolvePort(port, 22),
-              username: username.trim(),
-              authType,
-              keyPath: effectiveKeyPath(),
-              agentSocket: effectiveAgentSocket(),
-              useSudo,
-              bastion: bastionConfig,
-              proxy: proxyConfig,
-              endpoint: undefined,
-              bucket: undefined,
-              region: undefined,
-              accessKey: undefined,
-            }),
+            host: host.trim(),
+            port: resolvePort(port, 22),
+            username: username.trim(),
+            authType,
+            keyPath: effectiveKeyPath(),
+            agentSocket: effectiveAgentSocket(),
+            useSudo,
+            bastion: bastionConfig,
+            proxy: proxyConfig,
+            endpoint: undefined,
+            bucket: undefined,
+            region: undefined,
+            accessKey: undefined,
+          }),
       };
       // Switching to agent auth drops any password/passphrase left in the OS keyring.
       const secretUpdate = type === 'sftp' && authType === 'agent' ? '' : secret || undefined;
@@ -630,22 +630,22 @@ export const NewConnectionModal: React.FC = () => {
         isFavorite: true,
         ...(type === 's3'
           ? {
-              endpoint: endpoint.trim() || undefined,
-              bucket: bucket.trim() || undefined,
-              region: region.trim() || undefined,
-              accessKey: accessKey.trim() || undefined,
-            }
+            endpoint: endpoint.trim() || undefined,
+            bucket: bucket.trim() || undefined,
+            region: region.trim() || undefined,
+            accessKey: accessKey.trim() || undefined,
+          }
           : {
-              host: host.trim(),
-              port: resolvePort(port, 22),
-              username: username.trim(),
-              authType,
-              keyPath: effectiveKeyPath(),
-              agentSocket: effectiveAgentSocket(),
-              useSudo,
-              bastion: bastionConfig,
-              proxy: proxyConfig,
-            }),
+            host: host.trim(),
+            port: resolvePort(port, 22),
+            username: username.trim(),
+            authType,
+            keyPath: effectiveKeyPath(),
+            agentSocket: effectiveAgentSocket(),
+            useSudo,
+            bastion: bastionConfig,
+            proxy: proxyConfig,
+          }),
       };
       try {
         await addProfile(newProfile, secret || undefined, bastionSecretToSave, proxySecretToSave);
@@ -685,11 +685,10 @@ export const NewConnectionModal: React.FC = () => {
                 setType('sftp');
                 setTestResult(null);
               }}
-              className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${
-                type === 'sftp'
+              className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${type === 'sftp'
                   ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30 shadow-sm'
                   : 'text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent'
-              }`}
+                }`}
             >
               <Server className={`w-4 h-4 ${type === 'sftp' ? 'text-sky-400' : 'text-zinc-400'}`} />
               <span>SFTP (SSH)</span>
@@ -700,11 +699,10 @@ export const NewConnectionModal: React.FC = () => {
                 setType('s3');
                 setTestResult(null);
               }}
-              className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${
-                type === 's3'
+              className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${type === 's3'
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow-sm'
                   : 'text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent'
-              }`}
+                }`}
             >
               <Cloud className={`w-4 h-4 ${type === 's3' ? 'text-amber-400' : 'text-zinc-400'}`} />
               <span>Amazon S3 / R2 / MinIO</span>
@@ -905,11 +903,10 @@ export const NewConnectionModal: React.FC = () => {
                       setAuthType('key');
                       setTestResult(null);
                     }}
-                    className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${
-                      authType === 'key'
+                    className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${authType === 'key'
                         ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                         : 'text-zinc-400 hover:text-white'
-                    }`}
+                      }`}
                   >
                     <Key className="w-3.5 h-3.5" />
                     <span>Clé privée SSH</span>
@@ -920,11 +917,10 @@ export const NewConnectionModal: React.FC = () => {
                       setAuthType('password');
                       setTestResult(null);
                     }}
-                    className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${
-                      authType === 'password'
+                    className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${authType === 'password'
                         ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                         : 'text-zinc-400 hover:text-white'
-                    }`}
+                      }`}
                   >
                     <Lock className="w-3.5 h-3.5" />
                     <span>Mot de passe</span>
@@ -935,11 +931,10 @@ export const NewConnectionModal: React.FC = () => {
                       setAuthType('agent');
                       setTestResult(null);
                     }}
-                    className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${
-                      authType === 'agent'
+                    className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${authType === 'agent'
                         ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                         : 'text-zinc-400 hover:text-white'
-                    }`}
+                      }`}
                     title="ssh-agent, 1Password, Secretive…"
                   >
                     <Fingerprint className="w-3.5 h-3.5" />
@@ -1559,11 +1554,10 @@ export const NewConnectionModal: React.FC = () => {
             <div className="space-y-2 animate-in fade-in">
               {/* Summary Banner */}
               <div
-                className={`p-3 rounded-lg border text-xs flex items-start justify-between gap-2.5 ${
-                  testResult.type === 'success'
+                className={`p-3 rounded-lg border text-xs flex items-start justify-between gap-2.5 ${testResult.type === 'success'
                     ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                     : 'bg-red-500/10 border-red-500/30 text-red-300'
-                }`}
+                  }`}
               >
                 <div className="flex items-start gap-2.5 flex-1 min-w-0">
                   {testResult.type === 'success' ? (
@@ -1623,15 +1617,14 @@ export const NewConnectionModal: React.FC = () => {
                       return (
                         <div
                           key={idx}
-                          className={`truncate ${
-                            isErr
+                          className={`truncate ${isErr
                               ? 'text-red-400 font-medium'
                               : isOk
-                              ? 'text-emerald-400 font-medium'
-                              : isTip
-                              ? 'text-amber-300/90'
-                              : 'text-zinc-400'
-                          }`}
+                                ? 'text-emerald-400 font-medium'
+                                : isTip
+                                  ? 'text-amber-300/90'
+                                  : 'text-zinc-400'
+                            }`}
                         >
                           {line}
                         </div>

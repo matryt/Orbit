@@ -264,11 +264,10 @@ export const ImportProfilesModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveTab('ssh')}
-            className={`flex items-center gap-2 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
-              activeTab === 'ssh'
+            className={`flex items-center gap-2 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${activeTab === 'ssh'
                 ? 'border-indigo-500 text-white'
                 : 'border-transparent text-zinc-400 hover:text-zinc-200'
-            }`}
+              }`}
           >
             <Terminal className="w-3.5 h-3.5" />
             <span>OpenSSH (.ssh/config)</span>
@@ -276,11 +275,10 @@ export const ImportProfilesModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveTab('json')}
-            className={`flex items-center gap-2 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
-              activeTab === 'json'
+            className={`flex items-center gap-2 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${activeTab === 'json'
                 ? 'border-indigo-500 text-white'
                 : 'border-transparent text-zinc-400 hover:text-zinc-200'
-            }`}
+              }`}
           >
             <FileText className="w-3.5 h-3.5" />
             <span>Fichier JSON Orbit</span>
@@ -366,11 +364,10 @@ export const ImportProfilesModal: React.FC = () => {
                         <div
                           key={p.id}
                           onClick={() => toggleSelectProfile(p.id)}
-                          className={`p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-                            isSelected
+                          className={`p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-3 ${isSelected
                               ? 'bg-indigo-500/10 border-indigo-500/30 text-white'
                               : 'bg-white/[0.02] border-border-subtle text-zinc-400 hover:bg-white/[0.05]'
-                          }`}
+                            }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <input
@@ -515,8 +512,8 @@ export const ImportProfilesModal: React.FC = () => {
                 {isImporting
                   ? 'Importation...'
                   : activeTab === 'ssh'
-                  ? `Importer (${selectedProfileIds.size})`
-                  : `Importer (${parsedJsonProfiles.length})`}
+                    ? `Importer (${selectedProfileIds.size})`
+                    : `Importer (${parsedJsonProfiles.length})`}
               </span>
             </button>
           </div>
