@@ -200,9 +200,20 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
   // Folder sizes computed on demand, keyed by path; cleared when navigating elsewhere.
   const [dirSizes, setDirSizes] = useState<Record<string, DirSize | 'loading' | 'error'>>({});
-  useEffect(() => {
+  // Bumped on every invalidation so results of requests started before it are dropped.
+  const dirSizesGeneration = useRef(0);
+  const clearDirSizes = () => {
+    dirSizesGeneration.current += 1;
     setDirSizes({});
-  }, [currentPath]);
+  };
+  // Any change in the listing (refresh, copy, transfer, other profile) may change folder sizes.
+  const listingSignature = useMemo(
+    () => files.map((f) => `${f.path}|${f.size}|${f.modified_at}`).join('\n'),
+    [files]
+  );
+  useEffect(() => {
+    clearDirSizes();
+  }, [currentPath, activeProfileId, listingSignature]);
 
   // Feedback for operations that run without a modal (copy, paste, duplicate).
   const [actionStatus, setActionStatus] = useState<{ kind: 'busy' | 'error'; message: string } | null>(null);
@@ -329,7 +340,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     e.stopPropagation();
     setActivePane(isLocal ? 'local' : 'remote');
 
-    onSelect(file.path, false);
+    // Keep a multi-selection when right-clicking one of its rows, so menu actions apply to it.
+    if (!selectedPaths.includes(file.path)) {
+      onSelect(file.path, false);
+    }
 
     const menuWidth = 200;
     const menuHeight = isLocal ? 330 : 440;
@@ -457,6 +471,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     setActionStatus({ kind: 'busy', message: busyMessage });
     try {
       await action();
+      clearDirSizes();
       setActionStatus(null);
     } catch (err: any) {
       const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
@@ -490,14 +505,17 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const handleComputeSize = async (file: FileEntry) => {
     setContextMenu(null);
     const path = file.path;
+    const generation = dirSizesGeneration.current;
     setDirSizes((prev) => ({ ...prev, [path]: 'loading' }));
     try {
       const size = isLocal
         ? await storageApi.localDirSize(path)
         : await storageApi.dirSize(activeProfileId, path);
-      setDirSizes((prev) => (prev[path] === undefined ? prev : { ...prev, [path]: size }));
+      if (generation !== dirSizesGeneration.current) return;
+      setDirSizes((prev) => ({ ...prev, [path]: size }));
     } catch (err: any) {
-      setDirSizes((prev) => (prev[path] === undefined ? prev : { ...prev, [path]: 'error' }));
+      if (generation !== dirSizesGeneration.current) return;
+      setDirSizes((prev) => ({ ...prev, [path]: 'error' }));
       const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
       setActionStatus({ kind: 'error', message: `Taille de « ${file.name} » : ${msg}` });
     }
@@ -1129,9 +1147,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   if (dirSize === 'loading') label = '…';
                   else if (dirSize === 'error') label = '?';
                   else if (dirSize) {
-                    const partial = dirSize.unreadable_dirs > 0;
+                    const partial = dirSize.skipped_entries > 0;
                     label = `${partial ? '≥ ' : ''}${dirSize.total_bytes === 0 ? '0 B' : formatBytes(dirSize.total_bytes)}`;
-                    tooltip = `${dirSize.total_bytes.toLocaleString()} octets · ${dirSize.file_count.toLocaleString()} fichier(s) · ${dirSize.dir_count.toLocaleString()} dossier(s)${partial ? ` · ${dirSize.unreadable_dirs} dossier(s) illisible(s) ignoré(s)` : ''}`;
+                    tooltip = `${dirSize.total_bytes.toLocaleString()} octets · ${dirSize.file_count.toLocaleString()} fichier(s) · ${dirSize.dir_count.toLocaleString()} dossier(s)${partial ? ` · ${dirSize.skipped_entries} élément(s) illisible(s) ignoré(s)` : ''}`;
                   }
                   return (
                     <div

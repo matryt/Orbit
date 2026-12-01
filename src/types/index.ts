@@ -75,7 +75,7 @@ export interface DirSize {
   file_count: number;
   dir_count: number;
   /** Subdirectories that could not be read; the totals are then a lower bound. */
-  unreadable_dirs: number;
+  skipped_entries: number;
 }
 
 /** State of a remote file being edited with a local editor (see `local_edit.rs`). */

@@ -12,6 +12,7 @@ export function formatDate(isoString: string | null | undefined, now: Date = new
   if (Number.isNaN(date.getTime())) return '--';
 
   const isToday =
+    date.getTime() <= now.getTime() &&
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate();

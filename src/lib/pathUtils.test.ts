@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidItemName, buildNewFolderPath, buildRenamePath, isWindowsLocalPath, toWindowsSafeName, buildCopyName, parentPath } from './pathUtils.ts';
+import { isValidItemName, buildNewFolderPath, buildRenamePath, isWindowsLocalPath, toWindowsSafeName, buildCopyName, parentPath, joinChildPath } from './pathUtils.ts';
 
 describe('isValidItemName', () => {
   it('accepts normal file and folder names', () => {
@@ -152,5 +152,19 @@ describe('parentPath', () => {
     assert.equal(parentPath('/c.txt'), '/');
     assert.equal(parentPath('C:\\Users\\me'), 'C:\\Users');
     assert.equal(parentPath('C:\\file.txt'), 'C:\\');
+  });
+});
+
+describe('joinChildPath', () => {
+  it('keeps names verbatim, including surrounding spaces', () => {
+    assert.equal(joinChildPath('/a', ' notes.txt '), '/a/ notes.txt ');
+    assert.equal(joinChildPath('/', 'x'), '/x');
+    assert.equal(joinChildPath('C:\\Users', 'me'), 'C:\\Users\\me');
+  });
+
+  it('rejects names that would escape the parent', () => {
+    assert.equal(joinChildPath('/a', '..'), null);
+    assert.equal(joinChildPath('/a', 'b/c'), null);
+    assert.equal(joinChildPath('/a', ''), null);
   });
 });

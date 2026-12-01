@@ -14,7 +14,7 @@ import {
   normalizeVersion,
   saveSnooze,
 } from '../lib/updateSnooze';
-import { buildCopyName, buildNewFolderPath, buildRenamePath, canOpenTerminal, parentPath, resolveTerminalTargetPath } from '../lib/pathUtils';
+import { buildCopyName, buildNewFolderPath, joinChildPath, buildRenamePath, canOpenTerminal, parentPath, resolveTerminalTargetPath } from '../lib/pathUtils';
 import {
   findFileDirCollisions,
   folderDestination,
@@ -483,7 +483,7 @@ async function copyEntriesInto(
 
   for (const entry of entries) {
     const name = taken.has(entry.name) ? buildCopyName(entry.name, entry.is_dir, taken) : entry.name;
-    const dstPath = buildNewFolderPath(destDir, name);
+    const dstPath = joinChildPath(destDir, name);
     if (!dstPath) continue;
     taken.add(name);
     try {

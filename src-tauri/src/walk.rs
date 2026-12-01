@@ -126,13 +126,19 @@ pub async fn dir_size_remote<P: StorageProvider + ?Sized>(
             Ok(listing) => listing,
             // The root must be readable; an unreadable subdirectory only makes the total partial.
             Err(_) if dir != root => {
-                total.unreadable_dirs += 1;
+                total.skipped_entries += 1;
                 continue;
             }
             Err(e) => return Err(e),
         };
         for item in listing {
-            if !is_safe_relative_path(&item.name) {
+            // Remote (POSIX) names may legitimately contain a backslash; only reject what
+            // could escape the walked directory.
+            if item.name.is_empty()
+                || item.name == "."
+                || item.name == ".."
+                || item.name.contains('/')
+            {
                 continue;
             }
             if item.is_dir && !item.is_symlink {
@@ -155,14 +161,18 @@ pub fn dir_size_local(root: &Path) -> Result<DirSize, AppError> {
         let read_dir = match std::fs::read_dir(&dir) {
             Ok(read_dir) => read_dir,
             Err(_) if dir != root => {
-                total.unreadable_dirs += 1;
+                total.skipped_entries += 1;
                 continue;
             }
             Err(e) => return Err(e.into()),
         };
         for item in read_dir {
-            let Ok(item) = item else { continue };
+            let Ok(item) = item else {
+                total.skipped_entries += 1;
+                continue;
+            };
             let Ok(file_type) = item.file_type() else {
+                total.skipped_entries += 1;
                 continue;
             };
             if file_type.is_dir() {
@@ -170,10 +180,10 @@ pub fn dir_size_local(root: &Path) -> Result<DirSize, AppError> {
                 pending.push_back(item.path());
             } else {
                 total.file_count += 1;
-                // Entries that vanish or cannot be stat'ed mid-walk only lose their size.
-                total.total_bytes += std::fs::symlink_metadata(item.path())
-                    .map(|m| m.len())
-                    .unwrap_or(0);
+                match std::fs::symlink_metadata(item.path()) {
+                    Ok(meta) => total.total_bytes += meta.len(),
+                    Err(_) => total.skipped_entries += 1,
+                }
             }
         }
     }
@@ -433,9 +443,16 @@ mod tests {
 
         let size = dir_size_local(&root).unwrap();
         assert_eq!(size.dir_count, 2);
+        assert_eq!(size.skipped_entries, 0);
+        // The symlink counts with its own (lstat) size, never with its target's.
         #[cfg(unix)]
-        assert_eq!(size.file_count, 4);
-        assert!(size.total_bytes >= 105);
+        {
+            let link_len = std::fs::symlink_metadata(root.join("loop")).unwrap().len();
+            assert_eq!(size.file_count, 4);
+            assert_eq!(size.total_bytes, 105 + link_len);
+        }
+        #[cfg(not(unix))]
+        assert_eq!(size.total_bytes, 105);
         std::fs::remove_dir_all(&root).ok();
     }
 

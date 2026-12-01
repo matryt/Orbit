@@ -58,8 +58,9 @@ pub struct DirSize {
     pub total_bytes: u64,
     pub file_count: u64,
     pub dir_count: u64,
-    /// Subdirectories that could not be read (permission denied, ...): the totals are a lower bound.
-    pub unreadable_dirs: u64,
+    /// Entries (subdirectories or files) that could not be read or stat'ed: the totals are then
+    /// a lower bound.
+    pub skipped_entries: u64,
 }
 
 /// Identity of a remote file revision, used to detect changes made by someone else.

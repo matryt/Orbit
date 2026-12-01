@@ -19,8 +19,9 @@ use crate::walk::{
     MAX_WALK_ENTRIES, WalkEntry, is_safe_relative_path, is_same_or_inside, too_many_entries,
 };
 
-/// Largest object a single `CopyObject` call accepts (5 GiB); bigger ones need a multipart copy.
-const MAX_SINGLE_COPY_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+/// Largest object copied with a single `CopyObject` call. S3 documents the limit as "5 GB";
+/// the decimal value stays below it whichever unit is meant. Bigger objects use a multipart copy.
+const MAX_SINGLE_COPY_BYTES: u64 = 5_000_000_000;
 /// Part size used by multipart copies (well within S3's 5 MiB..5 GiB and 10 000 parts limits).
 const MULTIPART_COPY_PART_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -234,11 +235,38 @@ impl S3Provider {
             return Ok(());
         }
 
+        // Unlike CopyObject, a multipart upload does not inherit the source's headers and
+        // metadata: carry them over, and pin the source revision through its ETag so every
+        // part reads the same version.
+        let source = self
+            .client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(src_key)
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::S3(format!(
+                    "Impossible de lire les métadonnées de '{src_key}' : {e}"
+                ))
+            })?;
+        let size = source
+            .content_length()
+            .map(|len| len.max(0) as u64)
+            .unwrap_or(size);
+        let source_etag = source.e_tag().map(String::from);
+
         let upload = self
             .client
             .create_multipart_upload()
             .bucket(&self.bucket)
             .key(dst_key)
+            .set_content_type(source.content_type().map(String::from))
+            .set_content_encoding(source.content_encoding().map(String::from))
+            .set_content_disposition(source.content_disposition().map(String::from))
+            .set_content_language(source.content_language().map(String::from))
+            .set_cache_control(source.cache_control().map(String::from))
+            .set_metadata(source.metadata().cloned())
             .send()
             .await
             .map_err(|e| {
@@ -263,6 +291,7 @@ impl S3Provider {
                     .upload_id(&upload_id)
                     .part_number(part_number)
                     .copy_source(self.copy_source(src_key))
+                    .set_copy_source_if_match(source_etag.clone())
                     .copy_source_range(format!("bytes={offset}-{end}"))
                     .send()
                     .await
@@ -689,7 +718,10 @@ impl StorageProvider for S3Provider {
                 .object_size(&src_key)
                 .await?
                 .ok_or_else(|| AppError::NotFound(format!("Objet introuvable : {src}")))?;
-            if self.object_size(&dst_key).await?.is_some() {
+            // A visible name is taken by an object or by a folder prefix.
+            if self.object_size(&dst_key).await?.is_some()
+                || self.prefix_exists(&format!("{dst_key}/")).await?
+            {
                 return Err(AppError::InvalidPath(format!(
                     "Un élément nommé '{dst}' existe déjà"
                 )));
@@ -709,7 +741,12 @@ impl StorageProvider for S3Provider {
                 "Impossible de copier un dossier dans lui-même".into(),
             ));
         }
-        if self.prefix_exists(&dst_prefix).await? {
+        if self.prefix_exists(&dst_prefix).await?
+            || self
+                .object_size(dst_prefix.trim_end_matches('/'))
+                .await?
+                .is_some()
+        {
             return Err(AppError::InvalidPath(format!(
                 "Un élément nommé '{dst}' existe déjà"
             )));

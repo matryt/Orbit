@@ -254,7 +254,7 @@ export const storageApi = {
   },
 
   async dirSize(profileId: string | undefined, path: string): Promise<DirSize> {
-    if (!isTauri()) return { total_bytes: 0, file_count: 0, dir_count: 0, unreadable_dirs: 0 };
+    if (!isTauri()) return { total_bytes: 0, file_count: 0, dir_count: 0, skipped_entries: 0 };
     return await invoke<DirSize>('storage_dir_size', { profileId: profileId || null, path });
   },
 
@@ -477,7 +477,7 @@ export const storageApi = {
   },
 
   async localDirSize(path: string): Promise<DirSize> {
-    if (!isTauri()) return { total_bytes: 0, file_count: 0, dir_count: 0, unreadable_dirs: 0 };
+    if (!isTauri()) return { total_bytes: 0, file_count: 0, dir_count: 0, skipped_entries: 0 };
     return await invoke<DirSize>('local_dir_size', { path });
   },
 

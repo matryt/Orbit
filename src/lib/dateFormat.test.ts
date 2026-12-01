@@ -23,6 +23,11 @@ describe('formatDate', () => {
     assert.equal(formatDate(d.toISOString(), now), dateOf(d));
   });
 
+  it('shows the date for a future time later today (clock skew)', () => {
+    const d = new Date(2026, 11, 1, 18, 0);
+    assert.equal(formatDate(d.toISOString(), now), dateOf(d));
+  });
+
   it('renders a placeholder for missing or invalid values', () => {
     assert.equal(formatDate('', now), '--');
     assert.equal(formatDate(undefined, now), '--');

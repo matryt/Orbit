@@ -13,8 +13,9 @@ pub trait StorageProvider: Send + Sync {
     async fn rename(&self, old_path: &str, new_path: &str) -> Result<(), AppError>;
     /// Creates an empty regular file. Fails when `path` already exists.
     async fn create_file(&self, path: &str) -> Result<(), AppError>;
-    /// Copies `src` to `dst` on the server (recursively for directories).
-    /// Fails when `dst` already exists or lies inside `src`.
+    /// Copies `src` to `dst` within this storage (recursively for directories).
+    /// Fails when `dst` already exists or lies inside `src`. S3 copies server-side; SFTP has
+    /// no copy operation, so its implementation streams the data through the client.
     async fn copy(&self, src: &str, dst: &str, is_dir: bool) -> Result<(), AppError>;
     async fn read_preview(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, AppError>;
     async fn upload_file(

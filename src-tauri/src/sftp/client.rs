@@ -2085,16 +2085,27 @@ fn sftp_err(action: &str, path: &str, e: impl std::fmt::Display) -> AppError {
 /// Copies one regular file through the SFTP channel (the protocol has no server-side copy).
 /// The destination is created exclusively and receives the source permissions.
 async fn copy_file_sftp(session: &SftpSession, src: &str, dst: &str) -> Result<(), AppError> {
+    let mode = session
+        .metadata(src)
+        .await
+        .map_err(|e| sftp_err("lecture des métadonnées de", src, e))?
+        .permissions
+        .map(|m| m & 0o7777);
     let mut reader = session
         .open(src)
         .await
         .map_err(|e| sftp_err("ouverture de", src, e))?;
+    // Create the destination with the source mode right away: the server's umask can only
+    // remove bits, so the copy is never more accessible than its source, even transiently.
+    let mut create_attrs = russh_sftp::protocol::FileAttributes::empty();
+    create_attrs.permissions = mode;
     let mut writer = session
-        .open_with_flags(
+        .open_with_flags_and_attributes(
             dst,
             russh_sftp::protocol::OpenFlags::CREATE
                 | russh_sftp::protocol::OpenFlags::EXCLUDE
                 | russh_sftp::protocol::OpenFlags::WRITE,
+            create_attrs,
         )
         .await
         .map_err(|e| sftp_err("création de", dst, e))?;
@@ -2118,21 +2129,53 @@ async fn copy_file_sftp(session: &SftpSession, src: &str, dst: &str) -> Result<(
         .await
         .map_err(|e| sftp_err("fermeture de", dst, e))?;
 
-    if let Some(mode) = session.metadata(src).await.ok().and_then(|m| m.permissions) {
+    if let Some(mode) = mode {
+        // Restore bits the umask may have removed. Failing here is harmless: the file can
+        // only be more restrictive than its source.
         let mut attrs = russh_sftp::protocol::FileAttributes::empty();
-        attrs.permissions = Some(mode & 0o7777);
-        // Best effort: the copy itself succeeded.
+        attrs.permissions = Some(mode);
         let _ = session.set_metadata(dst, attrs).await;
     }
     Ok(())
 }
 
+/// Recreates the symlink `src` at `dst` without following it.
+async fn copy_symlink_sftp(session: &SftpSession, src: &str, dst: &str) -> Result<(), AppError> {
+    let target = session
+        .read_link(src)
+        .await
+        .map_err(|e| sftp_err("lecture du lien", src, e))?;
+    // OpenSSH's sftp-server expects (target, link) — the reverse of the draft spec.
+    session
+        .symlink(&target, dst)
+        .await
+        .map_err(|e| sftp_err("création du lien", dst, e))?;
+    Ok(())
+}
+
 /// Recursive copy of a directory tree. Symlinks are recreated, never followed.
 async fn copy_dir_sftp(session: &SftpSession, src: &str, dst: &str) -> Result<(), AppError> {
+    let mode = session
+        .metadata(src)
+        .await
+        .map_err(|e| sftp_err("lecture des métadonnées de", src, e))?
+        .permissions
+        .map(|m| m & 0o7777);
     session
         .create_dir(dst)
         .await
         .map_err(|e| sftp_err("création du dossier", dst, e))?;
+    if let Some(mode) = mode {
+        // Apply the source mode before filling the folder (plus owner rwx so the children can
+        // be written). `create_dir` takes no attributes, so a failure here would leave the
+        // server's default mode, possibly wider than the source: report it.
+        let mut attrs = russh_sftp::protocol::FileAttributes::empty();
+        attrs.permissions = Some(mode | 0o700);
+        session
+            .set_metadata(dst, attrs)
+            .await
+            .map_err(|e| sftp_err("application des permissions à", dst, e))?;
+    }
 
     let read_dir = session
         .read_dir(src)
@@ -2148,15 +2191,7 @@ async fn copy_dir_sftp(session: &SftpSession, src: &str, dst: &str) -> Result<()
         let child_dst = crate::walk::join_remote(dst, &name);
         let file_type = entry.file_type();
         if file_type.is_symlink() {
-            let target = session
-                .read_link(&child_src)
-                .await
-                .map_err(|e| sftp_err("lecture du lien", &child_src, e))?;
-            // OpenSSH's sftp-server expects (target, link) — the reverse of the draft spec.
-            session
-                .symlink(&target, &child_dst)
-                .await
-                .map_err(|e| sftp_err("création du lien", &child_dst, e))?;
+            copy_symlink_sftp(session, &child_src, &child_dst).await?;
         } else if file_type.is_dir() {
             Box::pin(copy_dir_sftp(session, &child_src, &child_dst)).await?;
         } else {
@@ -2164,9 +2199,10 @@ async fn copy_dir_sftp(session: &SftpSession, src: &str, dst: &str) -> Result<()
         }
     }
 
-    if let Some(mode) = session.metadata(src).await.ok().and_then(|m| m.permissions) {
+    if let Some(mode) = mode.filter(|m| m & 0o700 != 0o700) {
+        // Drop the temporary owner bits; the folder is already no wider than its source.
         let mut attrs = russh_sftp::protocol::FileAttributes::empty();
-        attrs.permissions = Some(mode & 0o7777);
+        attrs.permissions = Some(mode);
         let _ = session.set_metadata(dst, attrs).await;
     }
     Ok(())
@@ -2304,7 +2340,16 @@ impl StorageProvider for SftpProvider {
                 "Un élément nommé '{dst}' existe déjà"
             )));
         }
-        if is_dir {
+        let is_symlink = self
+            .session
+            .symlink_metadata(src)
+            .await
+            .map_err(|e| sftp_err("lecture des métadonnées de", src, e))?
+            .is_symlink();
+        if is_symlink {
+            // Selected links are copied as links, like links found inside a folder.
+            copy_symlink_sftp(&self.session, src, dst).await
+        } else if is_dir {
             if crate::walk::is_same_or_inside(src, dst) {
                 return Err(AppError::InvalidPath(
                     "Impossible de copier un dossier dans lui-même".into(),

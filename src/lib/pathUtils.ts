@@ -53,6 +53,16 @@ export function buildCopyName(name: string, isDir: boolean, existingNames: Itera
   }
 }
 
+/**
+ * Joins an existing entry name to `parentPath` verbatim. Unlike `buildNewFolderPath`, the name
+ * is not trimmed: it comes from the storage, where leading/trailing spaces are significant.
+ */
+export function joinChildPath(parentPath: string, name: string): string | null {
+  if (!parentPath || !name || name === '.' || name === '..' || name.includes('/')) return null;
+  const separator = parentPath.includes('\\') && !parentPath.includes('/') ? '\\' : '/';
+  return parentPath.endsWith(separator) ? `${parentPath}${name}` : `${parentPath}${separator}${name}`;
+}
+
 /** Parent directory of a `/` or `\` separated path (`/` for top-level remote entries). */
 export function parentPath(path: string): string {
   const lastIdx = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
