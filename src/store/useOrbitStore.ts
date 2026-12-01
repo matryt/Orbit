@@ -14,7 +14,7 @@ import {
   normalizeVersion,
   saveSnooze,
 } from '../lib/updateSnooze';
-import { buildNewFolderPath, buildRenamePath, canOpenTerminal, resolveTerminalTargetPath } from '../lib/pathUtils';
+import { buildCopyName, buildNewFolderPath, buildRenamePath, canOpenTerminal, parentPath, resolveTerminalTargetPath } from '../lib/pathUtils';
 import {
   findFileDirCollisions,
   folderDestination,
@@ -54,6 +54,16 @@ export interface ActiveDragState {
 
 export type { TransferRequest };
 export type TransferConflictPrompt = ConflictPrompt;
+
+type Pane = 'local' | 'remote';
+
+/** Entries copied with "Copier"; they can only be pasted into a pane of the same storage. */
+export interface ExplorerClipboard {
+  pane: Pane;
+  /** Remote session the entries belong to; null for the local filesystem. */
+  profileId: string | null;
+  entries: Pick<FileEntry, 'name' | 'path' | 'is_dir'>[];
+}
 
 interface OrbitState {
   // Profiles
@@ -102,6 +112,7 @@ interface OrbitState {
   createRemoteFolder: (folderName: string) => Promise<void>;
   renameRemoteItem: (oldPath: string, newName: string) => Promise<void>;
   deleteRemoteItem: (path: string, isDir: boolean) => Promise<void>;
+  createRemoteFile: (fileName: string) => Promise<void>;
 
   // Local Explorer (for Dual Pane)
   localPath: string;
@@ -117,6 +128,14 @@ interface OrbitState {
   createLocalFolder: (folderName: string) => Promise<void>;
   renameLocalItem: (oldPath: string, newName: string) => Promise<void>;
   deleteLocalItem: (path: string, isDir?: boolean) => Promise<void>;
+  createLocalFile: (fileName: string) => Promise<void>;
+
+  // Copy / paste within the same storage (server-side for remote panes)
+  clipboard: ExplorerClipboard | null;
+  copyToClipboard: (pane: Pane, entries: FileEntry[]) => void;
+  canPaste: (pane: Pane) => boolean;
+  pasteClipboard: (pane: Pane, destDir?: string) => Promise<void>;
+  duplicateItems: (pane: Pane, entries: FileEntry[]) => Promise<void>;
 
   // View state
   isDualPane: boolean;
@@ -440,6 +459,50 @@ async function refreshListingFor(
     else if (target === 'local') await state.refreshLocal();
   } catch (err) {
     console.error('[Orbit] Failed to refresh after transfer:', err);
+  }
+}
+
+/**
+ * Copies `entries` into `destDir` within the same storage. Names that already exist in
+ * `destDir` get a " (copie)" suffix, so pasting into the source folder duplicates.
+ * Every entry is attempted; failures are reported together at the end.
+ */
+async function copyEntriesInto(
+  get: StoreGet,
+  pane: Pane,
+  entries: Pick<FileEntry, 'name' | 'path' | 'is_dir'>[],
+  destDir: string,
+): Promise<void> {
+  const { activeProfileId } = get();
+  const listing =
+    pane === 'remote'
+      ? await storageApi.listDir(activeProfileId, destDir)
+      : (await storageApi.listLocalDir(destDir)).entries;
+  const taken = new Set(listing.map((f) => f.name));
+  const errors: string[] = [];
+
+  for (const entry of entries) {
+    const name = taken.has(entry.name) ? buildCopyName(entry.name, entry.is_dir, taken) : entry.name;
+    const dstPath = buildNewFolderPath(destDir, name);
+    if (!dstPath) continue;
+    taken.add(name);
+    try {
+      if (pane === 'remote') {
+        await storageApi.copyItem(activeProfileId, entry.path, dstPath, entry.is_dir);
+      } else {
+        await storageApi.copyLocalItem(entry.path, dstPath);
+      }
+    } catch (err: any) {
+      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      errors.push(`${entry.name} : ${msg}`);
+    }
+  }
+
+  if (pane === 'remote') await get().refreshRemote();
+  else await get().refreshLocal();
+
+  if (errors.length > 0) {
+    throw new Error(`Copie impossible pour ${errors.length} élément(s) — ${errors.join(' ; ')}`);
   }
 }
 
@@ -977,6 +1040,14 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     await refreshRemote();
   },
 
+  createRemoteFile: async (fileName: string) => {
+    const { activeProfileId, currentPath, refreshRemote } = get();
+    const newPath = buildNewFolderPath(currentPath || '/', fileName);
+    if (!newPath) throw new Error('Nom de fichier invalide');
+    await storageApi.createFile(activeProfileId, newPath);
+    await refreshRemote();
+  },
+
   getRemoteFiles: () => {
     const { remoteFiles, searchQuery } = get();
     if (!searchQuery.trim()) return remoteFiles;
@@ -1102,6 +1173,47 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       set({ selectedLocalPath: null, selectedLocalPaths: [] });
     }
     await refreshLocal();
+  },
+  createLocalFile: async (fileName: string) => {
+    const { localPath, refreshLocal } = get();
+    const newPath = buildNewFolderPath(localPath, fileName);
+    if (!newPath) throw new Error('Nom de fichier invalide');
+    await storageApi.createLocalFile(newPath);
+    await refreshLocal();
+  },
+
+  clipboard: null,
+  copyToClipboard: (pane, entries) => {
+    if (entries.length === 0) return;
+    set({
+      clipboard: {
+        pane,
+        profileId: pane === 'remote' ? get().activeProfileId ?? null : null,
+        entries: entries.map(({ name, path, is_dir }) => ({ name, path, is_dir })),
+      },
+    });
+  },
+  canPaste: (pane) => {
+    const { clipboard, activeProfileId } = get();
+    if (!clipboard || clipboard.pane !== pane) return false;
+    return pane === 'local' || clipboard.profileId === (activeProfileId ?? null);
+  },
+  pasteClipboard: async (pane, destDir) => {
+    const { clipboard, canPaste, currentPath, localPath } = get();
+    if (!clipboard || !canPaste(pane)) return;
+    const target = destDir ?? (pane === 'remote' ? currentPath || '/' : localPath);
+    await copyEntriesInto(get, pane, clipboard.entries, target);
+  },
+  duplicateItems: async (pane, entries) => {
+    // Group by parent so each entry is duplicated next to itself.
+    const byParent = new Map<string, FileEntry[]>();
+    for (const entry of entries) {
+      const parent = parentPath(entry.path);
+      byParent.set(parent, [...(byParent.get(parent) ?? []), entry]);
+    }
+    for (const [parent, group] of byParent) {
+      await copyEntriesInto(get, pane, group, parent);
+    }
   },
 
   isDualPane: false,

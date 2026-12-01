@@ -43,11 +43,23 @@ pub struct FileEntry {
     #[serde(default)]
     pub is_symlink: bool,
     pub size: u64,
+    /// RFC 3339 timestamp, or an empty string when the backend does not know it
+    /// (S3 virtual folders, servers that omit `mtime`).
     pub modified_at: String,
     pub permissions: Option<String>,
     pub owner: Option<String>,
     pub group: Option<String>,
     pub etag: Option<String>,
+}
+
+/// Recursive size of a directory. Symbolic links are counted as entries but never followed.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DirSize {
+    pub total_bytes: u64,
+    pub file_count: u64,
+    pub dir_count: u64,
+    /// Subdirectories that could not be read (permission denied, ...): the totals are a lower bound.
+    pub unreadable_dirs: u64,
 }
 
 /// Identity of a remote file revision, used to detect changes made by someone else.

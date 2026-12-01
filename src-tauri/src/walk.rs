@@ -10,6 +10,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::error::AppError;
+use crate::models::DirSize;
 use crate::provider::StorageProvider;
 
 /// Upper bound on the number of entries a single walk may return.
@@ -96,6 +97,87 @@ pub async fn walk_remote<P: StorageProvider + ?Sized>(
         }
     }
     Ok(entries)
+}
+
+/// True when `dst` is `src` itself or lies below it (`/`-separated remote paths).
+/// Copying a directory there would recurse into its own output.
+pub fn is_same_or_inside(src: &str, dst: &str) -> bool {
+    let src = src.trim_end_matches('/');
+    let dst = dst.trim_end_matches('/');
+    if src.is_empty() {
+        return true;
+    }
+    dst == src
+        || dst
+            .strip_prefix(src)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Generic recursive size: breadth-first traversal built on `list_dir`.
+/// Symbolic links are counted as files with their own size and never followed.
+pub async fn dir_size_remote<P: StorageProvider + ?Sized>(
+    provider: &P,
+    root: &str,
+) -> Result<DirSize, AppError> {
+    let mut total = DirSize::default();
+    let mut pending = VecDeque::from([root.to_string()]);
+    while let Some(dir) = pending.pop_front() {
+        let listing = match provider.list_dir(&dir).await {
+            Ok(listing) => listing,
+            // The root must be readable; an unreadable subdirectory only makes the total partial.
+            Err(_) if dir != root => {
+                total.unreadable_dirs += 1;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        for item in listing {
+            if !is_safe_relative_path(&item.name) {
+                continue;
+            }
+            if item.is_dir && !item.is_symlink {
+                total.dir_count += 1;
+                pending.push_back(join_remote(&dir, &item.name));
+            } else {
+                total.file_count += 1;
+                total.total_bytes += item.size;
+            }
+        }
+    }
+    Ok(total)
+}
+
+/// Recursive size of a local directory. Symbolic links are never followed.
+pub fn dir_size_local(root: &Path) -> Result<DirSize, AppError> {
+    let mut total = DirSize::default();
+    let mut pending = VecDeque::from([root.to_path_buf()]);
+    while let Some(dir) = pending.pop_front() {
+        let read_dir = match std::fs::read_dir(&dir) {
+            Ok(read_dir) => read_dir,
+            Err(_) if dir != root => {
+                total.unreadable_dirs += 1;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        for item in read_dir {
+            let Ok(item) = item else { continue };
+            let Ok(file_type) = item.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                total.dir_count += 1;
+                pending.push_back(item.path());
+            } else {
+                total.file_count += 1;
+                // Entries that vanish or cannot be stat'ed mid-walk only lose their size.
+                total.total_bytes += std::fs::symlink_metadata(item.path())
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+            }
+        }
+    }
+    Ok(total)
 }
 
 /// Walks a local path. Symlinked directories are skipped; symlinked files are included.
@@ -327,6 +409,34 @@ mod tests {
         ] {
             assert!(is_safe_relative_path(ok), "{ok:?} should be accepted");
         }
+    }
+
+    #[test]
+    fn same_or_inside_detects_nested_targets() {
+        assert!(is_same_or_inside("/a/b", "/a/b"));
+        assert!(is_same_or_inside("/a/b", "/a/b/c"));
+        assert!(is_same_or_inside("/a/b/", "/a/b/c/d"));
+        assert!(!is_same_or_inside("/a/b", "/a/bc"));
+        assert!(!is_same_or_inside("/a/b", "/a"));
+        assert!(is_same_or_inside("/", "/x"));
+    }
+
+    #[test]
+    fn dir_size_local_sums_nested_files_without_following_symlinks() {
+        let root = scratch_dir("dirsize");
+        std::fs::create_dir_all(root.join("sub/deeper")).unwrap();
+        std::fs::write(root.join("a.txt"), b"12345").unwrap();
+        std::fs::write(root.join("sub/b.bin"), vec![0u8; 100]).unwrap();
+        std::fs::write(root.join("sub/deeper/c"), b"").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("sub"), root.join("loop")).unwrap();
+
+        let size = dir_size_local(&root).unwrap();
+        assert_eq!(size.dir_count, 2);
+        #[cfg(unix)]
+        assert_eq!(size.file_count, 4);
+        assert!(size.total_bytes >= 105);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

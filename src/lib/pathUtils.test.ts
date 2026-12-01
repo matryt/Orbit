@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidItemName, buildNewFolderPath, buildRenamePath, isWindowsLocalPath, toWindowsSafeName } from './pathUtils.ts';
+import { isValidItemName, buildNewFolderPath, buildRenamePath, isWindowsLocalPath, toWindowsSafeName, buildCopyName, parentPath } from './pathUtils.ts';
 
 describe('isValidItemName', () => {
   it('accepts normal file and folder names', () => {
@@ -125,5 +125,32 @@ describe('toWindowsSafeName', () => {
       const once = toWindowsSafeName(name);
       assert.equal(toWindowsSafeName(once), once);
     }
+  });
+});
+
+describe('buildCopyName', () => {
+  it('inserts the suffix before the extension of files', () => {
+    assert.equal(buildCopyName('report.pdf', false, []), 'report (copie).pdf');
+    assert.equal(buildCopyName('archive.tar.gz', false, []), 'archive.tar (copie).gz');
+  });
+
+  it('appends the suffix to folders, dotfiles and extensionless names', () => {
+    assert.equal(buildCopyName('assets.v2', true, []), 'assets.v2 (copie)');
+    assert.equal(buildCopyName('.env', false, []), '.env (copie)');
+    assert.equal(buildCopyName('Makefile', false, []), 'Makefile (copie)');
+  });
+
+  it('skips names that are already taken', () => {
+    const taken = ['a (copie).txt', 'a (copie 2).txt'];
+    assert.equal(buildCopyName('a.txt', false, taken), 'a (copie 3).txt');
+  });
+});
+
+describe('parentPath', () => {
+  it('returns the parent of remote and local paths', () => {
+    assert.equal(parentPath('/a/b/c.txt'), '/a/b');
+    assert.equal(parentPath('/c.txt'), '/');
+    assert.equal(parentPath('C:\\Users\\me'), 'C:\\Users');
+    assert.equal(parentPath('C:\\file.txt'), 'C:\\');
   });
 });

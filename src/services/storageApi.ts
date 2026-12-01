@@ -1,5 +1,5 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
-import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
+import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
 
@@ -237,6 +237,27 @@ export const storageApi = {
     });
   },
 
+  async createFile(profileId: string | undefined, path: string): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] createFile:', path);
+      return;
+    }
+    await invoke('storage_create_file', { profileId: profileId || null, path });
+  },
+
+  async copyItem(profileId: string | undefined, srcPath: string, dstPath: string, isDir: boolean): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] copy:', srcPath, '->', dstPath);
+      return;
+    }
+    await invoke('storage_copy', { profileId: profileId || null, srcPath, dstPath, isDir });
+  },
+
+  async dirSize(profileId: string | undefined, path: string): Promise<DirSize> {
+    if (!isTauri()) return { total_bytes: 0, file_count: 0, dir_count: 0, unreadable_dirs: 0 };
+    return await invoke<DirSize>('storage_dir_size', { profileId: profileId || null, path });
+  },
+
   async deleteFile(profileId: string | undefined, path: string, isDir: boolean): Promise<void> {
     if (!isTauri()) {
       console.log('[Mock] delete:', path, isDir);
@@ -437,6 +458,27 @@ export const storageApi = {
       return;
     }
     await invoke('local_create_dir', { path });
+  },
+
+  async createLocalFile(path: string): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] createLocalFile:', path);
+      return;
+    }
+    await invoke('local_create_file', { path });
+  },
+
+  async copyLocalItem(srcPath: string, dstPath: string): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] copyLocalItem:', srcPath, '->', dstPath);
+      return;
+    }
+    await invoke('local_copy', { srcPath, dstPath });
+  },
+
+  async localDirSize(path: string): Promise<DirSize> {
+    if (!isTauri()) return { total_bytes: 0, file_count: 0, dir_count: 0, unreadable_dirs: 0 };
+    return await invoke<DirSize>('local_dir_size', { path });
   },
 
   async deleteLocalItem(path: string): Promise<void> {

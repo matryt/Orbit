@@ -69,6 +69,15 @@ export interface FileEntry {
   etag?: string;
 }
 
+/** Recursive size of a directory (see `DirSize` in `models.rs`). */
+export interface DirSize {
+  total_bytes: number;
+  file_count: number;
+  dir_count: number;
+  /** Subdirectories that could not be read; the totals are then a lower bound. */
+  unreadable_dirs: number;
+}
+
 /** State of a remote file being edited with a local editor (see `local_edit.rs`). */
 export type LocalEditStatus = 'synced' | 'uploading' | 'conflict' | 'error';
 

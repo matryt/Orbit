@@ -1,8 +1,8 @@
 import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { useOrbitStore, TransferRequest } from '../../store/useOrbitStore';
 import { FileIcon } from './FileIcon';
-import { formatBytes, formatDate } from '../../lib/utils';
-import { FileEntry } from '../../types';
+import { formatBytes, formatDate, formatDateTimeFull } from '../../lib/utils';
+import { DirSize, FileEntry } from '../../types';
 import {
   FolderUp,
   HardDrive,
@@ -27,6 +27,11 @@ import {
   Terminal,
   KeyRound,
   FilePen,
+  Copy,
+  CopyPlus,
+  ClipboardPaste,
+  FilePlus,
+  Calculator,
 } from 'lucide-react';
 import { PermissionsModal } from '../modals/PermissionsModal';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -48,6 +53,10 @@ interface ExplorerViewProps {
   title?: string;
   isLocal?: boolean;
 }
+
+// Shortcut label shown in menus: ⌘ on macOS, Ctrl+ elsewhere.
+const MOD_KEY =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 interface ContextMenuState {
   x: number;
@@ -99,7 +108,18 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     activeProfileId,
     openLocalEdit,
     isElevated,
+    createRemoteFile,
+    createLocalFile,
+    clipboard,
+    copyToClipboard,
+    canPaste,
+    pasteClipboard,
+    duplicateItems,
   } = useOrbitStore();
+
+  const pane = isLocal ? 'local' : 'remote';
+  // `clipboard` is read so the menu re-renders when it changes.
+  const pasteAvailable = Boolean(clipboard) && canPaste(pane);
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';
@@ -175,6 +195,17 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   }, [deleteTarget, isLocal]);
 
   const [newFolderNameInput, setNewFolderNameInput] = useState('');
+  const [isNewFileOpen, setNewFileOpen] = useState(false);
+  const [newFileNameInput, setNewFileNameInput] = useState('');
+
+  // Folder sizes computed on demand, keyed by path; cleared when navigating elsewhere.
+  const [dirSizes, setDirSizes] = useState<Record<string, DirSize | 'loading' | 'error'>>({});
+  useEffect(() => {
+    setDirSizes({});
+  }, [currentPath]);
+
+  // Feedback for operations that run without a modal (copy, paste, duplicate).
+  const [actionStatus, setActionStatus] = useState<{ kind: 'busy' | 'error'; message: string } | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -250,7 +281,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   // Keyboard navigation & shortcuts inside list
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // If a modal is open, let modal handle keys
-    if (isNewFolderModalOpen || renameTarget || deleteTarget || permissionsTarget) return;
+    if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget) return;
+
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === 'v' && pasteAvailable) {
+      e.preventDefault();
+      handlePaste();
+      return;
+    }
 
     if (sortedFiles.length === 0) return;
 
@@ -270,6 +308,12 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       if (selectedFile) {
         handleRowDoubleClick(selectedFile);
       }
+    } else if (mod && e.key.toLowerCase() === 'c' && selectedFile) {
+      e.preventDefault();
+      handleCopy(selectedFile);
+    } else if (mod && e.key.toLowerCase() === 'd' && selectedFile) {
+      e.preventDefault();
+      handleDuplicate(selectedFile);
     } else if (e.key === 'F2' && selectedFile) {
       e.preventDefault();
       setRenameTarget(selectedFile);
@@ -288,7 +332,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     onSelect(file.path, false);
 
     const menuWidth = 200;
-    const menuHeight = isLocal ? 180 : 260;
+    const menuHeight = isLocal ? 330 : 440;
     const x = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
     const y = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
 
@@ -301,7 +345,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     setActivePane(isLocal ? 'local' : 'remote');
 
     const menuWidth = 200;
-    const menuHeight = isLocal ? 120 : 160;
+    const menuHeight = isLocal ? 170 : 230;
     const x = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
     const y = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
 
@@ -398,6 +442,95 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     }
     const target = localDownloadTarget(storeLocalPath, file.name);
     await downloadFile(file.path, target, file.name);
+  };
+
+  // Entries an action applies to: the whole selection when `file` belongs to it.
+  const actionEntries = (file: FileEntry): FileEntry[] => {
+    if (selectedPaths.length > 1 && selectedPaths.includes(file.path)) {
+      const selected = files.filter((f) => selectedPaths.includes(f.path));
+      if (selected.length > 0) return selected;
+    }
+    return [file];
+  };
+
+  const runAction = async (busyMessage: string, action: () => Promise<void>) => {
+    setActionStatus({ kind: 'busy', message: busyMessage });
+    try {
+      await action();
+      setActionStatus(null);
+    } catch (err: any) {
+      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      setActionStatus({ kind: 'error', message: msg });
+    }
+  };
+
+  const handleCopy = (file: FileEntry) => {
+    setContextMenu(null);
+    copyToClipboard(pane, actionEntries(file));
+  };
+
+  const handleDuplicate = (file: FileEntry) => {
+    setContextMenu(null);
+    const entries = actionEntries(file);
+    runAction(
+      entries.length > 1 ? `Duplication de ${entries.length} éléments…` : `Duplication de « ${file.name} »…`,
+      () => duplicateItems(pane, entries)
+    );
+  };
+
+  const handlePaste = (destDir?: string) => {
+    setContextMenu(null);
+    const count = clipboard?.entries.length ?? 0;
+    runAction(
+      `Copie de ${count} élément${count > 1 ? 's' : ''} sur ${isLocal ? 'le disque local' : 'le serveur'}…`,
+      () => pasteClipboard(pane, destDir)
+    );
+  };
+
+  const handleComputeSize = async (file: FileEntry) => {
+    setContextMenu(null);
+    const path = file.path;
+    setDirSizes((prev) => ({ ...prev, [path]: 'loading' }));
+    try {
+      const size = isLocal
+        ? await storageApi.localDirSize(path)
+        : await storageApi.dirSize(activeProfileId, path);
+      setDirSizes((prev) => (prev[path] === undefined ? prev : { ...prev, [path]: size }));
+    } catch (err: any) {
+      setDirSizes((prev) => (prev[path] === undefined ? prev : { ...prev, [path]: 'error' }));
+      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      setActionStatus({ kind: 'error', message: `Taille de « ${file.name} » : ${msg}` });
+    }
+  };
+
+  const openNewFileModal = () => {
+    setActivePane(pane);
+    setContextMenu(null);
+    setNewFileNameInput('');
+    setModalError(null);
+    setNewFileOpen(true);
+  };
+
+  const handleCreateFileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newFileNameInput.trim();
+    if (!name) return;
+    setIsSubmitting(true);
+    setModalError(null);
+    try {
+      if (isLocal) {
+        await createLocalFile(name);
+      } else {
+        await createRemoteFile(name);
+      }
+      setNewFileOpen(false);
+      setNewFileNameInput('');
+    } catch (err: any) {
+      const msg = typeof err === 'string' ? err : err?.message || 'Erreur lors de la création du fichier';
+      setModalError(msg);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Submit New Folder
@@ -846,6 +979,34 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         </div>
       )}
 
+      {/* Copy / paste / size feedback */}
+      {actionStatus && (
+        <div
+          role="status"
+          onKeyDown={(e) => e.stopPropagation()}
+          className={`mx-2 my-1.5 p-2.5 rounded-lg flex items-start justify-between gap-2.5 text-xs border ${actionStatus.kind === 'error' ? 'bg-red-500/10 border-red-500/25 text-red-300' : 'bg-sky-500/10 border-sky-500/25 text-sky-200'}`}
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            {actionStatus.kind === 'busy' ? (
+              <Loader2 className="w-4 h-4 animate-spin flex-shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+            )}
+            <span className="break-words min-w-0">{actionStatus.message}</span>
+          </div>
+          {actionStatus.kind === 'error' && (
+            <button
+              type="button"
+              onClick={() => setActionStatus(null)}
+              className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors flex-shrink-0"
+              title="Masquer l'alerte"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Files List */}
       <div className="relative flex-1 overflow-y-auto px-1 py-1 divide-y divide-transparent">
         {isTargetOfDrag && (
@@ -961,9 +1122,30 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </div>
 
                 {/* Size */}
-                <div className="col-span-2 text-right font-mono text-[11px] text-zinc-400">
-                  {file.is_dir ? '--' : formatBytes(file.size)}
-                </div>
+                {(() => {
+                  const dirSize = file.is_dir ? dirSizes[file.path] : undefined;
+                  let label = file.is_dir ? '--' : formatBytes(file.size);
+                  let tooltip: string | undefined;
+                  if (dirSize === 'loading') label = '…';
+                  else if (dirSize === 'error') label = '?';
+                  else if (dirSize) {
+                    const partial = dirSize.unreadable_dirs > 0;
+                    label = `${partial ? '≥ ' : ''}${dirSize.total_bytes === 0 ? '0 B' : formatBytes(dirSize.total_bytes)}`;
+                    tooltip = `${dirSize.total_bytes.toLocaleString()} octets · ${dirSize.file_count.toLocaleString()} fichier(s) · ${dirSize.dir_count.toLocaleString()} dossier(s)${partial ? ` · ${dirSize.unreadable_dirs} dossier(s) illisible(s) ignoré(s)` : ''}`;
+                  }
+                  return (
+                    <div
+                      className={`col-span-2 text-right font-mono text-[11px] ${dirSize && dirSize !== 'error' ? 'text-sky-300' : 'text-zinc-400'}`}
+                      title={tooltip}
+                    >
+                      {dirSize === 'loading' ? (
+                        <Loader2 className="w-3 h-3 animate-spin inline-block text-zinc-500" />
+                      ) : (
+                        label
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Owner / Group */}
                 <div
@@ -974,7 +1156,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </div>
 
                 {/* Modified date */}
-                <div className="col-span-2 text-right text-[11px] text-zinc-400">
+                <div
+                  className="col-span-2 text-right text-[11px] text-zinc-400"
+                  title={formatDateTimeFull(file.modified_at)}
+                >
                   {formatDate(file.modified_at)}
                 </div>
 
@@ -1127,6 +1312,57 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">F2</kbd>
               </button>
 
+              {/* Copy (pasted later in the same storage) */}
+              <button
+                type="button"
+                onClick={() => handleCopy(contextMenu.file!)}
+                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <Copy className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Copier</span>
+                </div>
+                <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">{MOD_KEY}C</kbd>
+              </button>
+
+              {/* Duplicate next to the original */}
+              <button
+                type="button"
+                onClick={() => handleDuplicate(contextMenu.file!)}
+                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                title={!isLocal && isSftp ? 'Le protocole SFTP ne sait pas copier côté serveur : les données transitent par cette machine' : undefined}
+              >
+                <div className="flex items-center gap-2">
+                  <CopyPlus className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Dupliquer</span>
+                </div>
+                <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">{MOD_KEY}D</kbd>
+              </button>
+
+              {/* Paste into this folder */}
+              {contextMenu.file.is_dir && pasteAvailable && (
+                <button
+                  type="button"
+                  onClick={() => handlePaste(contextMenu.file!.path)}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Coller dans ce dossier</span>
+                </button>
+              )}
+
+              {/* Recursive folder size */}
+              {contextMenu.file.is_dir && (
+                <button
+                  type="button"
+                  onClick={() => handleComputeSize(contextMenu.file!)}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                  <Calculator className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Calculer la taille</span>
+                </button>
+              )}
+
               {/* Permissions (Local & SFTP) */}
               {(isLocal || isSftp) && (
                 <button
@@ -1159,6 +1395,15 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               >
                 <FolderPlus className="w-3.5 h-3.5 text-indigo-400" />
                 <span>Nouveau dossier...</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openNewFileModal}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+              >
+                <FilePlus className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Nouveau fichier...</span>
               </button>
 
               <div className="my-1 border-t border-white/10" />
@@ -1221,6 +1466,31 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <FolderPlus className="w-3.5 h-3.5 text-indigo-400" />
                 <span>Nouveau dossier...</span>
               </button>
+
+              <button
+                type="button"
+                onClick={openNewFileModal}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+              >
+                <FilePlus className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Nouveau fichier...</span>
+              </button>
+
+              {pasteAvailable && (
+                <button
+                  type="button"
+                  onClick={() => handlePaste()}
+                  className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <ClipboardPaste className="w-3.5 h-3.5 text-sky-400" />
+                    <span>
+                      Coller {clipboard!.entries.length > 1 ? `${clipboard!.entries.length} éléments` : `« ${clipboard!.entries[0]?.name} »`}
+                    </span>
+                  </div>
+                  <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">{MOD_KEY}V</kbd>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1308,6 +1578,86 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   type="submit"
                   disabled={isSubmitting || !newFolderNameInput.trim()}
                   className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Créer</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Nouveau fichier */}
+      {isNewFileOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') setNewFileOpen(false);
+            }}
+            className="w-full max-w-sm bg-[#161926] border border-white/10 rounded-xl shadow-2xl p-5 text-zinc-200"
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+                  <FilePlus className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Nouveau fichier</h3>
+                  <p className="text-[11px] text-zinc-400 truncate max-w-[220px]">
+                    Dans : {currentPath}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewFileOpen(false)}
+                className="p-1 rounded text-zinc-500 hover:text-white transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {modalError && (
+              <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                <span>{modalError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleCreateFileSubmit}>
+              <div className="mb-4">
+                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                  Nom du fichier
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={newFileNameInput}
+                  onChange={(e) => setNewFileNameInput(e.target.value)}
+                  placeholder="ex: README.md, .env, notes.txt..."
+                  className="w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 font-mono"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewFileOpen(false)}
+                  disabled={isSubmitting}
+                  className="px-3 py-1.5 rounded-md hover:bg-white/10 text-xs text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !newFileNameInput.trim()}
+                  className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>Créer</span>

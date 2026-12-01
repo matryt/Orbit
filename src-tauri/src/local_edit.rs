@@ -1171,6 +1171,12 @@ mod tests {
         async fn create_dir(&self, _path: &str) -> Result<(), AppError> {
             Ok(())
         }
+        async fn create_file(&self, _path: &str) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn copy(&self, _src: &str, _dst: &str, _is_dir: bool) -> Result<(), AppError> {
+            Ok(())
+        }
         async fn rename(&self, _from: &str, _to: &str) -> Result<(), AppError> {
             Ok(())
         }

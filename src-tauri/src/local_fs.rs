@@ -197,7 +197,7 @@ pub fn list_local_directory(
                 let datetime: chrono::DateTime<chrono::Utc> = t.into();
                 datetime.to_rfc3339()
             })
-            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+            .unwrap_or_default();
 
         #[cfg(unix)]
         let (permissions, owner, group) = {
@@ -280,6 +280,77 @@ pub fn delete_local_item(path: &str) -> Result<(), AppError> {
     } else {
         std::fs::remove_file(p).map_err(AppError::from)
     }
+}
+
+/// Creates an empty file; fails when something already exists at `path`.
+pub fn create_local_file(path: &str) -> Result<(), AppError> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(|_| ())
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                AppError::InvalidPath(format!("Un élément nommé '{path}' existe déjà"))
+            } else {
+                AppError::from(e)
+            }
+        })
+}
+
+/// Copies a file, symlink or directory tree. Symlinks are recreated, never followed.
+pub fn copy_local_item(src: &str, dst: &str) -> Result<(), AppError> {
+    let src_p = Path::new(src);
+    let dst_p = Path::new(dst);
+    let meta = std::fs::symlink_metadata(src_p)
+        .map_err(|_| AppError::NotFound(format!("Fichier source introuvable: {src}")))?;
+    if std::fs::symlink_metadata(dst_p).is_ok() {
+        return Err(AppError::InvalidPath(format!(
+            "Un élément portant le nom '{}' existe déjà",
+            dst_p.display()
+        )));
+    }
+    if meta.is_dir() {
+        let src_canon = std::fs::canonicalize(src_p)?;
+        let dst_parent = dst_p
+            .parent()
+            .ok_or_else(|| AppError::InvalidPath(format!("Destination invalide: {dst}")))?;
+        if std::fs::canonicalize(dst_parent)?.starts_with(&src_canon) {
+            return Err(AppError::InvalidPath(
+                "Impossible de copier un dossier dans lui-même".into(),
+            ));
+        }
+    }
+    copy_local_recursive(src_p, dst_p, &meta)
+}
+
+fn copy_local_recursive(src: &Path, dst: &Path, meta: &std::fs::Metadata) -> Result<(), AppError> {
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(src)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, dst)?;
+        #[cfg(windows)]
+        {
+            if std::fs::metadata(src).is_ok_and(|m| m.is_dir()) {
+                std::os::windows::fs::symlink_dir(&target, dst)?;
+            } else {
+                std::os::windows::fs::symlink_file(&target, dst)?;
+            }
+        }
+        return Ok(());
+    }
+    if meta.is_dir() {
+        std::fs::create_dir(dst)?;
+        for item in std::fs::read_dir(src)? {
+            let item = item?;
+            let child_meta = std::fs::symlink_metadata(item.path())?;
+            copy_local_recursive(&item.path(), &dst.join(item.file_name()), &child_meta)?;
+        }
+        std::fs::set_permissions(dst, meta.permissions())?;
+        return Ok(());
+    }
+    std::fs::copy(src, dst)?;
+    Ok(())
 }
 
 pub fn rename_local_item(old_path: &str, new_path: &str) -> Result<(), AppError> {
@@ -524,6 +595,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn test_create_local_file_refuses_existing() {
+        let dir = create_test_dir();
+        let path = dir.join("empty.txt");
+        let path_str = path.to_string_lossy().to_string();
+        create_local_file(&path_str).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        assert!(create_local_file(&path_str).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_copy_local_item_file_and_tree() {
+        let dir = create_test_dir();
+        std::fs::create_dir_all(dir.join("src/nested")).unwrap();
+        std::fs::write(dir.join("src/a.txt"), "aaa").unwrap();
+        std::fs::write(dir.join("src/nested/b.txt"), "bb").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a.txt", dir.join("src/link")).unwrap();
+        let s = |p: &str| dir.join(p).to_string_lossy().to_string();
+
+        copy_local_item(&s("src/a.txt"), &s("a-copy.txt")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a-copy.txt")).unwrap(),
+            "aaa"
+        );
+
+        copy_local_item(&s("src"), &s("dst")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("dst/nested/b.txt")).unwrap(),
+            "bb"
+        );
+        #[cfg(unix)]
+        assert!(
+            std::fs::symlink_metadata(dir.join("dst/link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+
+        // Existing destination and copy into itself are refused.
+        assert!(copy_local_item(&s("src/a.txt"), &s("a-copy.txt")).is_err());
+        assert!(copy_local_item(&s("src"), &s("src/nested/inner")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
