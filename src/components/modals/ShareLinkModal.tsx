@@ -8,10 +8,13 @@ import {
   formatDuration,
   parseDuration,
 } from '../../lib/presignDuration';
+import { isInsecureRemoteEndpoint } from '../../lib/s3Utils';
 
 interface ShareLinkModalProps {
   file: FileEntry | null;
   profileId: string | undefined;
+  /** S3 endpoint of the profile, used to warn about plain-HTTP links. */
+  endpoint?: string;
   onClose: () => void;
 }
 
@@ -21,7 +24,7 @@ interface GeneratedLink {
   seconds: number;
 }
 
-export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId, onClose }) => {
+export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId, endpoint, onClose }) => {
   const [amount, setAmount] = useState('1');
   const [unit, setUnit] = useState<DurationUnit>('hours');
   const [link, setLink] = useState<GeneratedLink | null>(null);
@@ -58,6 +61,8 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
 
   const parsed = parseDuration(amount, unit);
   const validationError = 'error' in parsed ? parsed.error : null;
+
+  const insecureEndpoint = isInsecureRemoteEndpoint(endpoint);
 
   const applyPreset = (seconds: number) => {
     // Express the preset in the largest unit that divides it exactly.
@@ -142,6 +147,16 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
             </div>
           )}
 
+          {insecureEndpoint && (
+            <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span>
+                Cet endpoint utilise HTTP sans chiffrement : le lien et le fichier téléchargé circuleront en clair
+                et pourront être interceptés sur le réseau.
+              </span>
+            </div>
+          )}
+
           <div className="space-y-2">
             <label htmlFor="share-link-amount" className="block text-xs font-medium text-zinc-300">
               Durée de validité
@@ -154,20 +169,22 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                 min={1}
                 step={1}
                 value={amount}
+                disabled={isGenerating}
                 onChange={(e) => {
                   setAmount(e.target.value);
                   setLink(null);
                 }}
-                className="flex-1 px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors"
+                className="flex-1 px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
               />
               <select
                 aria-label="Unité de durée"
                 value={unit}
+                disabled={isGenerating}
                 onChange={(e) => {
                   setUnit(e.target.value as DurationUnit);
                   setLink(null);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors"
+                className="px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
               >
                 <option value="minutes">minutes</option>
                 <option value="hours">heures</option>
@@ -181,8 +198,9 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                   <button
                     key={preset.seconds}
                     type="button"
+                    disabled={isGenerating}
                     onClick={() => applyPreset(preset.seconds)}
-                    className={`px-2 py-0.5 rounded-md text-[11px] border transition-colors ${
+                    className={`px-2 py-0.5 rounded-md text-[11px] border transition-colors disabled:opacity-50 ${
                       active
                         ? 'bg-indigo-600/30 border-indigo-500/50 text-white'
                         : 'bg-white/5 border-white/10 text-zinc-400 hover:text-white hover:bg-white/10'

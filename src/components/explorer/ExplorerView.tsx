@@ -1870,6 +1870,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       <ShareLinkModal
         file={shareTarget}
         profileId={activeProfileId ?? undefined}
+        endpoint={activeProfile?.endpoint}
         onClose={() => setShareTarget(null)}
       />
     </div>

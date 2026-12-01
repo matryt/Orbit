@@ -50,3 +50,25 @@ export function formatS3Uri(bucket: string, key?: string): string {
   const cleanKey = key.trim().replace(/^\/+/, '');
   return cleanKey ? `s3://${cleanBucket}/${cleanKey}` : `s3://${cleanBucket}`;
 }
+
+/**
+ * True when the endpoint uses plain HTTP to a non-loopback host: presigned links
+ * (and the downloaded content) then travel unencrypted over the network.
+ */
+export function isInsecureRemoteEndpoint(endpoint?: string): boolean {
+  const normalized = normalizeS3Endpoint(endpoint);
+  if (!normalized || !normalized.startsWith('http://')) return false;
+  let host: string;
+  try {
+    host = new URL(normalized).hostname.toLowerCase();
+  } catch {
+    return true;
+  }
+  const isLoopback =
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '[::1]' ||
+    host === '::1' ||
+    /^127\.\d+\.\d+\.\d+$/.test(host);
+  return !isLoopback;
+}

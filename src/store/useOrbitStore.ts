@@ -544,6 +544,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set({
       activeProfileId: id,
       currentPath: '/',
+      // Drop the previous profile's listing so its paths cannot be acted on with the new session.
+      remoteFiles: [],
       selectedRemotePath: null,
       selectedRemotePaths: [],
       connectionError: null,
