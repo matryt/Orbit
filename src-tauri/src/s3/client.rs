@@ -1,10 +1,12 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use aws_config::Region;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::Credentials;
+use aws_sdk_s3::presigning::PresigningConfig;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use tokio::io::AsyncWriteExt;
@@ -24,6 +26,8 @@ use crate::walk::{
 const MAX_SINGLE_COPY_BYTES: u64 = 5_000_000_000;
 /// Part size used by multipart copies (well within S3's 5 MiB..5 GiB and 10 000 parts limits).
 const MULTIPART_COPY_PART_BYTES: u64 = 512 * 1024 * 1024;
+/// Longest validity accepted by SigV4 presigned URLs (7 days).
+pub const MAX_PRESIGN_EXPIRY_SECS: u64 = 7 * 24 * 60 * 60;
 
 pub struct S3Provider {
     client: Client,
@@ -896,6 +900,31 @@ impl StorageProvider for S3Provider {
         Ok(data.into_bytes().to_vec())
     }
 
+    async fn presigned_url(&self, path: &str, expires_in_secs: u64) -> Result<String, AppError> {
+        if expires_in_secs == 0 || expires_in_secs > MAX_PRESIGN_EXPIRY_SECS {
+            return Err(AppError::Config(format!(
+                "La durée de validité doit être comprise entre 1 seconde et 7 jours (reçu : {expires_in_secs} s)"
+            )));
+        }
+        let key = Self::normalize_key(path);
+        if key.is_empty() || key.ends_with('/') {
+            return Err(AppError::InvalidPath(format!(
+                "{path} est un dossier : seuls les fichiers peuvent être partagés"
+            )));
+        }
+        let presigning = PresigningConfig::expires_in(Duration::from_secs(expires_in_secs))
+            .map_err(|e| AppError::Config(format!("Durée de validité invalide : {e}")))?;
+        let request = self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(&key)
+            .presigned(presigning)
+            .await
+            .map_err(|e| AppError::S3(format!("Impossible de générer le lien de partage : {e}")))?;
+        Ok(request.uri().to_string())
+    }
+
     async fn walk(&self, root: &str) -> Result<Vec<WalkEntry>, AppError> {
         let prefix = Self::normalize_prefix(root);
         let mut files = Vec::new();
@@ -1284,5 +1313,51 @@ mod tests {
 
         let err_empty = provider.fingerprint("").await.unwrap_err();
         assert!(matches!(err_empty, AppError::InvalidPath(_)));
+    }
+
+    async fn test_provider(endpoint: Option<&str>) -> S3Provider {
+        S3Provider::new(S3ConnectConfig {
+            profile_id: "test-profile".into(),
+            bucket: "my-bucket".into(),
+            endpoint: endpoint.map(Into::into),
+            region: Some("us-east-1".into()),
+            access_key: "AKIDEXAMPLE".into(),
+            secret_key: Some("secret".into()),
+            force_path_style: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_presigned_url_contains_key_and_expiry() {
+        let provider = test_provider(Some("https://minio.example.com")).await;
+        let url = provider
+            .presigned_url("/docs/report final.pdf", 3600)
+            .await
+            .unwrap();
+        assert!(url.starts_with("https://minio.example.com/my-bucket/docs/report%20final.pdf?"));
+        assert!(url.contains("X-Amz-Expires=3600"));
+        assert!(url.contains("X-Amz-Signature="));
+        assert!(url.contains("X-Amz-Credential=AKIDEXAMPLE"));
+    }
+
+    #[tokio::test]
+    async fn test_presigned_url_rejects_invalid_requests() {
+        let provider = test_provider(None).await;
+        for (path, secs) in [
+            ("file.txt", 0),
+            ("file.txt", MAX_PRESIGN_EXPIRY_SECS + 1),
+            ("folder/", 60),
+            ("/", 60),
+        ] {
+            assert!(provider.presigned_url(path, secs).await.is_err());
+        }
+        assert!(
+            provider
+                .presigned_url("file.txt", MAX_PRESIGN_EXPIRY_SECS)
+                .await
+                .is_ok()
+        );
     }
 }

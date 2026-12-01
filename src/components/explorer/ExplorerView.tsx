@@ -32,8 +32,10 @@ import {
   ClipboardPaste,
   FilePlus,
   Calculator,
+  Link2,
 } from 'lucide-react';
 import { PermissionsModal } from '../modals/PermissionsModal';
+import { ShareLinkModal } from '../modals/ShareLinkModal';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { isTauri, storageApi } from '../../services/storageApi';
 import {
@@ -123,6 +125,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';
+  const isS3 = activeProfile?.type === 's3';
 
   const selectedPaths = isLocal ? selectedLocalPaths : selectedRemotePaths;
 
@@ -167,6 +170,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const [deleteItemCount, setDeleteItemCount] = useState<number | null>(null);
 
   const [permissionsTarget, setPermissionsTarget] = useState<FileEntry | null>(null);
+  const [shareTarget, setShareTarget] = useState<FileEntry | null>(null);
 
   useEffect(() => {
     if (!deleteTarget || !deleteTarget.is_dir) {
@@ -292,7 +296,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   // Keyboard navigation & shortcuts inside list
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // If a modal is open, let modal handle keys
-    if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget) return;
+    if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget || shareTarget) return;
 
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'v' && pasteAvailable) {
@@ -1295,6 +1299,22 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
+              {/* Presigned share link (S3 files only) */}
+              {!isLocal && isS3 && !contextMenu.file.is_dir && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = contextMenu.file;
+                    setContextMenu(null);
+                    if (target) setShareTarget(target);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                  <Link2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Partager un lien...</span>
+                </button>
+              )}
+
               {/* Ouvrir un terminal ici (Dossier distant SFTP) */}
               {!isLocal && contextMenu.file.is_dir && isSftp && (
                 <button
@@ -1846,6 +1866,11 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         directoryFiles={files}
         onClose={() => setPermissionsTarget(null)}
         onSave={handleSavePermissions}
+      />
+      <ShareLinkModal
+        file={shareTarget}
+        profileId={activeProfileId ?? undefined}
+        onClose={() => setShareTarget(null)}
       />
     </div>
   );

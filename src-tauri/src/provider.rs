@@ -90,6 +90,15 @@ pub trait StorageProvider: Send + Sync {
         })
     }
 
+    /// Returns a time-limited URL granting anonymous read access to the file at `path`.
+    /// Only object storages support it; the default implementation rejects the request.
+    async fn presigned_url(&self, path: &str, expires_in_secs: u64) -> Result<String, AppError> {
+        let _ = (path, expires_in_secs);
+        Err(AppError::Config(
+            "Les liens de partage ne sont disponibles que pour les connexions S3".to_string(),
+        ))
+    }
+
     fn is_elevated(&self) -> bool {
         false
     }

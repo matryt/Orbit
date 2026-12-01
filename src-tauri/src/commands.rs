@@ -412,6 +412,17 @@ pub async fn storage_dir_size(
 }
 
 #[tauri::command]
+pub async fn storage_presigned_url(
+    profile_id: Option<String>,
+    path: String,
+    expires_in_secs: u64,
+    state: State<'_, SessionManager>,
+) -> Result<String, AppError> {
+    let provider = state.get_provider(profile_id.as_deref()).await?;
+    provider.presigned_url(&path, expires_in_secs).await
+}
+
+#[tauri::command]
 pub async fn storage_read_preview(
     profile_id: Option<String>,
     path: String,

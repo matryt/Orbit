@@ -253,6 +253,12 @@ export const storageApi = {
     await invoke('storage_copy', { profileId: profileId || null, srcPath, dstPath, isDir });
   },
 
+  /** Generates a time-limited download URL for an S3 object. */
+  async presignedUrl(profileId: string | undefined, path: string, expiresInSecs: number): Promise<string> {
+    if (!isTauri()) return `https://example.com/mock-bucket${path}?X-Amz-Expires=${expiresInSecs}`;
+    return await invoke<string>('storage_presigned_url', { profileId: profileId || null, path, expiresInSecs });
+  },
+
   async dirSize(profileId: string | undefined, path: string): Promise<DirSize> {
     if (!isTauri()) return { total_bytes: 0, file_count: 0, dir_count: 0, skipped_entries: 0 };
     return await invoke<DirSize>('storage_dir_size', { profileId: profileId || null, path });
