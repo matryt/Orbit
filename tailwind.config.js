@@ -8,16 +8,29 @@ export default {
   theme: {
     extend: {
       colors: {
-        background: "#0c0d12",
+        background: "rgb(var(--orbit-bg) / <alpha-value>)",
         surface: {
-          DEFAULT: "#12141c",
-          hover: "#181b26",
-          active: "#1f2332",
-          muted: "#0f1017",
+          DEFAULT: "rgb(var(--orbit-surface) / <alpha-value>)",
+          elevated: "rgb(var(--orbit-surface-elevated) / <alpha-value>)",
+          hover: "rgb(var(--orbit-surface-hover) / <alpha-value>)",
+          active: "rgb(var(--orbit-surface-active) / <alpha-value>)",
+          muted: "rgb(var(--orbit-surface-muted) / <alpha-value>)",
+          inset: "rgb(var(--orbit-surface-inset) / <alpha-value>)",
         },
         border: {
-          subtle: "rgba(255, 255, 255, 0.07)",
-          light: "rgba(255, 255, 255, 0.12)",
+          subtle: "var(--orbit-border-subtle)",
+          light: "var(--orbit-border-light)",
+        },
+        fg: {
+          DEFAULT: "rgb(var(--orbit-fg) / <alpha-value>)",
+          secondary: "rgb(var(--orbit-fg-secondary) / <alpha-value>)",
+          muted: "rgb(var(--orbit-fg-muted) / <alpha-value>)",
+          subtle: "rgb(var(--orbit-fg-subtle) / <alpha-value>)",
+        },
+        fill: {
+          subtle: "var(--orbit-fill-subtle)",
+          hover: "var(--orbit-fill-hover)",
+          strong: "var(--orbit-fill-strong)",
         },
         accent: {
           s3: "#f59e0b",      // Amber
@@ -47,4 +60,3 @@ export default {
   },
   plugins: [],
 }
-

@@ -16,13 +16,13 @@ const STATUS_LABEL: Record<LocalEditInfo['status'], string> = {
 function StatusIcon({ status }: { status: LocalEditInfo['status'] }) {
   switch (status) {
     case 'synced':
-      return <CloudCheck className="w-3.5 h-3.5 text-emerald-400" />;
+      return <CloudCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />;
     case 'uploading':
-      return <Loader2 className="w-3.5 h-3.5 text-sky-400 animate-spin" />;
+      return <Loader2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 animate-spin" />;
     case 'conflict':
-      return <CloudAlert className="w-3.5 h-3.5 text-amber-400" />;
+      return <CloudAlert className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />;
     case 'error':
-      return <CloudAlert className="w-3.5 h-3.5 text-red-400" />;
+      return <CloudAlert className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />;
   }
 }
 
@@ -46,15 +46,15 @@ export const LocalEditsIndicator: React.FC = () => {
   const problems = unsyncedLocalEdits(localEdits).filter((e) => e.status !== 'uploading').length;
   const uploading = localEdits.some((e) => e.status === 'uploading');
   const pillClass = problems > 0
-    ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
-    : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300';
+    ? 'bg-amber-500/15 border-amber-500/30 text-amber-700 dark:text-amber-300'
+    : 'bg-emerald-500/10 border-emerald-500/25 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-300';
 
   return (
     <div ref={ref} className="relative">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium transition-colors hover:brightness-125 ${pillClass}`}
+        className={`flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium transition-colors hover:brightness-95 dark:hover:brightness-125 ${pillClass}`}
         title="Fichiers en édition locale"
       >
         {uploading ? <CloudUpload className="w-3 h-3 animate-pulse" /> : <FilePen className="w-3 h-3" />}
@@ -62,39 +62,39 @@ export const LocalEditsIndicator: React.FC = () => {
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-1.5 z-50 w-80 bg-[#141722]/95 backdrop-blur-xl border border-white/10 rounded-lg shadow-2xl py-1 text-xs text-zinc-300">
-          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-zinc-500">
+        <div className="absolute right-0 top-full mt-1.5 z-50 w-80 bg-surface-elevated/95 backdrop-blur-xl border border-border-light rounded-lg shadow-2xl py-1 text-xs text-fg-secondary">
+          <div className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-fg-subtle">
             Édition locale — envoi à chaque enregistrement
           </div>
           {localEdits.map((edit) => {
             const profileName = profiles.find((p) => p.id === edit.profile_id)?.name ?? edit.profile_id;
             const canReopen = edit.profile_id === activeProfileId;
             return (
-              <div key={edit.id} className="px-3 py-2 border-t border-white/5">
+              <div key={edit.id} className="px-3 py-2 border-t border-border-subtle">
                 <div className="flex items-center gap-2 min-w-0">
                   <StatusIcon status={edit.status} />
-                  <span className="truncate font-medium text-zinc-200" title={edit.remote_path}>
+                  <span className="truncate font-medium text-fg" title={edit.remote_path}>
                     {edit.file_name}
                   </span>
-                  <span className="ml-auto text-[10px] text-zinc-500 flex-shrink-0">{STATUS_LABEL[edit.status]}</span>
+                  <span className="ml-auto text-[10px] text-fg-subtle flex-shrink-0">{STATUS_LABEL[edit.status]}</span>
                 </div>
-                <div className="mt-0.5 text-[10px] text-zinc-500 truncate font-mono" title={`${profileName} : ${edit.remote_path}`}>
+                <div className="mt-0.5 text-[10px] text-fg-subtle truncate font-mono" title={`${profileName} : ${edit.remote_path}`}>
                   {profileName} : {edit.remote_path}
                 </div>
                 {edit.message && (
-                  <div className={`mt-1 text-[11px] ${edit.status === 'synced' ? 'text-zinc-400' : 'text-amber-300'}`}>
+                  <div className={`mt-1 text-[11px] ${edit.status === 'synced' ? 'text-fg-muted' : 'text-amber-700 dark:text-amber-300'}`}>
                     {edit.message}
                   </div>
                 )}
                 {edit.last_synced_at && edit.status === 'synced' && !edit.message && (
-                  <div className="mt-0.5 text-[10px] text-zinc-500">Dernier envoi : {formatDate(edit.last_synced_at)}</div>
+                  <div className="mt-0.5 text-[10px] text-fg-subtle">Dernier envoi : {formatDate(edit.last_synced_at)}</div>
                 )}
                 <div className="mt-1.5 flex items-center gap-1.5">
                   {canReopen && (
                     <button
                       type="button"
                       onClick={() => openLocalEdit(edit.remote_path)}
-                      className="flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 transition-colors"
+                      className="flex items-center gap-1 px-2 py-0.5 rounded bg-fill-subtle hover:bg-fill-hover transition-colors"
                     >
                       <FilePen className="w-3 h-3" /> Rouvrir
                     </button>
@@ -103,7 +103,7 @@ export const LocalEditsIndicator: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => resolveLocalEdit(edit.id, 'retry')}
-                      className="flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 transition-colors"
+                      className="flex items-center gap-1 px-2 py-0.5 rounded bg-fill-subtle hover:bg-fill-hover transition-colors"
                     >
                       <RotateCw className="w-3 h-3" /> Réessayer
                     </button>
@@ -113,14 +113,14 @@ export const LocalEditsIndicator: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => resolveLocalEdit(edit.id, 'reload')}
-                        className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 transition-colors"
+                        className="px-2 py-0.5 rounded bg-fill-subtle hover:bg-fill-hover transition-colors"
                       >
                         Recharger
                       </button>
                       <button
                         type="button"
                         onClick={() => resolveLocalEdit(edit.id, 'overwrite')}
-                        className="px-2 py-0.5 rounded bg-amber-600/80 hover:bg-amber-500 text-white transition-colors"
+                        className="px-2 py-0.5 rounded bg-amber-600/90 hover:bg-amber-500 text-white transition-colors"
                       >
                         Écraser
                       </button>
@@ -142,7 +142,7 @@ export const LocalEditsIndicator: React.FC = () => {
                       }
                       closeLocalEdit(edit.id);
                     }}
-                    className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+                    className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
                     title="Arrêter la synchronisation et supprimer la copie locale"
                   >
                     <X className="w-3 h-3" /> Terminer

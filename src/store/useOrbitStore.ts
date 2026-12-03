@@ -1,6 +1,16 @@
 import { create } from 'zustand';
 import { ask } from '@tauri-apps/plugin-dialog';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ConnectionProfile, FileEntry, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult } from '../types';
+import {
+  ResolvedTheme,
+  ThemePreference,
+  applyThemeToDocument,
+  getSystemPrefersDark,
+  loadThemePreference,
+  resolveTheme,
+  saveThemePreference,
+} from '../lib/theme';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
@@ -14,10 +24,13 @@ import {
   normalizeVersion,
   saveSnooze,
 } from '../lib/updateSnooze';
-import { buildNewFolderPath, buildRenamePath, canOpenTerminal, resolveTerminalTargetPath } from '../lib/pathUtils';
+import { buildCopyName, buildNewFolderPath, joinChildPath, buildRenamePath, canOpenTerminal, parentPath, resolveTerminalTargetPath } from '../lib/pathUtils';
+import { storageNamespaceKey } from '../lib/s3Utils';
 import {
   findFileDirCollisions,
   folderDestination,
+  localDestinationName,
+  withSafeLocalDestination,
   isGroupSettled,
   listingToRefresh,
   needsConflictPlanning,
@@ -53,6 +66,18 @@ export interface ActiveDragState {
 export type { TransferRequest };
 export type TransferConflictPrompt = ConflictPrompt;
 
+type Pane = 'local' | 'remote';
+
+/** Entries copied with "Copier"; they can only be pasted into a pane of the same storage. */
+export interface ExplorerClipboard {
+  pane: Pane;
+  /** Remote session the entries belong to; null for the local filesystem. */
+  profileId: string | null;
+  /** Namespace signature at copy time so mode/bucket changes invalidate stale paths. */
+  namespace: string | null;
+  entries: Pick<FileEntry, 'name' | 'path' | 'is_dir'>[];
+}
+
 interface OrbitState {
   // Profiles
   profiles: ConnectionProfile[];
@@ -60,6 +85,7 @@ interface OrbitState {
   loadPersistedProfiles: () => Promise<void>;
   setActiveProfile: (id: string) => Promise<void>;
   addProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
+  importProfiles: (profiles: ConnectionProfile[]) => Promise<number>;
   updateProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
   deleteProfile: (id: string) => Promise<void>;
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
@@ -99,6 +125,7 @@ interface OrbitState {
   createRemoteFolder: (folderName: string) => Promise<void>;
   renameRemoteItem: (oldPath: string, newName: string) => Promise<void>;
   deleteRemoteItem: (path: string, isDir: boolean) => Promise<void>;
+  createRemoteFile: (fileName: string) => Promise<void>;
 
   // Local Explorer (for Dual Pane)
   localPath: string;
@@ -114,12 +141,26 @@ interface OrbitState {
   createLocalFolder: (folderName: string) => Promise<void>;
   renameLocalItem: (oldPath: string, newName: string) => Promise<void>;
   deleteLocalItem: (path: string, isDir?: boolean) => Promise<void>;
+  createLocalFile: (fileName: string) => Promise<void>;
+
+  // Copy / paste within the same storage (server-side for remote panes)
+  clipboard: ExplorerClipboard | null;
+  copyToClipboard: (pane: Pane, entries: FileEntry[]) => void;
+  canPaste: (pane: Pane) => boolean;
+  pasteClipboard: (pane: Pane, destDir?: string) => Promise<void>;
+  duplicateItems: (pane: Pane, entries: FileEntry[]) => Promise<void>;
 
   // View state
   isDualPane: boolean;
   toggleDualPane: () => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
+
+  // Theme
+  theme: ThemePreference;
+  resolvedTheme: ResolvedTheme;
+  setTheme: (theme: ThemePreference) => void;
+  syncSystemTheme: () => void;
 
   // Quick Look modal
   quickLookFile: FileEntry | null;
@@ -193,6 +234,8 @@ interface OrbitState {
   setNewConnectionModalOpen: (open: boolean) => void;
   isExportModalOpen: boolean;
   setExportModalOpen: (open: boolean) => void;
+  isImportModalOpen: boolean;
+  setImportModalOpen: (open: boolean) => void;
   isNewFolderModalOpen: boolean;
   setNewFolderModalOpen: (open: boolean) => void;
 
@@ -438,7 +481,78 @@ async function refreshListingFor(
   }
 }
 
+/**
+ * Copies `entries` into `destDir` within the same storage. Names that already exist in
+ * `destDir` get a " (copie)" suffix, so pasting into the source folder duplicates.
+ * Every entry is attempted; failures are reported together at the end.
+ */
+async function copyEntriesInto(
+  get: StoreGet,
+  pane: Pane,
+  entries: Pick<FileEntry, 'name' | 'path' | 'is_dir'>[],
+  destDir: string,
+): Promise<void> {
+  const { activeProfileId } = get();
+  const listing =
+    pane === 'remote'
+      ? await storageApi.listDir(activeProfileId, destDir)
+      : (await storageApi.listLocalDir(destDir)).entries;
+  const taken = new Set(listing.map((f) => f.name));
+  const errors: string[] = [];
+
+  for (const entry of entries) {
+    const name = taken.has(entry.name) ? buildCopyName(entry.name, entry.is_dir, taken) : entry.name;
+    const dstPath = joinChildPath(destDir, name);
+    if (!dstPath) continue;
+    taken.add(name);
+    try {
+      if (pane === 'remote') {
+        await storageApi.copyItem(activeProfileId, entry.path, dstPath, entry.is_dir);
+      } else {
+        await storageApi.copyLocalItem(entry.path, dstPath);
+      }
+    } catch (err: any) {
+      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      errors.push(`${entry.name} : ${msg}`);
+    }
+  }
+
+  if (pane === 'remote') await get().refreshRemote();
+  else await get().refreshLocal();
+
+  if (errors.length > 0) {
+    throw new Error(`Copie impossible pour ${errors.length} élément(s) — ${errors.join(' ; ')}`);
+  }
+}
+
+const initialThemePreference = loadThemePreference();
+
+function syncNativeWindowTheme(theme: ThemePreference): void {
+  if (!isTauri()) return;
+  getCurrentWindow()
+    .setTheme(theme === 'system' ? null : theme)
+    .catch((err) => console.warn('Failed to update native window theme:', err));
+}
+
 export const useOrbitStore = create<OrbitState>((set, get) => ({
+  theme: initialThemePreference,
+  resolvedTheme: resolveTheme(initialThemePreference, getSystemPrefersDark()),
+  setTheme: (theme) => {
+    saveThemePreference(theme);
+    const resolved = resolveTheme(theme, getSystemPrefersDark());
+    applyThemeToDocument(resolved);
+    syncNativeWindowTheme(theme);
+    set({ theme, resolvedTheme: resolved });
+  },
+  syncSystemTheme: () => {
+    const preference = get().theme;
+    const resolved = resolveTheme(preference, getSystemPrefersDark());
+    applyThemeToDocument(resolved);
+    syncNativeWindowTheme(preference);
+    if (resolved !== get().resolvedTheme) {
+      set({ resolvedTheme: resolved });
+    }
+  },
   profiles: [],
   activeProfileId: '',
   isConnecting: false,
@@ -476,6 +590,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set({
       activeProfileId: id,
       currentPath: '/',
+      // Drop the previous profile's listing so its paths cannot be acted on with the new session.
+      remoteFiles: [],
       selectedRemotePath: null,
       selectedRemotePaths: [],
       connectionError: null,
@@ -493,6 +609,13 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
 
   addProfile: async (profile, secret, bastionSecret, proxySecret) => {
+    try {
+      await storageApi.saveProfile(profile);
+    } catch (err) {
+      console.error('Failed to persist profile to connections.json:', err);
+      throw err;
+    }
+
     if (secret) {
       await storageApi.saveSecret(profile.id, secret);
     }
@@ -501,12 +624,6 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
     if (proxySecret) {
       await storageApi.saveSecret(`${profile.id}:proxy`, proxySecret);
-    }
-
-    try {
-      await storageApi.saveProfile(profile);
-    } catch (err) {
-      console.error('Failed to persist profile to connections.json:', err);
     }
 
     set((state) => {
@@ -526,10 +643,37 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
   },
 
+  importProfiles: async (newProfiles) => {
+    try {
+      await storageApi.importProfiles(newProfiles);
+    } catch (err) {
+      console.error('Failed to persist imported profiles to connections.json:', err);
+      throw err;
+    }
+    set((state) => {
+      const existingMap = new Map(state.profiles.map((p) => [p.id, p]));
+      for (const p of newProfiles) {
+        existingMap.set(p.id, p);
+      }
+      const updated = Array.from(existingMap.values());
+      return {
+        profiles: updated,
+      };
+    });
+    return newProfiles.length;
+  },
+
   editingProfile: null,
   setEditingProfile: (profile) => set({ editingProfile: profile, isNewConnectionModalOpen: profile !== null }),
 
   updateProfile: async (profile, secret, bastionSecret, proxySecret) => {
+    try {
+      await storageApi.saveProfile(profile);
+    } catch (err) {
+      console.error('Failed to update profile in connections.json:', err);
+      throw err;
+    }
+
     if (secret !== undefined) {
       if (secret === '') {
         await storageApi.deleteSecret(profile.id);
@@ -552,14 +696,12 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     }
 
-    try {
-      await storageApi.saveProfile(profile);
-    } catch (err) {
-      console.error('Failed to update profile in connections.json:', err);
-    }
-
+    const nextNamespace = storageNamespaceKey(profile);
     set((state) => ({
       profiles: state.profiles.map((p) => (p.id === profile.id ? profile : p)),
+      ...(state.clipboard?.profileId === profile.id && state.clipboard.namespace !== nextNamespace
+        ? { clipboard: null }
+        : {}),
     }));
 
     if (get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
@@ -652,56 +794,43 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set({ isConnecting: true, connectionError: null });
 
     try {
-      let secretVal = secret;
-      if (!secretVal) {
-        secretVal = (await storageApi.getSecret(profileId)) || undefined;
-      }
+      // Without an explicit secret, the backend reads it from the OS keyring itself.
+      const secretVal = profile.authType === 'agent' ? undefined : secret || undefined;
 
       let sessionInfo;
       if (profile.type === 's3') {
         sessionInfo = await storageApi.connectS3({
           profile_id: profile.id,
           endpoint: profile.endpoint,
-          bucket: profile.bucket || '',
+          bucket: profile.allBuckets ? '' : profile.bucket || '',
+          allBuckets: Boolean(profile.allBuckets),
           region: profile.region,
           accessKey: profile.accessKey || '',
           secretKey: secretVal,
         });
       } else {
-        const isKeyAuth = profile.authType === 'key' || Boolean(profile.keyPath);
+        const isAgentAuth = profile.authType === 'agent';
+        const isKeyAuth = !isAgentAuth && (profile.authType === 'key' || Boolean(profile.keyPath));
 
         const connectParams: SftpConnectParams = {
           profile_id: profile.id,
           host: profile.host || '',
           port: profile.port || 22,
           username: profile.username || '',
+          auth_type: profile.authType,
+          agent_socket: profile.agentSocket,
           use_sudo: profile.useSudo,
           bastion: profile.bastion,
           proxy: profile.proxy,
         };
-        if (isKeyAuth) {
+        if (isAgentAuth) {
+          // Optional public key selecting the agent identity; no secret is involved.
+          if (profile.keyPath) connectParams.key_path = profile.keyPath;
+        } else if (isKeyAuth) {
           if (profile.keyPath) connectParams.key_path = profile.keyPath;
           if (secretVal) connectParams.passphrase = secretVal;
         } else if (secretVal) {
           connectParams.password = secretVal;
-        }
-
-        if (profile.bastion?.enabled && !profile.bastion.profileId) {
-          const bSecret = await storageApi.getSecret(`${profile.id}:bastion`);
-          if (bSecret) {
-            if (profile.bastion.authType === 'password') {
-              connectParams.bastion = { ...profile.bastion, password: bSecret };
-            } else {
-              connectParams.bastion = { ...profile.bastion, passphrase: bSecret };
-            }
-          }
-        }
-
-        if (profile.proxy?.enabled && profile.proxy.username) {
-          const pSecret = await storageApi.getSecret(`${profile.id}:proxy`);
-          if (pSecret) {
-            connectParams.proxy = { ...profile.proxy, password: pSecret };
-          }
         }
 
         sessionInfo = await storageApi.connectSftp(connectParams);
@@ -845,22 +974,22 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set({ isConnecting: true, remoteNavigationError: null });
 
     try {
-      const secret = (await storageApi.getSecret(initiatingProfileId)) || undefined;
-      const isKeyAuth = profile.authType === 'key' || Boolean(profile.keyPath);
+      // Secrets (target, bastion, proxy) are resolved from the OS keyring by the backend.
+      const isAgentAuth = profile.authType === 'agent';
+      const isKeyAuth = !isAgentAuth && (profile.authType === 'key' || Boolean(profile.keyPath));
 
       const elevateParams: SftpConnectParams = {
         profile_id: profile.id,
         host: profile.host || '',
         port: profile.port || 22,
         username: profile.username || '',
+        auth_type: profile.authType,
+        agent_socket: profile.agentSocket,
         use_sudo: true,
+        bastion: profile.bastion,
+        proxy: profile.proxy,
       };
-      if (isKeyAuth) {
-        if (profile.keyPath) elevateParams.key_path = profile.keyPath;
-        if (secret) elevateParams.passphrase = secret;
-      } else if (secret) {
-        elevateParams.password = secret;
-      }
+      if (profile.keyPath && (isAgentAuth || isKeyAuth)) elevateParams.key_path = profile.keyPath;
 
       const sessionInfo = await storageApi.connectSftp(elevateParams);
 
@@ -916,6 +1045,14 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     if (selectedRemotePath === path) {
       set({ selectedRemotePath: null, selectedRemotePaths: [] });
     }
+    await refreshRemote();
+  },
+
+  createRemoteFile: async (fileName: string) => {
+    const { activeProfileId, currentPath, refreshRemote } = get();
+    const newPath = buildNewFolderPath(currentPath || '/', fileName);
+    if (!newPath) throw new Error('Nom de fichier invalide');
+    await storageApi.createFile(activeProfileId, newPath);
     await refreshRemote();
   },
 
@@ -1044,6 +1181,53 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       set({ selectedLocalPath: null, selectedLocalPaths: [] });
     }
     await refreshLocal();
+  },
+  createLocalFile: async (fileName: string) => {
+    const { localPath, refreshLocal } = get();
+    const newPath = buildNewFolderPath(localPath, fileName);
+    if (!newPath) throw new Error('Nom de fichier invalide');
+    await storageApi.createLocalFile(newPath);
+    await refreshLocal();
+  },
+
+  clipboard: null,
+  copyToClipboard: (pane, entries) => {
+    if (entries.length === 0) return;
+    const { activeProfileId, profiles } = get();
+    const activeProfile = profiles.find((p) => p.id === activeProfileId);
+    set({
+      clipboard: {
+        pane,
+        profileId: pane === 'remote' ? activeProfileId ?? null : null,
+        namespace: pane === 'remote' ? storageNamespaceKey(activeProfile) : null,
+        entries: entries.map(({ name, path, is_dir }) => ({ name, path, is_dir })),
+      },
+    });
+  },
+  canPaste: (pane) => {
+    const { clipboard, activeProfileId, profiles } = get();
+    if (!clipboard || clipboard.pane !== pane) return false;
+    if (pane === 'local') return true;
+    if (clipboard.profileId !== (activeProfileId ?? null)) return false;
+    const activeProfile = profiles.find((p) => p.id === activeProfileId);
+    return clipboard.namespace === storageNamespaceKey(activeProfile);
+  },
+  pasteClipboard: async (pane, destDir) => {
+    const { clipboard, canPaste, currentPath, localPath } = get();
+    if (!clipboard || !canPaste(pane)) return;
+    const target = destDir ?? (pane === 'remote' ? currentPath || '/' : localPath);
+    await copyEntriesInto(get, pane, clipboard.entries, target);
+  },
+  duplicateItems: async (pane, entries) => {
+    // Group by parent so each entry is duplicated next to itself.
+    const byParent = new Map<string, FileEntry[]>();
+    for (const entry of entries) {
+      const parent = parentPath(entry.path);
+      byParent.set(parent, [...(byParent.get(parent) ?? []), entry]);
+    }
+    for (const [parent, group] of byParent) {
+      await copyEntriesInto(get, pane, group, parent);
+    }
   },
 
   isDualPane: false,
@@ -1174,7 +1358,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const profile = get().profiles.find((p) => p.id === profileId);
       if (!profile || profile.status !== 'connected') return;
 
-      const planned = checkConflicts ? await planBatch(set, get, requests, profileId) : requests;
+      // Names valid on the server can be invalid locally (`12:00.log` on Windows): rewrite them
+      // before planning so the conflict check sees the real destination.
+      const safeRequests = requests.map(withSafeLocalDestination);
+      const planned = checkConflicts ? await planBatch(set, get, safeRequests, profileId) : safeRequests;
       if (!planned) return;
 
       if (get().profiles.find((p) => p.id === profileId)?.status !== 'connected') return;
@@ -1228,7 +1415,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
             : await storageApi.walkRemote(profileId, sourcePath);
         if (isCancelled()) return;
 
-        const collisions = findFileDirCollisions(direction, entries);
+        const collisions = findFileDirCollisions(direction, entries, destRoot);
         if (collisions.length > 0) {
           const others = collisions.length - 1;
           setPhase(
@@ -1241,7 +1428,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
         const plan = planFolderTransfer(direction, sourcePath, destRoot, entries, groupId);
 
-        const destExists = (await loadTakenNames(get, direction, destDir, profileId)).has(name);
+        const destName = remoteDest ? name : localDestinationName(direction, destDir, name);
+        const destExists = (await loadTakenNames(get, direction, destDir, profileId)).has(destName);
         const planned = needsConflictPlanning(direction, destExists)
           ? await planBatch(set, get, plan.requests, profileId, { id: groupId, isCancelled })
           : plan.requests;
@@ -1366,6 +1554,9 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   isExportModalOpen: false,
   setExportModalOpen: (open) => set({ isExportModalOpen: open }),
+
+  isImportModalOpen: false,
+  setImportModalOpen: (open) => set({ isImportModalOpen: open }),
 
   isNewFolderModalOpen: false,
   setNewFolderModalOpen: (open) => set({ isNewFolderModalOpen: open }),

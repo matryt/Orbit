@@ -19,8 +19,10 @@ use crate::models::{
     SudoCapability,
 };
 use crate::provider::StorageProvider;
+use crate::sftp::agent;
 use crate::sftp::host_key::{
-    HostKeyPromptHandler, HostKeyPromptManager, replace_known_hosts_entry_atomic,
+    HostCertCheck, HostKeyPromptHandler, HostKeyPromptManager, check_host_certificate,
+    is_key_revoked, replace_known_hosts_entry_atomic, validate_ssh_host, validate_ssh_username,
 };
 use crate::transfer::{
     TransferHandle, create_partial_download_file, finalize_partial_download, partial_download_path,
@@ -31,75 +33,37 @@ use crate::transfer::{
 /// Chunk size used for SFTP reads/writes during transfers.
 const TRANSFER_CHUNK_SIZE: usize = 64 * 1024;
 
+/// Credentials and method selection for one SSH authentication (target or bastion).
+pub(crate) struct AuthRequest<'a> {
+    pub username: &'a str,
+    /// "password" | "key" | "agent"; `None` infers the method from the other fields.
+    pub auth_type: Option<&'a str>,
+    pub key_path: Option<&'a str>,
+    pub passphrase: Option<&'a str>,
+    pub password: Option<&'a str>,
+    pub agent_socket: Option<&'a str>,
+}
+
+/// Result of an authentication attempt through an SSH agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgentAuthOutcome {
+    Accepted,
+    /// No identity could be offered: nothing was sent to the server.
+    Unavailable(agent::AgentLookupFailure),
+    /// The agent declined every signature (e.g. Touch ID / 1Password prompt dismissed).
+    SigningFailed,
+    /// The server refused every offered key.
+    Rejected,
+}
+
 static KNOWN_HOSTS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Vérifie si un certificat OpenSSH est validé par une autorité @cert-authority déclarée dans ~/.ssh/known_hosts.
-pub fn check_cert_authority(
-    host: &str,
-    port: u16,
-    cert: &russh::keys::ssh_key::Certificate,
-) -> Result<bool, russh::keys::Error> {
-    let known_hosts_path = match dirs::home_dir() {
-        Some(h) => h.join(".ssh").join("known_hosts"),
-        None => return Ok(false),
-    };
-
-    let f = match std::fs::File::open(&known_hosts_path) {
-        Ok(f) => f,
-        Err(_) => return Ok(false),
-    };
-
-    use std::io::BufRead;
-    let reader = std::io::BufReader::new(f);
-    let ca_key_data = cert.signature_key();
-
-    let host_port = if port == 22 {
-        host.to_string()
-    } else {
-        format!("[{host}]:{port}")
-    };
-
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => continue,
-        };
-        let trimmed = line.trim();
-        if !trimmed.starts_with("@cert-authority") {
-            continue;
-        }
-
-        // Format OpenSSH : @cert-authority <patterns> <key-type> <base64-key> [comment]
-        let parts: Vec<&str> = trimmed.split_whitespace().collect();
-        if parts.len() < 4 {
-            continue;
-        }
-
-        let patterns = parts[1];
-        let ca_base64 = parts[3];
-
-        let host_matches = patterns.split(',').any(|pattern| {
-            if pattern == "*" || pattern == host || pattern == host_port {
-                true
-            } else if let Some(suffix) = pattern.strip_prefix("*.") {
-                host.ends_with(suffix) && host.len() > suffix.len()
-            } else {
-                false
-            }
-        });
-
-        if !host_matches {
-            continue;
-        }
-
-        if let Ok(ca_pubkey) = russh::keys::parse_public_key_base64(ca_base64) {
-            if ca_pubkey.key_data() == ca_key_data {
-                return Ok(true);
-            }
-        }
-    }
-
-    Ok(false)
+/// Reads `~/.ssh/known_hosts`; a missing or unreadable file reads as empty.
+fn read_known_hosts() -> String {
+    dirs::home_dir()
+        .and_then(|h| std::fs::read_to_string(h.join(".ssh").join("known_hosts")).ok())
+        .unwrap_or_default()
 }
 
 struct PromptGuard<'a>(&'a AtomicBool);
@@ -192,59 +156,43 @@ impl Handler for SshHandler {
         let port = self.port;
         let key_status = Arc::clone(&self.key_status);
 
-        // Si le serveur présente un certificat OpenSSH, valider la signature, les dates et @cert-authority
+        // Markers (@cert-authority, @revoked) are read once, outside the async runtime.
+        let known_hosts = tokio::task::spawn_blocking(read_known_hosts)
+            .await
+            .unwrap_or_default();
+
+        // An OpenSSH certificate: signature, host type, validity, principals, revocation, CA.
         let pubkey = match server_public_key {
             PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
             PublicKeyOrCertificate::Certificate(cert) => {
-                if let Err(e) = cert.verify_signature() {
-                    let mut status = key_status.lock().await;
-                    *status = Some(HostKeyStatus::CheckFailed(format!(
-                        "Signature du certificat d'hôte invalide : {e}"
-                    )));
-                    return Ok(false);
+                let now_ts = Utc::now().timestamp().max(0) as u64;
+                match check_host_certificate(cert, &host, port, &known_hosts, now_ts) {
+                    HostCertCheck::Trusted => {
+                        let mut status = key_status.lock().await;
+                        *status = Some(HostKeyStatus::Verified);
+                        return Ok(true);
+                    }
+                    HostCertCheck::Invalid(reason) => {
+                        let mut status = key_status.lock().await;
+                        *status = Some(HostKeyStatus::CheckFailed(reason));
+                        return Ok(false);
+                    }
+                    // No trusted CA: the certified key is checked like a plain host key.
+                    HostCertCheck::UnknownAuthority => {
+                        russh::keys::ssh_key::PublicKey::from(cert.public_key().clone())
+                    }
                 }
-
-                let now_ts = Utc::now().timestamp() as u64;
-                if now_ts < cert.valid_after() || now_ts >= cert.valid_before() {
-                    let mut status = key_status.lock().await;
-                    *status = Some(HostKeyStatus::CheckFailed(format!(
-                        "Certificat d'hôte SSH expiré ou pas encore valide (validité: {} - {})",
-                        cert.valid_after(),
-                        cert.valid_before()
-                    )));
-                    return Ok(false);
-                }
-
-                let principals = cert.valid_principals();
-                if !principals.is_empty()
-                    && !principals
-                        .iter()
-                        .any(|p| p == &host || (p.starts_with("*.") && host.ends_with(&p[1..])))
-                {
-                    let mut status = key_status.lock().await;
-                    *status = Some(HostKeyStatus::CheckFailed(format!(
-                        "Le certificat d'hôte n'est pas valide pour {host} (principaux autorisés: {principals:?})"
-                    )));
-                    return Ok(false);
-                }
-
-                // Vérifier si une autorité de certification @cert-authority valide ce certificat
-                let cert_clone = cert.clone();
-                let host_clone = host.clone();
-                let ca_check = tokio::task::spawn_blocking(move || {
-                    check_cert_authority(&host_clone, port, &cert_clone)
-                })
-                .await;
-
-                if let Ok(Ok(true)) = ca_check {
-                    let mut status = key_status.lock().await;
-                    *status = Some(HostKeyStatus::Verified);
-                    return Ok(true);
-                }
-
-                russh::keys::ssh_key::PublicKey::from(cert.public_key().clone())
             }
         };
+
+        // A key listed under @revoked is refused even if it is also in known_hosts.
+        if is_key_revoked(&known_hosts, &host, port, pubkey.key_data()) {
+            let mut status = key_status.lock().await;
+            *status = Some(HostKeyStatus::CheckFailed(format!(
+                "La clé d'hôte de {host} est révoquée dans known_hosts (@revoked)."
+            )));
+            return Ok(false);
+        }
 
         // Sérialisation des opérations known_hosts pour la vérification (verrou relâché immédiatement après)
         let check_res = {
@@ -395,13 +343,39 @@ pub struct SftpProvider {
     pub sudo_capability: SudoCapability,
 }
 
+/// Maximum number of bytes read from the sudo probe channel. The answer is a single short
+/// line; anything beyond this comes from shell start-up noise or a hostile server and is dropped.
+const SUDO_PROBE_MAX_OUTPUT: usize = 4096;
+
+/// Returns the capability announced by the first line that is exactly a probe token.
+///
+/// Only whole lines count: a token embedded in other text (a banner, an `echo` in a shell
+/// start-up file, ANSI escape sequences) is ignored.
+fn find_sudo_probe_token(text: &str) -> Option<SudoCapability> {
+    text.lines().find_map(|line| match line {
+        "ORBIT_SUDO:NOPASSWD" => Some(SudoCapability::Passwordless),
+        "ORBIT_SUDO:PASSWD" => Some(SudoCapability::PasswordRequired),
+        "ORBIT_SUDO:NONE" => Some(SudoCapability::None),
+        _ => None,
+    })
+}
+
 pub fn parse_sudo_probe_output(text: &str) -> SudoCapability {
-    if text.contains("ORBIT_SUDO:NOPASSWD") {
-        SudoCapability::Passwordless
-    } else if text.contains("ORBIT_SUDO:PASSWD") {
-        SudoCapability::PasswordRequired
-    } else {
-        SudoCapability::None
+    find_sudo_probe_token(text).unwrap_or(SudoCapability::None)
+}
+
+/// Appends a chunk of probe output, keeping at most `SUDO_PROBE_MAX_OUTPUT` bytes.
+/// Returns `true` once reading can stop: a complete token line was received or the cap is hit.
+fn push_sudo_probe_output(output: &mut Vec<u8>, data: &[u8]) -> bool {
+    let room = SUDO_PROBE_MAX_OUTPUT.saturating_sub(output.len());
+    output.extend_from_slice(&data[..data.len().min(room)]);
+    if output.len() >= SUDO_PROBE_MAX_OUTPUT {
+        return true;
+    }
+    // Only complete lines are considered, so a token split across two chunks is not misread.
+    match output.iter().rposition(|&b| b == b'\n') {
+        Some(end) => find_sudo_probe_token(&String::from_utf8_lossy(&output[..=end])).is_some(),
+        None => false,
     }
 }
 
@@ -494,11 +468,8 @@ impl SftpProvider {
         let read_fut = async {
             while let Some(msg) = channel.wait().await {
                 if let russh::ChannelMsg::Data { ref data } = msg {
-                    output.extend_from_slice(data);
-                    if let Some(pos) = output.windows(11).position(|w| w == b"ORBIT_SUDO:") {
-                        if output[pos..].contains(&b'\n') {
-                            break;
-                        }
+                    if push_sudo_probe_output(&mut output, data) {
+                        break;
                     }
                 }
             }
@@ -668,32 +639,219 @@ impl SftpProvider {
         Ok((handle, key_status))
     }
 
-    async fn authenticate_session(
+    /// Tries every usable identity of the first suitable SSH agent.
+    ///
+    /// Every step is logged; failures are not fatal so the caller can fall back to another
+    /// method. The outcome tells apart client-side failures (nothing sent to the server) from a
+    /// genuine rejection by the server.
+    async fn try_agent_auth(
         handle: &mut Handle<SshHandler>,
         username: &str,
-        key_path: Option<&str>,
-        passphrase: Option<&str>,
-        password: Option<&str>,
+        agent_socket: Option<&str>,
+        wanted: Option<&russh::keys::PublicKey>,
+        target_label: &str,
+        limit_keys: bool,
+        logs: &mut Vec<String>,
+    ) -> AgentAuthOutcome {
+        let now = || Utc::now().format("%H:%M:%S%.3f").to_string();
+        logs.push(format!(
+            "[{}] [{target_label}] Méthode : Agent SSH{}",
+            now(),
+            if wanted.is_some() {
+                " (identité ciblée par la clé publique)"
+            } else {
+                ""
+            }
+        ));
+
+        let candidates = agent::default_candidates(agent_socket);
+        let mut probe_logs = Vec::new();
+        let connected = agent::connect_agent(&candidates, wanted, &mut probe_logs).await;
+        for line in probe_logs {
+            logs.push(format!("[{}] [{target_label}] {line}", now()));
+        }
+        let mut connected = match connected {
+            Ok(c) => c,
+            Err(failure) => {
+                logs.push(format!(
+                    "[{}] [{target_label}] {} (aucune clé envoyée au serveur).",
+                    now(),
+                    failure.message()
+                ));
+                logs.push(format!(
+                    "[{}] [{target_label}] ℹ️ Conseil : {}",
+                    now(),
+                    failure.hint()
+                ));
+                return AgentAuthOutcome::Unavailable(failure);
+            }
+        };
+
+        // Resolved lazily: waiting for the server's EXT_INFO costs up to a second.
+        let mut rsa_hashes: Option<Vec<Option<russh::keys::HashAlg>>> = None;
+        let total_keys = connected.keys.len();
+        // When discovering identities automatically without an explicit key filter, bound
+        // attempts to 4 so the server's MaxAuthTries budget (default 6) leaves room for default key files.
+        // Explicit agent auth does not truncate keys.
+        let (keys_to_try, key_count) = if limit_keys && wanted.is_none() && total_keys > 4 {
+            logs.push(format!(
+                "[{}] [{target_label}] {total_keys} clés dans l'agent : limitation à 4 tentatives pour préserver le budget MaxAuthTries",
+                now()
+            ));
+            (connected.keys.into_iter().take(4).collect::<Vec<_>>(), 4)
+        } else {
+            (connected.keys.clone(), total_keys)
+        };
+        let mut server_rejected = false;
+
+        for key in keys_to_try {
+            let fingerprint = key.fingerprint(russh::keys::HashAlg::Sha256);
+            let label = if key.comment().is_empty() {
+                fingerprint.to_string()
+            } else {
+                format!("{} ({fingerprint})", key.comment())
+            };
+
+            let hashes = if key.algorithm().is_rsa() {
+                if rsa_hashes.is_none() {
+                    rsa_hashes = Some(match handle.best_supported_rsa_hash().await {
+                        Ok(Some(h)) => vec![h],
+                        _ => vec![
+                            Some(russh::keys::HashAlg::Sha512),
+                            Some(russh::keys::HashAlg::Sha256),
+                            None,
+                        ],
+                    });
+                }
+                rsa_hashes.clone().unwrap_or_default()
+            } else {
+                vec![None]
+            };
+
+            logs.push(format!(
+                "[{}] [{target_label}] Essai de la clé de l'agent {label}...",
+                now()
+            ));
+            for hash_alg in hashes {
+                match handle
+                    .authenticate_publickey_with(
+                        username,
+                        key.clone(),
+                        hash_alg,
+                        &mut connected.client,
+                    )
+                    .await
+                {
+                    Ok(res) if res.success() => {
+                        logs.push(format!(
+                            "[{}] [{target_label}] Authentification par agent acceptée ({label}) !",
+                            now()
+                        ));
+                        return AgentAuthOutcome::Accepted;
+                    }
+                    Ok(_) => server_rejected = true,
+                    Err(e) => {
+                        // Typically the user dismissed the 1Password / Touch ID prompt.
+                        logs.push(format!(
+                            "[{}] [{target_label}] L'agent n'a pas signé avec {label} : {e}",
+                            now()
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+
+        if !server_rejected {
+            logs.push(format!(
+                "[{}] [{target_label}] L'agent {} n'a signé avec aucune clé (autorisation refusée ou annulée ?).",
+                now(),
+                connected.candidate.describe()
+            ));
+            return AgentAuthOutcome::SigningFailed;
+        }
+
+        logs.push(format!(
+            "[{}] [{target_label}] Le serveur a refusé les {key_count} clé(s) de l'agent {}.",
+            now(),
+            connected.candidate.describe()
+        ));
+        logs.push(format!(
+            "[{}] [{target_label}] ℹ️ Conseil : {}",
+            now(),
+            if wanted.is_none() && key_count > 3 {
+                "indiquez la clé à utiliser dans le profil pour éviter « Too many authentication failures »."
+            } else {
+                "vérifiez que la clé publique figure dans ~/.ssh/authorized_keys de cet utilisateur sur le serveur."
+            }
+        ));
+        AgentAuthOutcome::Rejected
+    }
+
+    async fn authenticate_session(
+        handle: &mut Handle<SshHandler>,
+        req: &AuthRequest<'_>,
         target_label: &str,
         logs: &mut Vec<String>,
     ) -> Result<(), (AppError, Vec<String>)> {
         let now = || Utc::now().format("%H:%M:%S%.3f").to_string();
+        let username = req.username;
+        let passphrase = req.passphrase;
         logs.push(format!(
             "[{}] [{target_label}] Début de l'authentification pour l'utilisateur '{username}'...",
             now()
         ));
 
-        if let Some(kp) = key_path.filter(|p| !p.trim().is_empty()) {
-            let expanded_path = if kp.starts_with('~') {
-                if let Some(home) = dirs::home_dir() {
-                    home.join(kp.trim_start_matches("~/"))
-                } else {
-                    PathBuf::from(kp)
-                }
-            } else {
-                PathBuf::from(kp)
-            };
+        let key_path = req
+            .key_path
+            .filter(|p| !p.trim().is_empty())
+            .map(|kp| agent::expand_home(kp.trim(), dirs::home_dir().as_deref()));
+        let wants_agent = req.auth_type == Some("agent")
+            || key_path.as_deref().is_some_and(agent::is_public_key_path);
 
+        if wants_agent {
+            let wanted = match key_path.clone() {
+                Some(p) => tokio::task::spawn_blocking(move || agent::load_wanted_public_key(&p))
+                    .await
+                    .ok()
+                    .flatten(),
+                None => None,
+            };
+            if let (Some(p), None) = (key_path.as_ref(), wanted.as_ref()) {
+                let err_msg = format!(
+                    "Impossible de lire la clé publique {} pour cibler l'identité de l'agent",
+                    p.display()
+                );
+                logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
+                return Err((AppError::Auth(err_msg), logs.clone()));
+            }
+            let outcome = Self::try_agent_auth(
+                handle,
+                username,
+                req.agent_socket,
+                wanted.as_ref(),
+                target_label,
+                false,
+                logs,
+            )
+            .await;
+            let err_msg = match outcome {
+                AgentAuthOutcome::Accepted => return Ok(()),
+                AgentAuthOutcome::Unavailable(failure) => {
+                    format!("{} ({target_label})", failure.message())
+                }
+                AgentAuthOutcome::SigningFailed => {
+                    format!("L'agent SSH n'a pas signé la demande ({target_label})")
+                }
+                AgentAuthOutcome::Rejected => {
+                    format!("Le serveur ({target_label}) a refusé les clés de l'agent SSH")
+                }
+            };
+            logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
+            return Err((AppError::Auth(err_msg), logs.clone()));
+        }
+
+        if let Some(expanded_path) = key_path {
             logs.push(format!(
                 "[{}] [{target_label}] Méthode : Clé privée SSH ({})",
                 now(),
@@ -728,6 +886,36 @@ impl SftpProvider {
                         expanded_path.display()
                     );
                     logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
+
+                    // An encrypted key without passphrase is often loaded in an agent already:
+                    // retry through the agent, restricted to this exact key.
+                    let p = expanded_path.clone();
+                    let wanted =
+                        tokio::task::spawn_blocking(move || agent::load_wanted_public_key(&p))
+                            .await
+                            .ok()
+                            .flatten();
+                    if let Some(wanted) = wanted {
+                        logs.push(format!(
+                            "[{}] [{target_label}] Nouvel essai via l'agent SSH avec la même clé...",
+                            now()
+                        ));
+                        if Self::try_agent_auth(
+                            handle,
+                            username,
+                            req.agent_socket,
+                            Some(&wanted),
+                            target_label,
+                            false,
+                            logs,
+                        )
+                        .await
+                            == AgentAuthOutcome::Accepted
+                        {
+                            return Ok(());
+                        }
+                    }
+
                     logs.push(format!(
                         "[{}] [{target_label}] ℹ️ Conseil: Vérifiez le chemin ou saisissez la passphrase si la clé est chiffrée.",
                         now()
@@ -788,7 +976,7 @@ impl SftpProvider {
                 logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
                 return Err((AppError::Auth(err_msg), logs.clone()));
             }
-        } else if let Some(pwd) = password.filter(|p| !p.is_empty()) {
+        } else if let Some(pwd) = req.password.filter(|p| !p.is_empty()) {
             logs.push(format!(
                 "[{}] [{target_label}] Méthode : Mot de passe",
                 now()
@@ -814,6 +1002,22 @@ impl SftpProvider {
                 }
             }
         } else {
+            // Same order as OpenSSH: agent identities first, then the default key files.
+            if Self::try_agent_auth(
+                handle,
+                username,
+                req.agent_socket,
+                None,
+                target_label,
+                true,
+                logs,
+            )
+            .await
+                == AgentAuthOutcome::Accepted
+            {
+                return Ok(());
+            }
+
             logs.push(format!(
                 "[{}] [{target_label}] Recherche des clés SSH standard (~/.ssh/id_ed25519, ~/.ssh/id_rsa)...",
                 now()
@@ -1007,6 +1211,32 @@ impl SftpProvider {
         let proxy_opt = config.proxy.clone().filter(|p| p.enabled);
         let bastion_opt = config.bastion.clone().filter(|b| b.enabled);
 
+        // Both hosts are written into ~/.ssh/known_hosts once their key is accepted.
+        let bastion_host = bastion_opt.as_ref().and_then(|b| b.host.as_deref());
+        for (label, host) in [
+            ("Serveur Cible", Some(config.host.as_str())),
+            ("Bastion SSH", bastion_host.filter(|h| !h.trim().is_empty())),
+        ] {
+            if let Some(host) = host {
+                if let Err(err) = validate_ssh_host(host) {
+                    logs.push(format!("[{}] ❌ [{label}] {err}", now()));
+                    return Err((err, logs));
+                }
+            }
+        }
+        let bastion_user = bastion_opt.as_ref().and_then(|b| b.username.as_deref());
+        for (label, user) in [
+            ("Serveur Cible", Some(config.username.as_str())),
+            ("Bastion SSH", bastion_user),
+        ] {
+            if let Some(user) = user {
+                if let Err(err) = validate_ssh_username(user) {
+                    logs.push(format!("[{}] ❌ [{label}] {err}", now()));
+                    return Err((err, logs));
+                }
+            }
+        }
+
         // Premier point d'atterrissage réseau (Bastion si activé, sinon Cible finale)
         let (initial_host, initial_port, initial_label) = if let Some(ref bastion) = bastion_opt {
             let b_host = bastion
@@ -1127,10 +1357,14 @@ impl SftpProvider {
 
             Self::authenticate_session(
                 &mut b_handle,
-                b_username,
-                bastion.key_path.as_deref(),
-                bastion.passphrase.as_deref(),
-                bastion.password.as_deref(),
+                &AuthRequest {
+                    username: b_username,
+                    auth_type: bastion.auth_type.as_deref(),
+                    key_path: bastion.key_path.as_deref(),
+                    passphrase: bastion.passphrase.as_deref(),
+                    password: bastion.password.as_deref(),
+                    agent_socket: bastion.agent_socket.as_deref(),
+                },
                 "Bastion",
                 &mut logs,
             )
@@ -1213,10 +1447,14 @@ impl SftpProvider {
 
         Self::authenticate_session(
             &mut handle,
-            &config.username,
-            config.key_path.as_deref(),
-            config.passphrase.as_deref(),
-            config.password.as_deref(),
+            &AuthRequest {
+                username: &config.username,
+                auth_type: config.auth_type.as_deref(),
+                key_path: config.key_path.as_deref(),
+                passphrase: config.passphrase.as_deref(),
+                password: config.password.as_deref(),
+                agent_socket: config.agent_socket.as_deref(),
+            },
             "Serveur Cible",
             &mut logs,
         )
@@ -1690,7 +1928,8 @@ fn format_mtime(mtime: Option<u32>) -> String {
             return dt.to_rfc3339();
         }
     }
-    Utc::now().to_rfc3339()
+    // Unknown mtime: let the UI show a placeholder instead of a fake "now".
+    String::new()
 }
 
 /// Valide qu'un chemin distant SFTP est sécurisé (protection anti-Directory-Traversal).
@@ -1767,6 +2006,141 @@ async fn remove_dir_all_sftp(session: &SftpSession, path: &str) -> Result<(), Ap
         .await
         .map_err(|e| AppError::Sftp(format!("Failed to remove directory {path}: {e}")))?;
 
+    Ok(())
+}
+
+fn sftp_err(action: &str, path: &str, e: impl std::fmt::Display) -> AppError {
+    let msg = e.to_string();
+    if msg.to_lowercase().contains("permission denied") {
+        AppError::PermissionDenied(format!("Permission refusée : {action} '{path}'"))
+    } else {
+        AppError::Sftp(format!("Échec : {action} '{path}' : {msg}"))
+    }
+}
+
+/// Copies one regular file through the SFTP channel (the protocol has no server-side copy).
+/// The destination is created exclusively and receives the source permissions.
+async fn copy_file_sftp(session: &SftpSession, src: &str, dst: &str) -> Result<(), AppError> {
+    let mode = session
+        .metadata(src)
+        .await
+        .map_err(|e| sftp_err("lecture des métadonnées de", src, e))?
+        .permissions
+        .map(|m| m & 0o7777);
+    let mut reader = session
+        .open(src)
+        .await
+        .map_err(|e| sftp_err("ouverture de", src, e))?;
+    // Create the destination with the source mode right away: the server's umask can only
+    // remove bits, so the copy is never more accessible than its source, even transiently.
+    let mut create_attrs = russh_sftp::protocol::FileAttributes::empty();
+    create_attrs.permissions = mode;
+    let mut writer = session
+        .open_with_flags_and_attributes(
+            dst,
+            russh_sftp::protocol::OpenFlags::CREATE
+                | russh_sftp::protocol::OpenFlags::EXCLUDE
+                | russh_sftp::protocol::OpenFlags::WRITE,
+            create_attrs,
+        )
+        .await
+        .map_err(|e| sftp_err("création de", dst, e))?;
+
+    let mut buffer = vec![0u8; TRANSFER_CHUNK_SIZE];
+    loop {
+        let n = reader
+            .read(&mut buffer)
+            .await
+            .map_err(|e| sftp_err("lecture de", src, e))?;
+        if n == 0 {
+            break;
+        }
+        writer
+            .write_all(&buffer[..n])
+            .await
+            .map_err(|e| sftp_err("écriture de", dst, e))?;
+    }
+    writer
+        .shutdown()
+        .await
+        .map_err(|e| sftp_err("fermeture de", dst, e))?;
+
+    if let Some(mode) = mode {
+        // Restore bits the umask may have removed. Failing here is harmless: the file can
+        // only be more restrictive than its source.
+        let mut attrs = russh_sftp::protocol::FileAttributes::empty();
+        attrs.permissions = Some(mode);
+        let _ = session.set_metadata(dst, attrs).await;
+    }
+    Ok(())
+}
+
+/// Recreates the symlink `src` at `dst` without following it.
+async fn copy_symlink_sftp(session: &SftpSession, src: &str, dst: &str) -> Result<(), AppError> {
+    let target = session
+        .read_link(src)
+        .await
+        .map_err(|e| sftp_err("lecture du lien", src, e))?;
+    // OpenSSH's sftp-server expects (target, link) — the reverse of the draft spec.
+    session
+        .symlink(&target, dst)
+        .await
+        .map_err(|e| sftp_err("création du lien", dst, e))?;
+    Ok(())
+}
+
+/// Recursive copy of a directory tree. Symlinks are recreated, never followed.
+async fn copy_dir_sftp(session: &SftpSession, src: &str, dst: &str) -> Result<(), AppError> {
+    let mode = session
+        .metadata(src)
+        .await
+        .map_err(|e| sftp_err("lecture des métadonnées de", src, e))?
+        .permissions
+        .map(|m| m & 0o7777);
+    session
+        .create_dir(dst)
+        .await
+        .map_err(|e| sftp_err("création du dossier", dst, e))?;
+    if let Some(mode) = mode {
+        // Apply the source mode before filling the folder (plus owner rwx so the children can
+        // be written). `create_dir` takes no attributes, so a failure here would leave the
+        // server's default mode, possibly wider than the source: report it.
+        let mut attrs = russh_sftp::protocol::FileAttributes::empty();
+        attrs.permissions = Some(mode | 0o700);
+        session
+            .set_metadata(dst, attrs)
+            .await
+            .map_err(|e| sftp_err("application des permissions à", dst, e))?;
+    }
+
+    let read_dir = session
+        .read_dir(src)
+        .await
+        .map_err(|e| sftp_err("lecture du dossier", src, e))?;
+    for entry in read_dir {
+        let name = entry.file_name();
+        if name == "." || name == ".." || validate_path_safety(&name).is_err() || name.contains('/')
+        {
+            continue;
+        }
+        let child_src = crate::walk::join_remote(src, &name);
+        let child_dst = crate::walk::join_remote(dst, &name);
+        let file_type = entry.file_type();
+        if file_type.is_symlink() {
+            copy_symlink_sftp(session, &child_src, &child_dst).await?;
+        } else if file_type.is_dir() {
+            Box::pin(copy_dir_sftp(session, &child_src, &child_dst)).await?;
+        } else {
+            copy_file_sftp(session, &child_src, &child_dst).await?;
+        }
+    }
+
+    if let Some(mode) = mode.filter(|m| m & 0o700 != 0o700) {
+        // Drop the temporary owner bits; the folder is already no wider than its source.
+        let mut attrs = russh_sftp::protocol::FileAttributes::empty();
+        attrs.permissions = Some(mode);
+        let _ = session.set_metadata(dst, attrs).await;
+    }
     Ok(())
 }
 
@@ -1876,6 +2250,53 @@ impl StorageProvider for SftpProvider {
         Ok(())
     }
 
+    async fn create_file(&self, path: &str) -> Result<(), AppError> {
+        validate_path_safety(path)?;
+        let mut file = self
+            .session
+            .open_with_flags(
+                path,
+                russh_sftp::protocol::OpenFlags::CREATE
+                    | russh_sftp::protocol::OpenFlags::EXCLUDE
+                    | russh_sftp::protocol::OpenFlags::WRITE,
+            )
+            .await
+            .map_err(|e| sftp_err("création du fichier", path, e))?;
+        file.shutdown()
+            .await
+            .map_err(|e| sftp_err("fermeture de", path, e))?;
+        Ok(())
+    }
+
+    async fn copy(&self, src: &str, dst: &str, is_dir: bool) -> Result<(), AppError> {
+        validate_path_safety(src)?;
+        validate_path_safety(dst)?;
+        if self.session.symlink_metadata(dst).await.is_ok() {
+            return Err(AppError::InvalidPath(format!(
+                "Un élément nommé '{dst}' existe déjà"
+            )));
+        }
+        let is_symlink = self
+            .session
+            .symlink_metadata(src)
+            .await
+            .map_err(|e| sftp_err("lecture des métadonnées de", src, e))?
+            .is_symlink();
+        if is_symlink {
+            // Selected links are copied as links, like links found inside a folder.
+            copy_symlink_sftp(&self.session, src, dst).await
+        } else if is_dir {
+            if crate::walk::is_same_or_inside(src, dst) {
+                return Err(AppError::InvalidPath(
+                    "Impossible de copier un dossier dans lui-même".into(),
+                ));
+            }
+            copy_dir_sftp(&self.session, src, dst).await
+        } else {
+            copy_file_sftp(&self.session, src, dst).await
+        }
+    }
+
     async fn read_preview(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, AppError> {
         validate_path_safety(path)?;
         let mut file = self
@@ -1884,7 +2305,7 @@ impl StorageProvider for SftpProvider {
             .await
             .map_err(|e| AppError::Sftp(format!("Failed to open file {path}: {e}")))?;
 
-        let mut buffer = vec![0u8; max_bytes];
+        let mut buffer = vec![0u8; crate::provider::clamp_preview_len(max_bytes)];
         let bytes_read = file
             .read(&mut buffer)
             .await
@@ -2141,14 +2562,7 @@ impl StorageProvider for SftpProvider {
 
         if recursive {
             let entries = self.walk(path).await?;
-            let mut sorted_entries = entries;
-            sorted_entries.sort_by_key(|a| std::cmp::Reverse(a.relative_path.len()));
-
-            for entry in sorted_entries {
-                if entry.is_symlink {
-                    continue;
-                }
-                let child_path = crate::walk::join_remote(path, &entry.relative_path);
+            for child_path in crate::walk::recursive_attribute_targets(path, &entries) {
                 validate_path_safety(&child_path)?;
 
                 let mut child_attrs = russh_sftp::protocol::FileAttributes::empty();
@@ -2604,6 +3018,91 @@ docker:x:999:ubuntu,mathieu
         );
         assert_eq!(
             parse_sudo_probe_output("sudo: a password is required"),
+            SudoCapability::None
+        );
+        assert_eq!(
+            parse_sudo_probe_output("ORBIT_SUDO:PASSWD\r\n"),
+            SudoCapability::PasswordRequired
+        );
+    }
+
+    #[test]
+    fn test_parse_sudo_probe_ignores_embedded_tokens() {
+        // Banners or shell start-up output mentioning a token must not be mistaken for it.
+        for text in [
+            "MOTD: ORBIT_SUDO:NOPASSWD is disabled\n",
+            "echo \"ORBIT_SUDO:NOPASSWD\"\n",
+            " ORBIT_SUDO:NOPASSWD\n",
+            "ORBIT_SUDO:NOPASSWD trailing\n",
+            "\x1b[2J\x1b[31mORBIT_SUDO:NOPASSWD\x1b[0m\n",
+            "ORBIT_SUDO:NOPASSWD\0\n",
+            "orbit_sudo:nopasswd\n",
+        ] {
+            assert_eq!(
+                parse_sudo_probe_output(text),
+                SudoCapability::None,
+                "{text:?} should not be detected"
+            );
+        }
+        // The real answer still wins when it comes after noise.
+        assert_eq!(
+            parse_sudo_probe_output("\x1b[2Jwelcome ORBIT_SUDO:NOPASSWD\nORBIT_SUDO:PASSWD\n"),
+            SudoCapability::PasswordRequired
+        );
+    }
+
+    #[test]
+    fn test_sudo_probe_output_is_bounded() {
+        let mut output = Vec::new();
+        let chunk = vec![b'A'; 64 * 1024];
+        let mut chunks = 0;
+        while !push_sudo_probe_output(&mut output, &chunk) {
+            chunks += 1;
+            assert!(chunks < 10, "a flood must stop the read loop");
+        }
+        assert_eq!(output.len(), SUDO_PROBE_MAX_OUTPUT);
+        assert_eq!(
+            parse_sudo_probe_output(&String::from_utf8_lossy(&output)),
+            SudoCapability::None
+        );
+    }
+
+    #[test]
+    fn test_sudo_probe_output_stops_on_complete_token_line() {
+        let mut output = Vec::new();
+        assert!(!push_sudo_probe_output(&mut output, b"noise\n"));
+        // Split across chunks: not complete until the newline arrives.
+        assert!(!push_sudo_probe_output(&mut output, b"ORBIT_SUDO:PASS"));
+        assert!(!push_sudo_probe_output(&mut output, b"WD"));
+        assert!(push_sudo_probe_output(&mut output, b"\n"));
+        assert_eq!(
+            parse_sudo_probe_output(&String::from_utf8_lossy(&output)),
+            SudoCapability::PasswordRequired
+        );
+    }
+
+    #[test]
+    fn test_sudo_probe_output_stops_on_crlf_token_line() {
+        let mut output = Vec::new();
+        assert!(push_sudo_probe_output(
+            &mut output,
+            b"ORBIT_SUDO:NOPASSWD\r\n"
+        ));
+        assert_eq!(
+            parse_sudo_probe_output(&String::from_utf8_lossy(&output)),
+            SudoCapability::Passwordless
+        );
+    }
+
+    #[test]
+    fn test_sudo_probe_token_after_cap_is_ignored() {
+        let mut output = Vec::new();
+        let noise = vec![b'x'; SUDO_PROBE_MAX_OUTPUT];
+        assert!(push_sudo_probe_output(&mut output, &noise));
+        push_sudo_probe_output(&mut output, b"\nORBIT_SUDO:NOPASSWD\n");
+        assert_eq!(output.len(), SUDO_PROBE_MAX_OUTPUT);
+        assert_eq!(
+            parse_sudo_probe_output(&String::from_utf8_lossy(&output)),
             SudoCapability::None
         );
     }

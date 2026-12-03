@@ -2,6 +2,16 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::models::{BastionConfig, ConnectionProfile};
+use crate::sftp::host_key::{validate_ssh_host, validate_ssh_username};
+
+/// Rejects a host or user name that `ssh` / PuTTY could misread (option injection, line breaks).
+fn check_destination(label: &str, host: &str, user: Option<&str>) -> Result<(), String> {
+    validate_ssh_host(host).map_err(|e| format!("{label} : {e}"))?;
+    if let Some(u) = user {
+        validate_ssh_username(u).map_err(|e| format!("{label} : {e}"))?;
+    }
+    Ok(())
+}
 
 /// Résout les chemins commençant par `~/` vers le répertoire personnel de l'utilisateur.
 pub fn resolve_home_path(path: &str) -> String {
@@ -11,6 +21,20 @@ pub fn resolve_home_path(path: &str) -> String {
         }
     }
     path.to_string()
+}
+
+/// Builds the `-o IdentityAgent=...` value for an agent socket or Windows named pipe.
+///
+/// OpenSSH splits `-o` values like a config line: the path is double-quoted (1Password's socket
+/// lives under "Group Containers"), backslashes and quotes are escaped, and `%` is doubled
+/// because OpenSSH expands `%` tokens in `IdentityAgent`.
+pub fn identity_agent_option(socket: &str) -> String {
+    let resolved = resolve_home_path(socket);
+    let escaped = resolved
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    format!("IdentityAgent=\"{escaped}\"")
 }
 
 /// Échappe les apostrophes simples pour l'injection sécurisée dans une commande shell POSIX `cd '...'`.
@@ -62,6 +86,8 @@ pub fn build_bastion_routing(
         .or_else(|| b_prof.and_then(|p| p.username.as_deref()))
         .map(str::trim)
         .filter(|s| !s.is_empty());
+
+    check_destination("Bastion", host, user)?;
 
     let port = bastion
         .port
@@ -130,6 +156,13 @@ pub fn build_ssh_args(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "Hôte SFTP manquant".to_string())?;
 
+    let username = profile
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    check_destination("Serveur cible", host, username)?;
+
     let port = profile.port.unwrap_or(22);
 
     let mut args = Vec::new();
@@ -151,6 +184,16 @@ pub fn build_ssh_args(
         }
     }
 
+    if let Some(sock) = profile
+        .agent_socket
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("-o".to_string());
+        args.push(identity_agent_option(sock));
+    }
+
     if let Some(ref kp) = profile.key_path {
         let trimmed = kp.trim();
         if !trimmed.is_empty() {
@@ -170,15 +213,12 @@ pub fn build_ssh_args(
         _ => false,
     };
 
-    let target = match profile
-        .username
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    let target = match username {
         Some(user) => format!("{user}@{host}"),
         None => host.to_string(),
     };
+    // `--` ends option parsing: the destination can never be read as an option.
+    args.push("--".to_string());
     args.push(target);
 
     // La commande distante suit le nom d'hôte cible.
@@ -204,6 +244,13 @@ pub fn format_posix_command_line(args: &[String]) -> String {
 pub fn format_powershell_command_line(args: &[String]) -> String {
     let quoted_args: Vec<String> = args.iter().map(|a| powershell_quote(a)).collect();
     format!("& ssh @({})", quoted_args.join(", "))
+}
+
+/// Escapes arguments for `wt.exe`, which splits its whole command line on `;` into separate
+/// subcommands (`new-tab`, `split-pane`...) even inside quoted arguments. A remote folder named
+/// `x ; new-tab calc` would otherwise launch a local program. `\;` is wt's literal semicolon.
+pub fn escape_wt_args(args: &[String]) -> Vec<String> {
+    args.iter().map(|a| a.replace(';', "\\;")).collect()
 }
 
 /// Cherche un exécutable dans la variable d'environnement PATH.
@@ -379,7 +426,9 @@ fn launch_windows(
 
     if wt_found {
         let mut cmd = Command::new("wt.exe");
-        cmd.args(["-d", "."]).arg("ssh").args(ssh_args);
+        cmd.args(["-d", "."])
+            .arg("ssh")
+            .args(escape_wt_args(ssh_args));
         if cmd.spawn().is_ok() {
             return Ok(());
         }
@@ -526,6 +575,7 @@ mod tests {
         key_path: Option<&str>,
     ) -> ConnectionProfile {
         ConnectionProfile {
+            all_buckets: false,
             id: id.to_string(),
             name: id.to_string(),
             storage_type: storage_type.to_string(),
@@ -538,6 +588,7 @@ mod tests {
             username: user.map(String::from),
             auth_type: None,
             key_path: key_path.map(String::from),
+            agent_socket: None,
             is_favorite: false,
             use_sudo: false,
             bastion: None,
@@ -576,7 +627,7 @@ mod tests {
             None,
         );
         let args = build_ssh_args(&prof, &[], None).unwrap();
-        assert_eq!(args, vec!["-p", "22", "ubuntu@example.com"]);
+        assert_eq!(args, vec!["-p", "22", "--", "ubuntu@example.com"]);
     }
 
     #[test]
@@ -592,7 +643,14 @@ mod tests {
         let args = build_ssh_args(&prof, &[], None).unwrap();
         assert_eq!(
             args,
-            vec!["-p", "2222", "-i", "/tmp/test_key", "admin@192.168.1.100"]
+            vec![
+                "-p",
+                "2222",
+                "-i",
+                "/tmp/test_key",
+                "--",
+                "admin@192.168.1.100"
+            ]
         );
     }
 
@@ -615,6 +673,7 @@ mod tests {
                 "-p",
                 "22",
                 "-t",
+                "--",
                 "deploy@server.org",
                 "cd ' /var/www/my app'\\''s folder ' && exec $SHELL -l"
             ]
@@ -639,6 +698,7 @@ mod tests {
             username: Some("bastionuser".to_string()),
             auth_type: None,
             key_path: None,
+            agent_socket: None,
             password: None,
             passphrase: None,
         });
@@ -651,7 +711,51 @@ mod tests {
                 "22",
                 "-J",
                 "bastionuser@[2001:db8::1]:2200",
+                "--",
                 "root@target.internal"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_identity_agent_option_quoting() {
+        assert_eq!(
+            identity_agent_option("/Users/me/Library/Group Containers/x/agent.sock"),
+            "IdentityAgent=\"/Users/me/Library/Group Containers/x/agent.sock\""
+        );
+        assert_eq!(
+            identity_agent_option(r"\\.\pipe\openssh-ssh-agent"),
+            r#"IdentityAgent="\\\\.\\pipe\\openssh-ssh-agent""#
+        );
+        assert_eq!(
+            identity_agent_option("/tmp/100%/a\"b"),
+            r#"IdentityAgent="/tmp/100%%/a\"b""#
+        );
+    }
+
+    #[test]
+    fn test_build_ssh_args_with_agent_socket() {
+        let mut prof = create_dummy_profile(
+            "prof-agent",
+            "sftp",
+            Some("example.com"),
+            Some(22),
+            Some("dev"),
+            Some("/keys/id_ed25519.pub"),
+        );
+        prof.agent_socket = Some("/tmp/agent.sock".to_string());
+        let args = build_ssh_args(&prof, &[], None).unwrap();
+        assert_eq!(
+            args,
+            vec![
+                "-p",
+                "22",
+                "-o",
+                "IdentityAgent=\"/tmp/agent.sock\"",
+                "-i",
+                "/keys/id_ed25519.pub",
+                "--",
+                "dev@example.com",
             ]
         );
     }
@@ -674,6 +778,7 @@ mod tests {
             username: Some("jumpuser".to_string()),
             auth_type: Some("key".to_string()),
             key_path: Some("/tmp/jump_key".to_string()),
+            agent_socket: None,
             password: None,
             passphrase: None,
         });
@@ -686,6 +791,7 @@ mod tests {
                 "22",
                 "-o",
                 "ProxyCommand=ssh -W %h:%p -i '/tmp/jump_key' -p 2222 jumpuser@jump.example.com",
+                "--",
                 "root@target.internal"
             ]
         );
@@ -709,6 +815,7 @@ mod tests {
             username: Some("jumpuser".to_string()),
             auth_type: Some("key".to_string()),
             key_path: Some("/tmp/100%jump/key".to_string()),
+            agent_socket: None,
             password: None,
             passphrase: None,
         });
@@ -721,6 +828,7 @@ mod tests {
                 "22",
                 "-o",
                 "ProxyCommand=ssh -W %h:%p -i '/tmp/100%%jump/key' -p 2222 jumpuser@jump%%host.example.com",
+                "--",
                 "root@target.internal"
             ]
         );
@@ -744,6 +852,7 @@ mod tests {
             username: None,
             auth_type: None,
             key_path: None,
+            agent_socket: None,
             password: None,
             passphrase: None,
         });
@@ -873,37 +982,99 @@ mod tests {
 
     #[test]
     fn test_security_adversarial_profile_fields() {
-        let malicious_profiles = [
-            create_dummy_profile(
-                "p_malicious_1",
-                "sftp",
-                Some("evil.com; rm -rf /"),
-                Some(22),
-                Some("user`whoami`"),
-                Some("/tmp/key; touch /tmp/hacked"),
-            ),
-            create_dummy_profile(
-                "p_malicious_2",
-                "sftp",
-                Some("$(reboot).corp"),
-                Some(2222),
-                Some("admin'$(calc)'"),
-                None,
-            ),
+        // Shell metacharacters in the host are refused before any command line is built.
+        let bad_host = create_dummy_profile(
+            "p_malicious_1",
+            "sftp",
+            Some("evil.com; rm -rf /"),
+            Some(22),
+            Some("user"),
+            None,
+        );
+        assert!(build_ssh_args(&bad_host, &[], None).is_err());
+
+        // Metacharacters in the user name stay inside one strictly quoted argument.
+        let prof = create_dummy_profile(
+            "p_malicious_2",
+            "sftp",
+            Some("srv.corp"),
+            Some(2222),
+            Some("admin'$(calc)'`whoami`"),
+            Some("/tmp/key; touch /tmp/hacked"),
+        );
+        let args = build_ssh_args(&prof, &[], None).unwrap();
+        let posix_cmd = format_posix_command_line(&args);
+        assert!(posix_cmd.ends_with("'--' 'admin'\\''$(calc)'\\''`whoami`@srv.corp'"));
+        let ps_cmd = format_powershell_command_line(&args);
+        assert!(ps_cmd.starts_with("& ssh @("));
+    }
+
+    /// A destination starting with `-` would be parsed by `ssh` as an option:
+    /// `-oProxyCommand=...` runs an arbitrary local command.
+    #[test]
+    fn test_security_option_injection_is_rejected() {
+        let injected = "-oProxyCommand=sh -c 'touch /tmp/pwned'";
+        let cases = [
+            create_dummy_profile("u", "sftp", Some("srv.corp"), None, Some(injected), None),
+            create_dummy_profile("h", "sftp", Some("-oProxyCommand=calc"), None, None, None),
+            create_dummy_profile("n", "sftp", Some("srv.corp"), None, Some("bob\nx"), None),
         ];
-
-        for prof in &malicious_profiles {
-            let args = build_ssh_args(prof, &[], None).unwrap();
-            let posix_cmd = format_posix_command_line(&args);
-
-            // Aucun métacaractère ne doit être libre hors de guillemets stricts
-            assert!(!posix_cmd.contains("; rm -rf / "));
-            assert!(!posix_cmd.contains("`whoami` "));
-
-            let ps_cmd = format_powershell_command_line(&args);
-            // Vérifier que PowerShell traite l'ensemble comme tableau littéral d'arguments
-            assert!(ps_cmd.starts_with("& ssh @("));
+        for prof in &cases {
+            assert!(
+                build_ssh_args(prof, &[], None).is_err(),
+                "{:?}/{:?} must be rejected",
+                prof.username,
+                prof.host
+            );
         }
+
+        for (host, user) in [("-oProxyCommand=calc", None), ("jump.corp", Some(injected))] {
+            let mut prof = create_dummy_profile("b", "sftp", Some("srv.corp"), None, None, None);
+            prof.bastion = Some(BastionConfig {
+                enabled: true,
+                profile_id: None,
+                host: Some(host.to_string()),
+                port: None,
+                username: user.map(String::from),
+                auth_type: None,
+                key_path: None,
+                agent_socket: None,
+                password: None,
+                passphrase: None,
+            });
+            assert!(build_ssh_args(&prof, &[], None).is_err());
+        }
+    }
+
+    /// Even for accepted values, the destination always follows `--`.
+    #[test]
+    fn test_destination_follows_end_of_options() {
+        let prof = create_dummy_profile("d", "sftp", Some("srv.corp"), None, Some("me"), None);
+        let args = build_ssh_args(&prof, &[], Some("/tmp")).unwrap();
+        let dash = args.iter().position(|a| a == "--").unwrap();
+        assert_eq!(args[dash + 1], "me@srv.corp");
+        assert!(args[..dash].iter().all(|a| !a.contains("srv.corp")));
+    }
+
+    #[test]
+    fn test_escape_wt_args_neutralises_subcommand_separator() {
+        let prof = create_dummy_profile("w", "sftp", Some("srv.corp"), None, Some("me"), None);
+        let args = build_ssh_args(&prof, &[], Some("/data/x ; new-tab calc")).unwrap();
+        let escaped = escape_wt_args(&args);
+        for arg in &escaped {
+            // Every `;` must be preceded by a backslash.
+            let bytes = arg.as_bytes();
+            for (i, b) in bytes.iter().enumerate() {
+                if *b == b';' {
+                    assert!(i > 0 && bytes[i - 1] == b'\\', "unescaped ';' in {arg:?}");
+                }
+            }
+        }
+        assert_eq!(
+            escaped.last().unwrap(),
+            "cd '/data/x \\; new-tab calc' && exec $SHELL -l"
+        );
+        assert_eq!(escape_wt_args(&["a;b;".to_string()]), vec!["a\\;b\\;"]);
     }
 
     #[test]

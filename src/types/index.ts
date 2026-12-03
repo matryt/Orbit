@@ -2,6 +2,9 @@ export type StorageType = 's3' | 'sftp';
 
 export type ProxyType = 'socks5' | 'http';
 
+/** SSH authentication method; 'agent' delegates signing to ssh-agent / 1Password / Secretive. */
+export type SshAuthType = 'password' | 'key' | 'agent';
+
 export interface ProxyConfig {
   enabled: boolean;
   proxyType?: ProxyType;
@@ -17,8 +20,10 @@ export interface BastionConfig {
   host?: string;
   port?: number;
   username?: string;
-  authType?: 'password' | 'key';
+  authType?: SshAuthType;
+  /** Private key, or with 'agent' an optional public key selecting the agent identity. */
   keyPath?: string;
+  agentSocket?: string;
   password?: string;
   passphrase?: string;
 }
@@ -29,18 +34,28 @@ export interface ConnectionProfile {
   type: StorageType;
   endpoint?: string;
   bucket?: string;
+  /** S3 only: browse every bucket the credentials can list instead of `bucket`. */
+  allBuckets?: boolean;
   region?: string;
   accessKey?: string;
   host?: string;
   port?: number;
   username?: string;
-  authType?: 'password' | 'key';
+  authType?: SshAuthType;
+  /** Private key, or with 'agent' an optional public key selecting the agent identity. */
   keyPath?: string;
+  /** Agent socket / named pipe override; auto-detected when absent. */
+  agentSocket?: string;
   status: 'connected' | 'idle' | 'error';
   isFavorite: boolean;
   useSudo?: boolean;
   bastion?: BastionConfig;
   proxy?: ProxyConfig;
+}
+
+export interface SshConfigImportResult {
+  profiles: ConnectionProfile[];
+  warnings: string[];
 }
 
 export interface FileEntry {
@@ -54,6 +69,15 @@ export interface FileEntry {
   owner?: string;
   group?: string;
   etag?: string;
+}
+
+/** Recursive size of a directory (see `DirSize` in `models.rs`). */
+export interface DirSize {
+  total_bytes: number;
+  file_count: number;
+  dir_count: number;
+  /** Subdirectories that could not be read; the totals are then a lower bound. */
+  skipped_entries: number;
 }
 
 /** State of a remote file being edited with a local editor (see `local_edit.rs`). */
@@ -139,6 +163,7 @@ export interface S3ConnectParams {
   profile_id: string;
   endpoint?: string;
   bucket: string;
+  allBuckets?: boolean;
   region?: string;
   accessKey: string;
   secretKey?: string;

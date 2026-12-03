@@ -1,28 +1,170 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use aws_config::Region;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::Credentials;
+use aws_sdk_s3::presigning::PresigningConfig;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::RwLock;
 
 use crate::error::AppError;
-use crate::models::{FileEntry, RemoteFingerprint, S3ConnectConfig};
+use crate::models::{DirSize, FileEntry, RemoteFingerprint, S3ConnectConfig};
 use crate::provider::StorageProvider;
 use crate::transfer::{
     TransferHandle, create_partial_download_file, finalize_partial_download, partial_download_path,
 };
-use crate::walk::{MAX_WALK_ENTRIES, WalkEntry, is_safe_relative_path, too_many_entries};
+use crate::walk::{
+    MAX_WALK_ENTRIES, WalkEntry, is_safe_relative_path, is_same_or_inside, too_many_entries,
+};
+
+/// Largest object copied with a single `CopyObject` call. S3 documents the limit as "5 GB";
+/// the decimal value stays below it whichever unit is meant. Bigger objects use a multipart copy.
+const MAX_SINGLE_COPY_BYTES: u64 = 5_000_000_000;
+/// Part size used by multipart copies (well within S3's 5 MiB..5 GiB and 10 000 parts limits).
+const MULTIPART_COPY_PART_BYTES: u64 = 512 * 1024 * 1024;
+/// Longest validity accepted by SigV4 presigned URLs (7 days).
+pub const MAX_PRESIGN_EXPIRY_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Host names of cloud instance metadata services. Requests signed with the user's keys must
+/// never reach them (SSRF), whatever the origin of the endpoint (typed, imported, synced).
+const METADATA_HOSTNAMES: &[&str] = &[
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata",
+    "instance-data",
+    "instance-data.ec2.internal",
+];
+
+/// True when `host` (a URL host, IPv6 in brackets or not) points at a metadata service:
+/// the IPv4 link-local range (AWS, Azure, GCP, ECS...), Alibaba's `100.100.100.200`, AWS IMDS
+/// over IPv6 and their IPv4-mapped IPv6 forms.
+pub fn is_metadata_host(host: &str) -> bool {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if METADATA_HOSTNAMES.contains(&host.as_str()) {
+        return true;
+    }
+    let is_bad_v4 = |v4: Ipv4Addr| v4.is_link_local() || v4 == Ipv4Addr::new(100, 100, 100, 200);
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => is_bad_v4(v4),
+        Ok(IpAddr::V6(v6)) => {
+            v6 == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)
+                || v6.to_ipv4_mapped().is_some_and(is_bad_v4)
+        }
+        Err(_) => false,
+    }
+}
+
+/// Checks a custom S3 endpoint (already prefixed with a scheme) before any signed request.
+pub fn validate_s3_endpoint(endpoint_url: &str) -> Result<(), AppError> {
+    let url = reqwest::Url::parse(endpoint_url)
+        .map_err(|e| AppError::Config(format!("Endpoint S3 invalide ({endpoint_url}) : {e}")))?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err(AppError::Config(
+            "Le protocole de l'endpoint S3 doit être http ou https.".into(),
+        ));
+    }
+    // The URL parser normalises numeric hosts (`http://2852039166/` -> `169.254.169.254`).
+    let host = url
+        .host_str()
+        .ok_or_else(|| AppError::Config("L'endpoint S3 n'a pas d'hôte.".into()))?;
+    if is_metadata_host(host) {
+        return Err(AppError::Config(format!(
+            "L'endpoint S3 cible un service de métadonnées d'instance ({host}) : refusé (SSRF)."
+        )));
+    }
+    Ok(())
+}
 
 pub struct S3Provider {
+    /// Client bound to the configured region.
     client: Client,
-    bucket: String,
+    /// Bucket the connection is pinned to; `None` browses every bucket the credentials can list.
+    bucket: Option<String>,
     endpoint: Option<String>,
     region: String,
+    credentials: Credentials,
+    /// Normalised custom endpoint, `None` for AWS S3.
+    endpoint_url: Option<String>,
+    /// AWS clients for buckets living outside the configured region, keyed by region.
+    regional_clients: RwLock<HashMap<String, Client>>,
+    /// Region of each bucket seen so far (AWS only).
+    bucket_regions: RwLock<HashMap<String, String>>,
 }
+
+/// Where an explorer path lives: its bucket, the client reaching it and the path inside it.
+struct Location {
+    client: Client,
+    bucket: String,
+    /// Path inside the bucket, in the explorer's format (`/` at the bucket root).
+    path: String,
+    /// Explorer path of the bucket root: empty for a pinned bucket, `/<bucket>` otherwise.
+    root: String,
+}
+
+impl Location {
+    /// Explorer path of the object or prefix `key` of this bucket.
+    fn explorer_path(&self, key: &str) -> String {
+        format!("{}/{}", self.root, key)
+    }
+
+    fn copy_source(&self, key: &str) -> String {
+        format!("{}/{}", self.bucket, urlencoding::encode(key))
+    }
+}
+
+/// Splits an all-buckets explorer path (`/<bucket>/<path>`) into the bucket name and the path
+/// inside it. Returns `None` for the connection root, which holds the buckets themselves.
+fn split_bucket_path(path: &str) -> Option<(&str, String)> {
+    let trimmed = path.trim_start_matches('/');
+    let (bucket, rest) = trimmed.split_once('/').unwrap_or((trimmed, ""));
+    if bucket.is_empty() {
+        None
+    } else {
+        Some((bucket, format!("/{rest}")))
+    }
+}
+
+/// Normalises a custom endpoint (adds `https://`, drops the trailing slash); `None` for AWS.
+fn normalize_endpoint(endpoint: Option<&str>) -> Option<String> {
+    let trimmed = endpoint?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    Some(url.trim_end_matches('/').to_string())
+}
+
+fn build_client(credentials: &Credentials, region: &str, endpoint_url: Option<&str>) -> Client {
+    let mut conf_builder = aws_sdk_s3::config::Builder::new()
+        .behavior_version_latest()
+        .credentials_provider(credentials.clone())
+        .region(Region::new(region.to_string()));
+    if let Some(endpoint_url) = endpoint_url {
+        // Most S3-compatible providers (MinIO, R2, Scaleway, Wasabi) require path-style addressing
+        conf_builder = conf_builder
+            .endpoint_url(endpoint_url)
+            .force_path_style(true);
+    }
+    Client::from_conf(conf_builder.build())
+}
+
+const ROOT_ACTION_ERROR: &str =
+    "Ouvrez d'abord un bucket : cette action n'est pas possible à la racine de la connexion";
 
 impl S3Provider {
     pub async fn new(config: S3ConnectConfig) -> Result<Self, AppError> {
@@ -34,39 +176,33 @@ impl S3Provider {
             None,
             "orbit",
         );
-
-        let mut conf_builder = aws_sdk_s3::config::Builder::new()
-            .behavior_version_latest()
-            .credentials_provider(credentials)
-            .region(Region::new(region_str.clone()));
-
-        if let Some(ref ep) = config.endpoint {
-            let trimmed = ep.trim();
-            if !trimmed.is_empty() {
-                let endpoint_url =
-                    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
-                        format!("https://{}", trimmed)
-                    } else {
-                        trimmed.to_string()
-                    };
-
-                // Remove trailing slash to avoid malformed AWS URLs
-                let clean_ep = endpoint_url.trim_end_matches('/').to_string();
-                conf_builder = conf_builder.endpoint_url(clean_ep);
-
-                // Most S3-compatible providers (MinIO, R2, Scaleway, Wasabi) require path-style addressing
-                conf_builder = conf_builder.force_path_style(true);
-            }
+        let endpoint_url = normalize_endpoint(config.endpoint.as_deref());
+        if let Some(ref ep) = endpoint_url {
+            validate_s3_endpoint(ep)?;
         }
+        let client = build_client(&credentials, &region_str, endpoint_url.as_deref());
 
-        let sdk_config = conf_builder.build();
-        let client = Client::from_conf(sdk_config);
+        let bucket = if config.all_buckets {
+            None
+        } else {
+            let bucket = config.bucket.trim().to_string();
+            if bucket.is_empty() {
+                return Err(AppError::Config(
+                    "Indiquez un bucket, ou activez l'option « Tous les buckets »".into(),
+                ));
+            }
+            Some(bucket)
+        };
 
         Ok(Self {
             client,
-            bucket: config.bucket,
+            bucket,
             endpoint: config.endpoint,
             region: region_str,
+            credentials,
+            endpoint_url,
+            regional_clients: RwLock::new(HashMap::new()),
+            bucket_regions: RwLock::new(HashMap::new()),
         })
     }
 
@@ -74,8 +210,9 @@ impl S3Provider {
         &self.client
     }
 
-    pub fn bucket(&self) -> &str {
-        &self.bucket
+    /// Bucket the connection is pinned to, `None` in all-buckets mode.
+    pub fn bucket(&self) -> Option<&str> {
+        self.bucket.as_deref()
     }
 
     pub fn endpoint(&self) -> Option<&str> {
@@ -87,15 +224,17 @@ impl S3Provider {
     }
 
     pub async fn validate_access(&self) -> Result<(), AppError> {
+        let Some(bucket) = &self.bucket else {
+            self.list_buckets().await?;
+            return Ok(());
+        };
         self.client
             .list_objects_v2()
-            .bucket(&self.bucket)
+            .bucket(bucket)
             .max_keys(1)
             .send()
             .await
-            .map_err(|e| {
-                AppError::S3(format!("Échec d'accès au bucket '{}' : {}", self.bucket, e))
-            })?;
+            .map_err(|e| AppError::S3(format!("Échec d'accès au bucket '{}' : {}", bucket, e)))?;
         Ok(())
     }
 
@@ -106,11 +245,18 @@ impl S3Provider {
         let now_fmt = || chrono::Utc::now().format("%H:%M:%S%.3f").to_string();
 
         logs.push(format!("[{}] 🚀 Initialisation du client S3...", now_fmt()));
-        logs.push(format!(
-            "[{}] Bucket cible : '{}'",
-            now_fmt(),
-            config.bucket
-        ));
+        if config.all_buckets {
+            logs.push(format!(
+                "[{}] Mode : tous les buckets accessibles",
+                now_fmt()
+            ));
+        } else {
+            logs.push(format!(
+                "[{}] Bucket cible : '{}'",
+                now_fmt(),
+                config.bucket
+            ));
+        }
         logs.push(format!(
             "[{}] Région configurée : '{}'",
             now_fmt(),
@@ -145,6 +291,32 @@ impl S3Provider {
             }
         };
 
+        let Some(bucket) = provider.bucket.clone() else {
+            logs.push(format!(
+                "[{}] Envoi d'une requête de vérification (ListBuckets)...",
+                now_fmt()
+            ));
+            return match provider.list_buckets().await {
+                Ok(buckets) => {
+                    logs.push(format!(
+                        "[{}] ✅ {} bucket(s) accessible(s) : {}",
+                        now_fmt(),
+                        buckets.len(),
+                        buckets
+                            .iter()
+                            .map(|b| b.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                    Ok((provider, logs))
+                }
+                Err(e) => {
+                    logs.push(format!("[{}] ❌ {}", now_fmt(), e));
+                    Err((e, logs))
+                }
+            };
+        };
+
         logs.push(format!(
             "[{}] Envoi d'une requête de vérification (HeadBucket / ListObjects)...",
             now_fmt()
@@ -156,7 +328,7 @@ impl S3Provider {
                 logs.push(format!(
                     "[{}] ✅ Accès au bucket '{}' validé avec succès !",
                     now_fmt(),
-                    provider.bucket
+                    bucket
                 ));
                 Ok((provider, logs))
             }
@@ -168,8 +340,287 @@ impl S3Provider {
         }
     }
 
+    /// Lists every bucket the credentials can see, as explorer directories (`/<bucket>`).
+    async fn list_buckets(&self) -> Result<Vec<FileEntry>, AppError> {
+        let mut entries = Vec::new();
+        let mut discovered_regions = Vec::new();
+        let mut continuation_token: Option<String> = None;
+        loop {
+            let resp = self
+                .client
+                .list_buckets()
+                .max_buckets(1000)
+                .set_continuation_token(continuation_token.take())
+                .send()
+                .await
+                .map_err(|e| {
+                    AppError::S3(format!(
+                        "Impossible de lister les buckets (droit s3:ListAllMyBuckets requis) : {e}"
+                    ))
+                })?;
+            for bucket in resp.buckets() {
+                let Some(name) = bucket.name() else { continue };
+                if let Some(region) = bucket.bucket_region() {
+                    discovered_regions.push((name.to_string(), region.to_string()));
+                }
+                entries.push(FileEntry {
+                    name: name.to_string(),
+                    path: format!("/{name}"),
+                    is_dir: true,
+                    is_symlink: false,
+                    size: 0,
+                    modified_at: bucket
+                        .creation_date()
+                        .and_then(|dt| dt.to_millis().ok())
+                        .and_then(chrono::DateTime::from_timestamp_millis)
+                        .map(|dt| dt.to_rfc3339())
+                        .unwrap_or_default(),
+                    permissions: Some("drwxr-xr-x".into()),
+                    owner: None,
+                    group: None,
+                    etag: None,
+                });
+            }
+            match resp.continuation_token() {
+                Some(token) if !token.is_empty() => continuation_token = Some(token.to_string()),
+                _ => break,
+            }
+        }
+        if self.endpoint_url.is_none() && !discovered_regions.is_empty() {
+            self.bucket_regions.write().await.extend(discovered_regions);
+        }
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(entries)
+    }
+
+    /// Resolves an explorer path to its bucket, client and path inside the bucket.
+    async fn locate(&self, path: &str) -> Result<Location, AppError> {
+        if let Some(bucket) = &self.bucket {
+            return Ok(Location {
+                client: self.client.clone(),
+                bucket: bucket.clone(),
+                path: path.to_string(),
+                root: String::new(),
+            });
+        }
+        let (bucket, inner) = split_bucket_path(path)
+            .ok_or_else(|| AppError::InvalidPath(ROOT_ACTION_ERROR.into()))?;
+        Ok(Location {
+            client: self.client_for_bucket(bucket).await,
+            bucket: bucket.to_string(),
+            path: inner,
+            root: format!("/{bucket}"),
+        })
+    }
+
+    /// Client able to reach `bucket`. On AWS each bucket lives in one region and requests sent
+    /// to another one are rejected, so the bucket's region is discovered once and cached.
+    async fn client_for_bucket(&self, bucket: &str) -> Client {
+        if self.endpoint_url.is_some() {
+            return self.client.clone();
+        }
+        let cached = self.bucket_regions.read().await.get(bucket).cloned();
+        let region = match cached {
+            Some(region) => region,
+            // Not cached on failure, so a transient error does not pin the wrong region.
+            None => match self.discover_bucket_region(bucket).await {
+                Some(region) => {
+                    self.bucket_regions
+                        .write()
+                        .await
+                        .insert(bucket.to_string(), region.clone());
+                    region
+                }
+                None => self.region.clone(),
+            },
+        };
+        if region == self.region {
+            return self.client.clone();
+        }
+        if let Some(client) = self.regional_clients.read().await.get(&region) {
+            return client.clone();
+        }
+        self.regional_clients
+            .write()
+            .await
+            .entry(region.clone())
+            .or_insert_with(|| build_client(&self.credentials, &region, None))
+            .clone()
+    }
+
+    /// Region of an AWS bucket, read from the `x-amz-bucket-region` header that HeadBucket
+    /// returns even when the request reaches the wrong region (301) or is denied (403).
+    async fn discover_bucket_region(&self, bucket: &str) -> Option<String> {
+        match self.client.head_bucket().bucket(bucket).send().await {
+            Ok(resp) => resp.bucket_region().map(String::from),
+            Err(e) => e
+                .raw_response()
+                .and_then(|r| r.headers().get("x-amz-bucket-region"))
+                .map(String::from),
+        }
+        .filter(|region| !region.is_empty())
+    }
+
     fn normalize_key(path: &str) -> String {
         path.trim_start_matches('/').to_string()
+    }
+
+    /// Size of the object at `key`, or `None` when it does not exist.
+    async fn object_size(loc: &Location, key: &str) -> Result<Option<u64>, AppError> {
+        match loc
+            .client
+            .head_object()
+            .bucket(&loc.bucket)
+            .key(key)
+            .send()
+            .await
+        {
+            Ok(resp) => Ok(Some(resp.content_length().unwrap_or(0).max(0) as u64)),
+            Err(e) if e.as_service_error().is_some_and(|se| se.is_not_found()) => Ok(None),
+            Err(e) => Err(AppError::S3(format!(
+                "Impossible de lire les métadonnées de '{key}' : {e}"
+            ))),
+        }
+    }
+
+    /// True when at least one object lives under `prefix`.
+    async fn prefix_exists(loc: &Location, prefix: &str) -> Result<bool, AppError> {
+        let resp = loc
+            .client
+            .list_objects_v2()
+            .bucket(&loc.bucket)
+            .prefix(prefix)
+            .max_keys(1)
+            .send()
+            .await
+            .map_err(|e| AppError::S3(format!("Erreur lors du listage de '{prefix}' : {e}")))?;
+        Ok(!resp.contents().is_empty())
+    }
+
+    /// Server-side copy of one object, switching to a multipart copy above 5 GiB.
+    async fn copy_object_key(
+        src: &Location,
+        src_key: &str,
+        dst: &Location,
+        dst_key: &str,
+        size: u64,
+    ) -> Result<(), AppError> {
+        if size <= MAX_SINGLE_COPY_BYTES {
+            dst.client
+                .copy_object()
+                .bucket(&dst.bucket)
+                .copy_source(src.copy_source(src_key))
+                .key(dst_key)
+                .send()
+                .await
+                .map_err(|e| AppError::S3(format!("Erreur de copie de '{src_key}' : {e}")))?;
+            return Ok(());
+        }
+
+        // Unlike CopyObject, a multipart upload does not inherit the source's headers and
+        // metadata: carry them over, and pin the source revision through its ETag so every
+        // part reads the same version.
+        let source = src
+            .client
+            .head_object()
+            .bucket(&src.bucket)
+            .key(src_key)
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::S3(format!(
+                    "Impossible de lire les métadonnées de '{src_key}' : {e}"
+                ))
+            })?;
+        let size = source
+            .content_length()
+            .map(|len| len.max(0) as u64)
+            .unwrap_or(size);
+        let source_etag = source.e_tag().map(String::from);
+
+        let upload = dst
+            .client
+            .create_multipart_upload()
+            .bucket(&dst.bucket)
+            .key(dst_key)
+            .set_content_type(source.content_type().map(String::from))
+            .set_content_encoding(source.content_encoding().map(String::from))
+            .set_content_disposition(source.content_disposition().map(String::from))
+            .set_content_language(source.content_language().map(String::from))
+            .set_cache_control(source.cache_control().map(String::from))
+            .set_metadata(source.metadata().cloned())
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::S3(format!("Impossible de démarrer la copie multipart : {e}"))
+            })?;
+        let upload_id = upload
+            .upload_id()
+            .ok_or_else(|| AppError::S3("Identifiant de copie multipart manquant".into()))?
+            .to_string();
+
+        let result = async {
+            let mut parts = Vec::new();
+            let mut offset = 0u64;
+            let mut part_number = 1i32;
+            while offset < size {
+                let end = (offset + MULTIPART_COPY_PART_BYTES).min(size) - 1;
+                let resp = dst
+                    .client
+                    .upload_part_copy()
+                    .bucket(&dst.bucket)
+                    .key(dst_key)
+                    .upload_id(&upload_id)
+                    .part_number(part_number)
+                    .copy_source(src.copy_source(src_key))
+                    .set_copy_source_if_match(source_etag.clone())
+                    .copy_source_range(format!("bytes={offset}-{end}"))
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        AppError::S3(format!("Erreur de copie de la partie {part_number} : {e}"))
+                    })?;
+                let etag = resp
+                    .copy_part_result()
+                    .and_then(|r| r.e_tag())
+                    .map(String::from);
+                parts.push(
+                    CompletedPart::builder()
+                        .set_e_tag(etag)
+                        .part_number(part_number)
+                        .build(),
+                );
+                offset = end + 1;
+                part_number += 1;
+            }
+            dst.client
+                .complete_multipart_upload()
+                .bucket(&dst.bucket)
+                .key(dst_key)
+                .upload_id(&upload_id)
+                .multipart_upload(
+                    CompletedMultipartUpload::builder()
+                        .set_parts(Some(parts))
+                        .build(),
+                )
+                .send()
+                .await
+                .map_err(|e| AppError::S3(format!("Impossible de finaliser la copie : {e}")))?;
+            Ok::<(), AppError>(())
+        }
+        .await;
+
+        if result.is_err() {
+            let _ = dst
+                .client
+                .abort_multipart_upload()
+                .bucket(&dst.bucket)
+                .key(dst_key)
+                .upload_id(&upload_id)
+                .send()
+                .await;
+        }
+        result
     }
 
     fn normalize_prefix(path: &str) -> String {
@@ -185,17 +636,21 @@ impl S3Provider {
 #[async_trait]
 impl StorageProvider for S3Provider {
     async fn list_dir(&self, path: &str) -> Result<Vec<FileEntry>, AppError> {
-        let prefix = Self::normalize_prefix(path);
+        if self.bucket.is_none() && split_bucket_path(path).is_none() {
+            return self.list_buckets().await;
+        }
+        let loc = self.locate(path).await?;
+        let prefix = Self::normalize_prefix(&loc.path);
 
         let mut entries = Vec::new();
         let mut seen_dirs = HashSet::new();
         let mut continuation_token = None;
 
         loop {
-            let mut req = self
+            let mut req = loc
                 .client
                 .list_objects_v2()
-                .bucket(&self.bucket)
+                .bucket(&loc.bucket)
                 .prefix(&prefix)
                 .delimiter("/");
 
@@ -206,7 +661,7 @@ impl StorageProvider for S3Provider {
             let resp = req.send().await.map_err(|e| {
                 AppError::S3(format!(
                     "Erreur lors du listage du bucket '{}' (prefix: '{}'): {}",
-                    self.bucket, prefix, e
+                    loc.bucket, prefix, e
                 ))
             })?;
 
@@ -215,7 +670,7 @@ impl StorageProvider for S3Provider {
                 if let Some(prefix_str) = cp.prefix() {
                     let clean = prefix_str.trim_end_matches('/');
                     let name = clean.split('/').next_back().unwrap_or(clean).to_string();
-                    let full_path = format!("/{}", clean);
+                    let full_path = loc.explorer_path(clean);
 
                     if seen_dirs.insert(full_path.clone()) {
                         entries.push(FileEntry {
@@ -224,7 +679,8 @@ impl StorageProvider for S3Provider {
                             is_dir: true,
                             is_symlink: false,
                             size: 0,
-                            modified_at: chrono::Utc::now().to_rfc3339(),
+                            // Virtual folders carry no timestamp in S3.
+                            modified_at: String::new(),
                             permissions: Some("drwxr-xr-x".into()),
                             owner: None,
                             group: None,
@@ -245,7 +701,7 @@ impl StorageProvider for S3Provider {
                     if key.ends_with('/') {
                         let clean = key.trim_end_matches('/');
                         let name = clean.split('/').next_back().unwrap_or(clean).to_string();
-                        let full_path = format!("/{}", clean);
+                        let full_path = loc.explorer_path(clean);
 
                         if seen_dirs.insert(full_path.clone()) {
                             let modified_at = obj
@@ -272,7 +728,7 @@ impl StorageProvider for S3Provider {
                     }
 
                     let name = key.split('/').next_back().unwrap_or(key).to_string();
-                    let full_path = format!("/{}", key);
+                    let full_path = loc.explorer_path(key);
                     let size = obj.size().unwrap_or(0) as u64;
 
                     let modified_at = obj
@@ -310,14 +766,20 @@ impl StorageProvider for S3Provider {
     }
 
     async fn create_dir(&self, path: &str) -> Result<(), AppError> {
-        let key = Self::normalize_prefix(path);
+        let loc = self.locate(path).await?;
+        let key = Self::normalize_prefix(&loc.path);
         if key.is_empty() {
+            if !loc.root.is_empty() {
+                return Err(AppError::InvalidPath(
+                    "La création de buckets n'est pas prise en charge : créez-le depuis la console de votre fournisseur".into(),
+                ));
+            }
             return Ok(());
         }
 
-        self.client
+        loc.client
             .put_object()
-            .bucket(&self.bucket)
+            .bucket(&loc.bucket)
             .key(&key)
             .content_length(0)
             .body(ByteStream::from(Vec::new()))
@@ -334,11 +796,17 @@ impl StorageProvider for S3Provider {
     }
 
     async fn delete(&self, path: &str, is_dir: bool) -> Result<(), AppError> {
+        let loc = self.locate(path).await?;
         if !is_dir {
-            let key = Self::normalize_key(path);
-            self.client
+            let key = Self::normalize_key(&loc.path);
+            if key.is_empty() {
+                return Err(AppError::InvalidPath(
+                    "Impossible de supprimer la racine du bucket".into(),
+                ));
+            }
+            loc.client
                 .delete_object()
-                .bucket(&self.bucket)
+                .bucket(&loc.bucket)
                 .key(key)
                 .send()
                 .await
@@ -347,7 +815,7 @@ impl StorageProvider for S3Provider {
         }
 
         // For directories, delete all objects recursively matching the prefix
-        let prefix = Self::normalize_prefix(path);
+        let prefix = Self::normalize_prefix(&loc.path);
         if prefix.is_empty() {
             return Err(AppError::InvalidPath(
                 "Impossible de supprimer la racine du bucket".into(),
@@ -356,10 +824,10 @@ impl StorageProvider for S3Provider {
 
         let mut continuation_token = None;
         loop {
-            let mut req = self
+            let mut req = loc
                 .client
                 .list_objects_v2()
-                .bucket(&self.bucket)
+                .bucket(&loc.bucket)
                 .prefix(&prefix);
 
             if let Some(token) = continuation_token {
@@ -372,9 +840,9 @@ impl StorageProvider for S3Provider {
 
             for obj in resp.contents() {
                 if let Some(key) = obj.key() {
-                    self.client
+                    loc.client
                         .delete_object()
-                        .bucket(&self.bucket)
+                        .bucket(&loc.bucket)
                         .key(key)
                         .send()
                         .await
@@ -398,42 +866,35 @@ impl StorageProvider for S3Provider {
     }
 
     async fn rename(&self, old_path: &str, new_path: &str) -> Result<(), AppError> {
-        let old_key = Self::normalize_key(old_path);
-        let new_key = Self::normalize_key(new_path);
+        let src = self.locate(old_path).await?;
+        let dst = self.locate(new_path).await?;
+        let old_key = Self::normalize_key(&src.path);
+        let new_key = Self::normalize_key(&dst.path);
 
         if old_key.is_empty() || new_key.is_empty() {
             return Err(AppError::InvalidPath("Chemin de renommage invalide".into()));
         }
 
-        let is_dir = if old_path.ends_with('/') || new_path.ends_with('/') {
-            true
+        let file_size = if old_path.ends_with('/') || new_path.ends_with('/') {
+            None
         } else {
-            self.client
+            src.client
                 .head_object()
-                .bucket(&self.bucket)
+                .bucket(&src.bucket)
                 .key(&old_key)
                 .send()
                 .await
-                .is_err()
+                .ok()
+                .map(|head| head.content_length().unwrap_or(0).max(0) as u64)
         };
 
-        if !is_dir {
+        if let Some(size) = file_size {
             // S3 rename = copy + delete
-            let copy_source = format!("{}/{}", self.bucket, urlencoding::encode(&old_key));
-            self.client
-                .copy_object()
-                .bucket(&self.bucket)
-                .copy_source(copy_source)
-                .key(&new_key)
-                .send()
-                .await
-                .map_err(|e| {
-                    AppError::S3(format!("Erreur lors de la copie pour renommage : {}", e))
-                })?;
+            Self::copy_object_key(&src, &old_key, &dst, &new_key, size).await?;
 
-            self.client
+            src.client
                 .delete_object()
-                .bucket(&self.bucket)
+                .bucket(&src.bucket)
                 .key(&old_key)
                 .send()
                 .await
@@ -448,10 +909,10 @@ impl StorageProvider for S3Provider {
         }
 
         // Directory rename
-        let old_prefix = Self::normalize_prefix(old_path);
-        let new_prefix = Self::normalize_prefix(new_path);
+        let old_prefix = Self::normalize_prefix(&src.path);
+        let new_prefix = Self::normalize_prefix(&dst.path);
 
-        if new_prefix.starts_with(&old_prefix) {
+        if src.bucket == dst.bucket && new_prefix.starts_with(&old_prefix) {
             return Err(AppError::InvalidPath(
                 "Impossible de déplacer un dossier dans lui-même".into(),
             ));
@@ -459,10 +920,10 @@ impl StorageProvider for S3Provider {
 
         let mut continuation_token = None;
         loop {
-            let mut req = self
+            let mut req = src
                 .client
                 .list_objects_v2()
-                .bucket(&self.bucket)
+                .bucket(&src.bucket)
                 .prefix(&old_prefix);
 
             if let Some(token) = continuation_token {
@@ -477,22 +938,13 @@ impl StorageProvider for S3Provider {
                 if let Some(key) = obj.key() {
                     let relative = key.strip_prefix(&old_prefix).unwrap_or(key);
                     let target_key = format!("{}{}", new_prefix, relative);
+                    let size = obj.size().unwrap_or(0).max(0) as u64;
 
-                    let copy_source = format!("{}/{}", self.bucket, urlencoding::encode(key));
-                    self.client
-                        .copy_object()
-                        .bucket(&self.bucket)
-                        .copy_source(copy_source)
-                        .key(&target_key)
-                        .send()
-                        .await
-                        .map_err(|e| {
-                            AppError::S3(format!("Erreur de copie de '{}': {}", key, e))
-                        })?;
+                    Self::copy_object_key(&src, key, &dst, &target_key, size).await?;
 
-                    self.client
+                    src.client
                         .delete_object()
-                        .bucket(&self.bucket)
+                        .bucket(&src.bucket)
                         .key(key)
                         .send()
                         .await
@@ -512,15 +964,179 @@ impl StorageProvider for S3Provider {
         Ok(())
     }
 
+    async fn create_file(&self, path: &str) -> Result<(), AppError> {
+        let loc = self.locate(path).await?;
+        let key = Self::normalize_key(&loc.path);
+        if key.is_empty() || key.ends_with('/') {
+            return Err(AppError::InvalidPath(format!(
+                "Nom de fichier invalide : {path}"
+            )));
+        }
+        if Self::object_size(&loc, &key).await?.is_some()
+            || Self::prefix_exists(&loc, &format!("{key}/")).await?
+        {
+            return Err(AppError::InvalidPath(format!(
+                "Un élément nommé '{path}' existe déjà"
+            )));
+        }
+        loc.client
+            .put_object()
+            .bucket(&loc.bucket)
+            .key(&key)
+            .content_length(0)
+            .body(ByteStream::from(Vec::new()))
+            .send()
+            .await
+            .map_err(|e| AppError::S3(format!("Impossible de créer le fichier '{key}' : {e}")))?;
+        Ok(())
+    }
+
+    async fn copy(&self, src: &str, dst: &str, is_dir: bool) -> Result<(), AppError> {
+        let src_loc = self.locate(src).await?;
+        let dst_loc = self.locate(dst).await?;
+        if !is_dir {
+            let src_key = Self::normalize_key(&src_loc.path);
+            let dst_key = Self::normalize_key(&dst_loc.path);
+            if src_key.is_empty() || dst_key.is_empty() || dst_key.ends_with('/') {
+                return Err(AppError::InvalidPath("Chemin de copie invalide".into()));
+            }
+            let size = Self::object_size(&src_loc, &src_key)
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("Objet introuvable : {src}")))?;
+            // A visible name is taken by an object or by a folder prefix.
+            if Self::object_size(&dst_loc, &dst_key).await?.is_some()
+                || Self::prefix_exists(&dst_loc, &format!("{dst_key}/")).await?
+            {
+                return Err(AppError::InvalidPath(format!(
+                    "Un élément nommé '{dst}' existe déjà"
+                )));
+            }
+            return Self::copy_object_key(&src_loc, &src_key, &dst_loc, &dst_key, size).await;
+        }
+
+        let src_prefix = Self::normalize_prefix(&src_loc.path);
+        let dst_prefix = Self::normalize_prefix(&dst_loc.path);
+        if src_prefix.is_empty() || dst_prefix.is_empty() {
+            return Err(AppError::InvalidPath(
+                "Impossible de copier la racine du bucket".into(),
+            ));
+        }
+        if src_loc.bucket == dst_loc.bucket && is_same_or_inside(&src_prefix, &dst_prefix) {
+            return Err(AppError::InvalidPath(
+                "Impossible de copier un dossier dans lui-même".into(),
+            ));
+        }
+        if Self::prefix_exists(&dst_loc, &dst_prefix).await?
+            || Self::object_size(&dst_loc, dst_prefix.trim_end_matches('/'))
+                .await?
+                .is_some()
+        {
+            return Err(AppError::InvalidPath(format!(
+                "Un élément nommé '{dst}' existe déjà"
+            )));
+        }
+
+        // Snapshot the listing first so objects created by the copy itself are never revisited.
+        let mut objects = Vec::new();
+        let mut continuation_token = None;
+        loop {
+            let mut req = src_loc
+                .client
+                .list_objects_v2()
+                .bucket(&src_loc.bucket)
+                .prefix(&src_prefix);
+            if let Some(token) = continuation_token {
+                req = req.continuation_token(token);
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| AppError::S3(format!("Erreur lors du listage pour copie : {e}")))?;
+            for obj in resp.contents() {
+                if let Some(key) = obj.key() {
+                    objects.push((key.to_string(), obj.size().unwrap_or(0).max(0) as u64));
+                }
+            }
+            match resp.next_continuation_token() {
+                Some(token) if resp.is_truncated() == Some(true) => {
+                    continuation_token = Some(token.to_string());
+                }
+                _ => break,
+            }
+        }
+
+        if objects.is_empty() {
+            // Empty virtual folder: materialise the destination marker.
+            return self.create_dir(dst).await;
+        }
+        for (key, size) in objects {
+            let relative = key.strip_prefix(&src_prefix).unwrap_or(&key);
+            let target_key = format!("{dst_prefix}{relative}");
+            Self::copy_object_key(&src_loc, &key, &dst_loc, &target_key, size).await?;
+        }
+        Ok(())
+    }
+
+    async fn dir_size(&self, path: &str) -> Result<DirSize, AppError> {
+        let loc = self.locate(path).await?;
+        let prefix = Self::normalize_prefix(&loc.path);
+        let mut total = DirSize::default();
+        let mut dirs = HashSet::new();
+        let mut continuation_token = None;
+        loop {
+            let mut req = loc
+                .client
+                .list_objects_v2()
+                .bucket(&loc.bucket)
+                .prefix(&prefix);
+            if let Some(token) = continuation_token {
+                req = req.continuation_token(token);
+            }
+            let resp = req.send().await.map_err(|e| {
+                AppError::S3(format!(
+                    "Erreur lors du calcul de la taille de '{prefix}' : {e}"
+                ))
+            })?;
+            for obj in resp.contents() {
+                let Some(relative) = obj.key().and_then(|k| k.strip_prefix(prefix.as_str())) else {
+                    continue;
+                };
+                if relative.is_empty() {
+                    continue;
+                }
+                let trimmed = relative.trim_end_matches('/');
+                let segments: Vec<&str> = trimmed.split('/').collect();
+                for depth in 1..segments.len() {
+                    dirs.insert(segments[..depth].join("/"));
+                }
+                if relative.ends_with('/') {
+                    dirs.insert(trimmed.to_string());
+                } else {
+                    total.file_count += 1;
+                    total.total_bytes += obj.size().unwrap_or(0).max(0) as u64;
+                }
+            }
+            match resp.next_continuation_token() {
+                Some(token) if resp.is_truncated() == Some(true) => {
+                    continuation_token = Some(token.to_string());
+                }
+                _ => break,
+            }
+        }
+        total.dir_count = dirs.len() as u64;
+        Ok(total)
+    }
+
     async fn fingerprint(&self, path: &str) -> Result<RemoteFingerprint, AppError> {
-        let key = Self::normalize_key(path);
+        let loc = self.locate(path).await?;
+        let key = Self::normalize_key(&loc.path);
         if key.is_empty() || key.ends_with('/') {
             return Err(AppError::InvalidPath(format!("{path} est un dossier")));
         }
-        let resp = self
+        let resp = loc
             .client
             .head_object()
-            .bucket(&self.bucket)
+            .bucket(&loc.bucket)
             .key(&key)
             .send()
             .await
@@ -544,39 +1160,77 @@ impl StorageProvider for S3Provider {
     }
 
     async fn read_preview(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, AppError> {
-        let key = Self::normalize_key(path);
-        let range = format!("bytes=0-{}", max_bytes.saturating_sub(1));
+        let max_bytes = crate::provider::clamp_preview_len(max_bytes);
+        if max_bytes == 0 {
+            return Ok(Vec::new());
+        }
+        let loc = self.locate(path).await?;
+        let key = Self::normalize_key(&loc.path);
+        let range = format!("bytes=0-{}", max_bytes - 1);
 
-        let resp = self
+        let resp = loc
             .client
             .get_object()
-            .bucket(&self.bucket)
+            .bucket(&loc.bucket)
             .key(key)
             .range(range)
             .send()
             .await
             .map_err(|e| AppError::S3(format!("Impossible de lire la prévisualisation : {}", e)))?;
 
-        let data = resp
-            .body
-            .collect()
-            .await
-            .map_err(|e| AppError::S3(format!("Erreur de lecture du flux : {}", e)))?;
+        // Stream with a hard cap: a server ignoring `Range` must not make us buffer the object.
+        let mut body = resp.body;
+        let mut data = Vec::new();
+        while let Some(chunk) = body.next().await {
+            let chunk =
+                chunk.map_err(|e| AppError::S3(format!("Erreur de lecture du flux : {}", e)))?;
+            let remaining = max_bytes - data.len();
+            data.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+            if data.len() >= max_bytes {
+                break;
+            }
+        }
+        Ok(data)
+    }
 
-        Ok(data.into_bytes().to_vec())
+    async fn presigned_url(&self, path: &str, expires_in_secs: u64) -> Result<String, AppError> {
+        if expires_in_secs == 0 || expires_in_secs > MAX_PRESIGN_EXPIRY_SECS {
+            return Err(AppError::Config(format!(
+                "La durée de validité doit être comprise entre 1 seconde et 7 jours (reçu : {expires_in_secs} s)"
+            )));
+        }
+        let loc = self.locate(path).await?;
+        let key = Self::normalize_key(&loc.path);
+        if key.is_empty() || key.ends_with('/') {
+            return Err(AppError::InvalidPath(format!(
+                "{path} est un dossier : seuls les fichiers peuvent être partagés"
+            )));
+        }
+        let presigning = PresigningConfig::expires_in(Duration::from_secs(expires_in_secs))
+            .map_err(|e| AppError::Config(format!("Durée de validité invalide : {e}")))?;
+        let request = loc
+            .client
+            .get_object()
+            .bucket(&loc.bucket)
+            .key(&key)
+            .presigned(presigning)
+            .await
+            .map_err(|e| AppError::S3(format!("Impossible de générer le lien de partage : {e}")))?;
+        Ok(request.uri().to_string())
     }
 
     async fn walk(&self, root: &str) -> Result<Vec<WalkEntry>, AppError> {
-        let prefix = Self::normalize_prefix(root);
+        let loc = self.locate(root).await?;
+        let prefix = Self::normalize_prefix(&loc.path);
         let mut files = Vec::new();
         let mut dirs = BTreeSet::new();
         let mut continuation_token = None;
 
         loop {
-            let mut req = self
+            let mut req = loc
                 .client
                 .list_objects_v2()
-                .bucket(&self.bucket)
+                .bucket(&loc.bucket)
                 .prefix(&prefix);
             if let Some(token) = continuation_token {
                 req = req.continuation_token(token);
@@ -646,13 +1300,19 @@ impl StorageProvider for S3Provider {
         local_path: PathBuf,
         transfer: &mut TransferHandle,
     ) -> Result<(), AppError> {
-        let key = Self::normalize_key(&remote_path);
+        let loc = self.locate(&remote_path).await?;
+        let key = Self::normalize_key(&loc.path);
+        if key.is_empty() || key.ends_with('/') {
+            return Err(AppError::InvalidPath(format!(
+                "{remote_path} est un dossier"
+            )));
+        }
 
         let resp = transfer
             .guard(async {
-                self.client
+                loc.client
                     .get_object()
-                    .bucket(&self.bucket)
+                    .bucket(&loc.bucket)
                     .key(&key)
                     .send()
                     .await
@@ -711,7 +1371,13 @@ impl StorageProvider for S3Provider {
         remote_path: String,
         transfer: &mut TransferHandle,
     ) -> Result<(), AppError> {
-        let key = Self::normalize_key(&remote_path);
+        let loc = self.locate(&remote_path).await?;
+        let key = Self::normalize_key(&loc.path);
+        if key.is_empty() || key.ends_with('/') {
+            return Err(AppError::InvalidPath(format!(
+                "Destination invalide : {remote_path}"
+            )));
+        }
 
         let metadata = tokio::fs::metadata(&local_path).await?;
         let total_bytes = metadata.len();
@@ -724,16 +1390,16 @@ impl StorageProvider for S3Provider {
         if total_bytes > MULTIPART_THRESHOLD {
             let multipart = transfer
                 .guard(async {
-                    self.client
+                    loc.client
                         .create_multipart_upload()
-                        .bucket(&self.bucket)
+                        .bucket(&loc.bucket)
                         .key(&key)
                         .send()
                         .await
                         .map_err(|e| {
                             eprintln!(
                                 "[Orbit S3] ❌ multipart init failed for key='{}' in bucket='{}': {}",
-                                key, self.bucket, e
+                                key, loc.bucket, e
                             );
                             AppError::S3(format!("Erreur d'initialisation multipart S3 : {}", e))
                         })
@@ -777,9 +1443,9 @@ impl StorageProvider for S3Provider {
                     let part_body = ByteStream::from(buffer[..bytes_read_total].to_vec());
                     let part_resp = transfer
                         .guard(async {
-                            self.client
+                            loc.client
                                 .upload_part()
-                                .bucket(&self.bucket)
+                                .bucket(&loc.bucket)
                                 .key(&key)
                                 .upload_id(upload_id)
                                 .part_number(part_number)
@@ -819,9 +1485,9 @@ impl StorageProvider for S3Provider {
 
                 transfer
                     .guard(async {
-                        self.client
+                        loc.client
                             .complete_multipart_upload()
-                            .bucket(&self.bucket)
+                            .bucket(&loc.bucket)
                             .key(&key)
                             .upload_id(upload_id)
                             .multipart_upload(completed_upload)
@@ -842,10 +1508,10 @@ impl StorageProvider for S3Provider {
 
             if let Err(err) = upload_result {
                 // Release already-uploaded parts (otherwise the provider keeps billing for them).
-                let _ = self
+                let _ = loc
                     .client
                     .abort_multipart_upload()
-                    .bucket(&self.bucket)
+                    .bucket(&loc.bucket)
                     .key(&key)
                     .upload_id(upload_id)
                     .send()
@@ -861,9 +1527,9 @@ impl StorageProvider for S3Provider {
             transfer.checkpoint().await?;
             transfer
                 .guard(async {
-                    self.client
+                    loc.client
                         .put_object()
-                        .bucket(&self.bucket)
+                        .bucket(&loc.bucket)
                         .key(&key)
                         .content_length(total_bytes as i64)
                         .body(body)
@@ -872,7 +1538,7 @@ impl StorageProvider for S3Provider {
                         .map_err(|e| {
                             eprintln!(
                                 "[Orbit S3] ❌ put_object failed for key='{}' in bucket='{}': {}",
-                                key, self.bucket, e
+                                key, loc.bucket, e
                             );
                             AppError::S3(format!("Erreur d'envoi vers S3 : {}", e))
                         })
@@ -937,6 +1603,7 @@ mod tests {
         let provider = S3Provider::new(S3ConnectConfig {
             profile_id: "test-profile".into(),
             bucket: "my-bucket".into(),
+            all_buckets: false,
             endpoint: None,
             region: Some("us-east-1".into()),
             access_key: "dummy".into(),
@@ -954,5 +1621,228 @@ mod tests {
 
         let err_empty = provider.fingerprint("").await.unwrap_err();
         assert!(matches!(err_empty, AppError::InvalidPath(_)));
+    }
+
+    #[test]
+    fn test_metadata_endpoints_are_rejected() {
+        for ep in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://169.254.170.2/v2/credentials",
+            "http://2852039166/",
+            "http://0xA9FEA9FE/",
+            "http://[fd00:ec2::254]/",
+            "http://[::ffff:169.254.169.254]/",
+            "http://METADATA.GOOGLE.INTERNAL./",
+            "http://100.100.100.200/",
+            "ftp://s3.example.com",
+        ] {
+            assert!(validate_s3_endpoint(ep).is_err(), "{ep} must be rejected");
+        }
+        for ep in [
+            "https://s3.eu-west-1.amazonaws.com",
+            "http://127.0.0.1:9000",
+            "http://[::1]:9000",
+            "http://minio.local:9000",
+            "https://169.254.example.com",
+        ] {
+            assert!(validate_s3_endpoint(ep).is_ok(), "{ep} must be accepted");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_provider_refuses_metadata_endpoint() {
+        let res = S3Provider::new(S3ConnectConfig {
+            profile_id: "p".into(),
+            endpoint: Some("169.254.169.254".into()),
+            bucket: "b".into(),
+            all_buckets: false,
+            region: None,
+            access_key: "AK".into(),
+            secret_key: Some("SK".into()),
+            force_path_style: None,
+        })
+        .await;
+        assert!(res.is_err());
+    }
+
+    async fn test_provider(endpoint: Option<&str>) -> S3Provider {
+        S3Provider::new(S3ConnectConfig {
+            profile_id: "test-profile".into(),
+            bucket: "my-bucket".into(),
+            all_buckets: false,
+            endpoint: endpoint.map(Into::into),
+            region: Some("us-east-1".into()),
+            access_key: "AKIDEXAMPLE".into(),
+            secret_key: Some("secret".into()),
+            force_path_style: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_presigned_url_contains_key_and_expiry() {
+        let provider = test_provider(Some("https://minio.example.com")).await;
+        let url = provider
+            .presigned_url("/docs/report final.pdf", 3600)
+            .await
+            .unwrap();
+        assert!(url.starts_with("https://minio.example.com/my-bucket/docs/report%20final.pdf?"));
+        assert!(url.contains("X-Amz-Expires=3600"));
+        assert!(url.contains("X-Amz-Signature="));
+        assert!(url.contains("X-Amz-Credential=AKIDEXAMPLE"));
+    }
+
+    #[tokio::test]
+    async fn test_presigned_url_rejects_invalid_requests() {
+        let provider = test_provider(None).await;
+        for (path, secs) in [
+            ("file.txt", 0),
+            ("file.txt", MAX_PRESIGN_EXPIRY_SECS + 1),
+            ("folder/", 60),
+            ("/", 60),
+        ] {
+            assert!(provider.presigned_url(path, secs).await.is_err());
+        }
+        assert!(
+            provider
+                .presigned_url("file.txt", MAX_PRESIGN_EXPIRY_SECS)
+                .await
+                .is_ok()
+        );
+    }
+
+    async fn all_buckets_provider() -> S3Provider {
+        S3Provider::new(S3ConnectConfig {
+            profile_id: "test-profile".into(),
+            bucket: String::new(),
+            all_buckets: true,
+            endpoint: Some("https://minio.example.com".into()),
+            region: Some("us-east-1".into()),
+            access_key: "AKIDEXAMPLE".into(),
+            secret_key: Some("secret".into()),
+            force_path_style: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    #[test]
+    fn test_split_bucket_path() {
+        assert_eq!(split_bucket_path("/"), None);
+        assert_eq!(split_bucket_path(""), None);
+        assert_eq!(split_bucket_path("//"), None);
+        assert_eq!(
+            split_bucket_path("/media"),
+            Some(("media", "/".to_string()))
+        );
+        assert_eq!(
+            split_bucket_path("/media/"),
+            Some(("media", "/".to_string()))
+        );
+        assert_eq!(
+            split_bucket_path("/media/photos/a.jpg"),
+            Some(("media", "/photos/a.jpg".to_string()))
+        );
+        assert_eq!(
+            split_bucket_path("media/photos/"),
+            Some(("media", "/photos/".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_normalize_endpoint() {
+        assert_eq!(normalize_endpoint(None), None);
+        assert_eq!(normalize_endpoint(Some("  ")), None);
+        assert_eq!(
+            normalize_endpoint(Some("minio.local:9000/")).as_deref(),
+            Some("https://minio.local:9000")
+        );
+        assert_eq!(
+            normalize_endpoint(Some("http://localhost:9000")).as_deref(),
+            Some("http://localhost:9000")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_pinned_bucket_is_required_unless_all_buckets() {
+        let result = S3Provider::new(S3ConnectConfig {
+            profile_id: "test-profile".into(),
+            bucket: "  ".into(),
+            all_buckets: false,
+            endpoint: None,
+            region: Some("us-east-1".into()),
+            access_key: "dummy".into(),
+            secret_key: Some("dummy".into()),
+            force_path_style: None,
+        })
+        .await;
+        assert!(matches!(result, Err(AppError::Config(_))));
+
+        let provider = all_buckets_provider().await;
+        assert_eq!(provider.bucket(), None);
+    }
+
+    #[tokio::test]
+    async fn test_all_buckets_locate_and_explorer_paths() {
+        let provider = all_buckets_provider().await;
+        let loc = provider.locate("/media/photos/a.jpg").await.unwrap();
+        assert_eq!(loc.bucket, "media");
+        assert_eq!(loc.path, "/photos/a.jpg");
+        assert_eq!(loc.explorer_path("photos/b.jpg"), "/media/photos/b.jpg");
+        assert_eq!(
+            loc.copy_source("photos/a b.jpg"),
+            "media/photos%2Fa%20b.jpg"
+        );
+
+        let pinned = test_provider(None).await;
+        let loc = pinned.locate("/photos/a.jpg").await.unwrap();
+        assert_eq!(loc.bucket, "my-bucket");
+        assert_eq!(loc.path, "/photos/a.jpg");
+        assert_eq!(loc.explorer_path("photos/b.jpg"), "/photos/b.jpg");
+    }
+
+    #[tokio::test]
+    async fn test_all_buckets_root_rejects_object_operations() {
+        let provider = all_buckets_provider().await;
+        assert!(matches!(
+            provider.create_file("/").await,
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            provider.presigned_url("/", 60).await,
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            provider.walk("/").await,
+            Err(AppError::InvalidPath(_))
+        ));
+        // Creating, deleting or sharing a bucket itself is refused without any request.
+        assert!(matches!(
+            provider.create_dir("/new-bucket").await,
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            provider.delete("/media", false).await,
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            provider.delete("/media", true).await,
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            provider.presigned_url("/media", 60).await,
+            Err(AppError::InvalidPath(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_all_buckets_presigned_url_targets_the_bucket_in_the_path() {
+        let provider = all_buckets_provider().await;
+        let url = provider
+            .presigned_url("/media/docs/report.pdf", 600)
+            .await
+            .unwrap();
+        assert!(url.starts_with("https://minio.example.com/media/docs/report.pdf?"));
     }
 }

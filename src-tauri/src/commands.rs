@@ -8,7 +8,7 @@ use crate::error::AppError;
 use crate::keyring_service::KeyringService;
 use crate::local_edit::{LocalEditAction, LocalEditInfo, LocalEditManager};
 use crate::models::{
-    ConnectionProfile, ConnectionTestResult, FileEntry, HostKeyDecision, S3ConnectConfig,
+    ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, S3ConnectConfig,
     SftpConnectConfig, TransferProgress,
 };
 use crate::provider::StorageProvider;
@@ -39,12 +39,14 @@ async fn resolve_sftp_credentials(
     app: &tauri::AppHandle,
     config: &mut SftpConnectConfig,
 ) -> Result<(), AppError> {
-    if config.password.is_none() && config.passphrase.is_none() {
+    // Agent authentication needs no stored secret: skip the keyring lookup entirely.
+    let target_uses_agent = config.auth_type.as_deref() == Some("agent");
+    if !target_uses_agent && config.password.is_none() && config.passphrase.is_none() {
         let pid = config.profile_id.clone();
         if let Ok(Ok(Some(secret))) =
             tokio::task::spawn_blocking(move || KeyringService::get_secret(&pid)).await
         {
-            if config.key_path.is_some() {
+            if config.auth_type.as_deref() == Some("key") || config.key_path.is_some() {
                 config.passphrase = Some(secret);
             } else {
                 config.password = Some(secret);
@@ -78,8 +80,14 @@ async fn resolve_sftp_credentials(
                 if bastion.key_path.is_none() {
                     bastion.key_path = b_prof.key_path;
                 }
+                if bastion.agent_socket.is_none() {
+                    bastion.agent_socket = b_prof.agent_socket;
+                }
 
-                if bastion.password.is_none() && bastion.passphrase.is_none() {
+                if bastion.auth_type.as_deref() != Some("agent")
+                    && bastion.password.is_none()
+                    && bastion.passphrase.is_none()
+                {
                     let pid = b_pid.clone();
                     if let Ok(Ok(Some(sec))) =
                         tokio::task::spawn_blocking(move || KeyringService::get_secret(&pid)).await
@@ -93,7 +101,10 @@ async fn resolve_sftp_credentials(
                         }
                     }
                 }
-            } else if bastion.password.is_none() && bastion.passphrase.is_none() {
+            } else if bastion.auth_type.as_deref() != Some("agent")
+                && bastion.password.is_none()
+                && bastion.passphrase.is_none()
+            {
                 let key = format!("{}:bastion", config.profile_id);
                 if let Ok(Ok(Some(sec))) =
                     tokio::task::spawn_blocking(move || KeyringService::get_secret(&key)).await
@@ -239,7 +250,7 @@ pub async fn test_s3_connection(
     match S3Provider::test_connection(config).await {
         Ok((_provider, logs)) => Ok(ConnectionTestResult {
             success: true,
-            message: "Connexion S3 établie avec succès ! Accès au bucket validé.".into(),
+            message: "Connexion S3 établie avec succès !".into(),
             logs,
         }),
         Err((err, logs)) => Ok(ConnectionTestResult {
@@ -369,6 +380,49 @@ pub async fn storage_rename(
 }
 
 #[tauri::command]
+pub async fn storage_create_file(
+    profile_id: Option<String>,
+    path: String,
+    state: State<'_, SessionManager>,
+) -> Result<(), AppError> {
+    let provider = state.get_provider(profile_id.as_deref()).await?;
+    provider.create_file(&path).await
+}
+
+#[tauri::command]
+pub async fn storage_copy(
+    profile_id: Option<String>,
+    src_path: String,
+    dst_path: String,
+    is_dir: bool,
+    state: State<'_, SessionManager>,
+) -> Result<(), AppError> {
+    let provider = state.get_provider(profile_id.as_deref()).await?;
+    provider.copy(&src_path, &dst_path, is_dir).await
+}
+
+#[tauri::command]
+pub async fn storage_dir_size(
+    profile_id: Option<String>,
+    path: String,
+    state: State<'_, SessionManager>,
+) -> Result<DirSize, AppError> {
+    let provider = state.get_provider(profile_id.as_deref()).await?;
+    provider.dir_size(&path).await
+}
+
+#[tauri::command]
+pub async fn storage_presigned_url(
+    profile_id: Option<String>,
+    path: String,
+    expires_in_secs: u64,
+    state: State<'_, SessionManager>,
+) -> Result<String, AppError> {
+    let provider = state.get_provider(profile_id.as_deref()).await?;
+    provider.presigned_url(&path, expires_in_secs).await
+}
+
+#[tauri::command]
 pub async fn storage_read_preview(
     profile_id: Option<String>,
     path: String,
@@ -481,9 +535,14 @@ pub async fn save_secret(profile_id: String, secret: String) -> Result<(), AppEr
     KeyringService::save_secret(&profile_id, &secret)
 }
 
+/// Tells the UI whether a secret is stored, without ever handing the secret to the webview:
+/// connections resolve secrets from the keyring on the Rust side (`resolve_sftp_credentials`).
 #[tauri::command]
-pub async fn get_secret(profile_id: String) -> Result<Option<String>, AppError> {
-    KeyringService::get_secret(&profile_id)
+pub async fn has_secret(profile_id: String) -> Result<bool, AppError> {
+    tokio::task::spawn_blocking(move || KeyringService::get_secret(&profile_id))
+        .await
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map(|secret| secret.is_some())
 }
 
 #[tauri::command]
@@ -502,6 +561,23 @@ pub async fn save_profile(
     app: tauri::AppHandle,
 ) -> Result<(), AppError> {
     ConfigService::save_profile(&app, profile)
+}
+
+#[tauri::command]
+pub async fn import_profiles(
+    profiles: Vec<ConnectionProfile>,
+    app: tauri::AppHandle,
+) -> Result<usize, AppError> {
+    ConfigService::import_profiles(&app, profiles)
+}
+
+#[tauri::command]
+pub async fn read_ssh_config(
+    path: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<crate::models::SshConfigImportResult, AppError> {
+    let existing_profiles = ConfigService::load_profiles(&app).unwrap_or_default();
+    crate::sftp::ssh_config::load_and_parse_ssh_config(path.as_deref(), &existing_profiles)
 }
 
 #[tauri::command]
@@ -563,6 +639,27 @@ pub async fn local_create_dir(path: String) -> Result<(), AppError> {
 #[tauri::command]
 pub async fn local_delete(path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::delete_local_item(&path))
+        .await
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn local_create_file(path: String) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || crate::local_fs::create_local_file(&path))
+        .await
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn local_copy(src_path: String, dst_path: String) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || crate::local_fs::copy_local_item(&src_path, &dst_path))
+        .await
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn local_dir_size(path: String) -> Result<DirSize, AppError> {
+    tokio::task::spawn_blocking(move || crate::walk::dir_size_local(std::path::Path::new(&path)))
         .await
         .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
 }

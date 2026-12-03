@@ -10,6 +10,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::error::AppError;
+use crate::models::DirSize;
 use crate::provider::StorageProvider;
 
 /// Upper bound on the number of entries a single walk may return.
@@ -81,7 +82,8 @@ pub async fn walk_remote<P: StorageProvider + ?Sized>(
             if !is_safe_relative_path(&relative_path) {
                 continue;
             }
-            if item.is_dir {
+            // Never descend through a link: its target may lie outside `root`.
+            if item.is_dir && !item.is_symlink {
                 pending.push_back(relative_path.clone());
             }
             entries.push(WalkEntry {
@@ -96,6 +98,113 @@ pub async fn walk_remote<P: StorageProvider + ?Sized>(
         }
     }
     Ok(entries)
+}
+
+/// Paths below `root` whose attributes a recursive chmod/chown changes, deepest first.
+///
+/// Symbolic links are skipped: SFTP `setstat` follows them, so a link to `/etc` inside the
+/// tree would change the permissions of the target outside it. Unsafe relative paths
+/// (`..`, absolute, backslashes) are dropped as well.
+pub fn recursive_attribute_targets(root: &str, entries: &[WalkEntry]) -> Vec<String> {
+    let mut kept: Vec<&WalkEntry> = entries
+        .iter()
+        .filter(|e| !e.is_symlink && is_safe_relative_path(&e.relative_path))
+        .collect();
+    kept.sort_by_key(|e| std::cmp::Reverse(e.relative_path.len()));
+    kept.iter()
+        .map(|e| join_remote(root, &e.relative_path))
+        .collect()
+}
+
+/// True when `dst` is `src` itself or lies below it (`/`-separated remote paths).
+/// Copying a directory there would recurse into its own output.
+pub fn is_same_or_inside(src: &str, dst: &str) -> bool {
+    let src = src.trim_end_matches('/');
+    let dst = dst.trim_end_matches('/');
+    if src.is_empty() {
+        return true;
+    }
+    dst == src
+        || dst
+            .strip_prefix(src)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Generic recursive size: breadth-first traversal built on `list_dir`.
+/// Symbolic links are counted as files with their own size and never followed.
+pub async fn dir_size_remote<P: StorageProvider + ?Sized>(
+    provider: &P,
+    root: &str,
+) -> Result<DirSize, AppError> {
+    let mut total = DirSize::default();
+    let mut pending = VecDeque::from([root.to_string()]);
+    while let Some(dir) = pending.pop_front() {
+        let listing = match provider.list_dir(&dir).await {
+            Ok(listing) => listing,
+            // The root must be readable; an unreadable subdirectory only makes the total partial.
+            Err(_) if dir != root => {
+                total.skipped_entries += 1;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        for item in listing {
+            // Remote (POSIX) names may legitimately contain a backslash; only reject what
+            // could escape the walked directory.
+            if item.name.is_empty()
+                || item.name == "."
+                || item.name == ".."
+                || item.name.contains('/')
+            {
+                continue;
+            }
+            if item.is_dir && !item.is_symlink {
+                total.dir_count += 1;
+                pending.push_back(join_remote(&dir, &item.name));
+            } else {
+                total.file_count += 1;
+                total.total_bytes += item.size;
+            }
+        }
+    }
+    Ok(total)
+}
+
+/// Recursive size of a local directory. Symbolic links are never followed.
+pub fn dir_size_local(root: &Path) -> Result<DirSize, AppError> {
+    let mut total = DirSize::default();
+    let mut pending = VecDeque::from([root.to_path_buf()]);
+    while let Some(dir) = pending.pop_front() {
+        let read_dir = match std::fs::read_dir(&dir) {
+            Ok(read_dir) => read_dir,
+            Err(_) if dir != root => {
+                total.skipped_entries += 1;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        for item in read_dir {
+            let Ok(item) = item else {
+                total.skipped_entries += 1;
+                continue;
+            };
+            let Ok(file_type) = item.file_type() else {
+                total.skipped_entries += 1;
+                continue;
+            };
+            if file_type.is_dir() {
+                total.dir_count += 1;
+                pending.push_back(item.path());
+            } else {
+                total.file_count += 1;
+                match std::fs::symlink_metadata(item.path()) {
+                    Ok(meta) => total.total_bytes += meta.len(),
+                    Err(_) => total.skipped_entries += 1,
+                }
+            }
+        }
+    }
+    Ok(total)
 }
 
 /// Walks a local path. Symlinked directories are skipped; symlinked files are included.
@@ -330,9 +439,156 @@ mod tests {
     }
 
     #[test]
+    fn same_or_inside_detects_nested_targets() {
+        assert!(is_same_or_inside("/a/b", "/a/b"));
+        assert!(is_same_or_inside("/a/b", "/a/b/c"));
+        assert!(is_same_or_inside("/a/b/", "/a/b/c/d"));
+        assert!(!is_same_or_inside("/a/b", "/a/bc"));
+        assert!(!is_same_or_inside("/a/b", "/a"));
+        assert!(is_same_or_inside("/", "/x"));
+    }
+
+    #[test]
+    fn dir_size_local_sums_nested_files_without_following_symlinks() {
+        let root = scratch_dir("dirsize");
+        std::fs::create_dir_all(root.join("sub/deeper")).unwrap();
+        std::fs::write(root.join("a.txt"), b"12345").unwrap();
+        std::fs::write(root.join("sub/b.bin"), vec![0u8; 100]).unwrap();
+        std::fs::write(root.join("sub/deeper/c"), b"").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("sub"), root.join("loop")).unwrap();
+
+        let size = dir_size_local(&root).unwrap();
+        assert_eq!(size.dir_count, 2);
+        assert_eq!(size.skipped_entries, 0);
+        // The symlink counts with its own (lstat) size, never with its target's.
+        #[cfg(unix)]
+        {
+            let link_len = std::fs::symlink_metadata(root.join("loop")).unwrap().len();
+            assert_eq!(size.file_count, 4);
+            assert_eq!(size.total_bytes, 105 + link_len);
+        }
+        #[cfg(not(unix))]
+        assert_eq!(size.total_bytes, 105);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn join_remote_handles_root_and_trailing_slash() {
         assert_eq!(join_remote("/", "a"), "/a");
         assert_eq!(join_remote("/srv", "a/b"), "/srv/a/b");
         assert_eq!(join_remote("/srv", ""), "/srv");
+    }
+
+    fn entry(path: &str, is_dir: bool, is_symlink: bool) -> WalkEntry {
+        WalkEntry {
+            relative_path: path.to_string(),
+            is_dir,
+            is_symlink,
+            size: 0,
+        }
+    }
+
+    #[test]
+    fn recursive_attribute_targets_skip_symlinks_and_unsafe_paths() {
+        let entries = vec![
+            entry("a", true, false),
+            entry("a/file.txt", false, false),
+            entry("etc-link", true, true),
+            entry("a/shadow-link", false, true),
+            entry("../escape", false, false),
+            entry("/abs", false, false),
+            entry("a\\b", false, false),
+        ];
+        let targets = recursive_attribute_targets("/srv/www", &entries);
+        assert_eq!(targets, vec!["/srv/www/a/file.txt", "/srv/www/a"]);
+    }
+
+    /// Minimal remote tree: `root/` holds `dir/` and `link` (a symlink reported as a directory,
+    /// as a server resolving links would do); listing `root/link` would expose `/etc`.
+    struct LinkTree;
+
+    fn file_entry(name: &str, is_dir: bool, is_symlink: bool) -> crate::models::FileEntry {
+        crate::models::FileEntry {
+            name: name.into(),
+            path: name.into(),
+            is_dir,
+            is_symlink,
+            size: 1,
+            modified_at: String::new(),
+            permissions: None,
+            owner: None,
+            group: None,
+            etag: None,
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl StorageProvider for LinkTree {
+        async fn list_dir(&self, path: &str) -> Result<Vec<crate::models::FileEntry>, AppError> {
+            Ok(match path {
+                "/root" => vec![
+                    file_entry("dir", true, false),
+                    file_entry("link", true, true),
+                ],
+                "/root/dir" => vec![file_entry("f.txt", false, false)],
+                "/root/link" => vec![file_entry("shadow", false, false)],
+                other => panic!("unexpected listing of {other}"),
+            })
+        }
+        async fn create_dir(&self, _: &str) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn delete(&self, _: &str, _: bool) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn rename(&self, _: &str, _: &str) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn create_file(&self, _: &str) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn copy(&self, _: &str, _: &str, _: bool) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn read_preview(&self, _: &str, _: usize) -> Result<Vec<u8>, AppError> {
+            unreachable!()
+        }
+        async fn upload_file(
+            &self,
+            _: PathBuf,
+            _: String,
+            _: &mut crate::transfer::TransferHandle,
+        ) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn download_file(
+            &self,
+            _: String,
+            _: PathBuf,
+            _: &mut crate::transfer::TransferHandle,
+        ) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn set_permissions(
+            &self,
+            _: &str,
+            _: Option<u32>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: bool,
+        ) -> Result<(), AppError> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn walk_remote_never_descends_through_symlinks() {
+        let entries = walk_remote(&LinkTree, "/root").await.unwrap();
+        let paths: Vec<&str> = entries.iter().map(|e| e.relative_path.as_str()).collect();
+        assert_eq!(paths, vec!["dir", "link", "dir/f.txt"]);
+        // The link itself is reported but excluded from a recursive chmod/chown.
+        let targets = recursive_attribute_targets("/root", &entries);
+        assert_eq!(targets, vec!["/root/dir/f.txt", "/root/dir"]);
     }
 }

@@ -3,7 +3,47 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
+  --orbit-bg: 248 250 252;
+  --orbit-surface: 241 244 249;
+  --orbit-surface-elevated: 255 255 255;
+  --orbit-surface-hover: 232 237 245;
+  --orbit-surface-active: 219 226 238;
+  --orbit-surface-muted: 241 245 249;
+  --orbit-surface-inset: 238 242 247;
+  --orbit-border-subtle: rgba(15, 23, 42, 0.09);
+  --orbit-border-light: rgba(15, 23, 42, 0.16);
+  --orbit-fg: 15 23 42;
+  --orbit-fg-secondary: 51 65 85;
+  --orbit-fg-muted: 100 116 139;
+  --orbit-fg-subtle: 148 163 184;
+  --orbit-fill-subtle: rgba(15, 23, 42, 0.045);
+  --orbit-fill-hover: rgba(15, 23, 42, 0.08);
+  --orbit-fill-strong: rgba(15, 23, 42, 0.13);
+  --orbit-scrollbar-thumb: rgba(15, 23, 42, 0.16);
+  --orbit-scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);
+}
+
+:root.dark {
   color-scheme: dark;
+  --orbit-bg: 12 13 18;
+  --orbit-surface: 18 20 28;
+  --orbit-surface-elevated: 20 23 34;
+  --orbit-surface-hover: 24 27 38;
+  --orbit-surface-active: 31 35 50;
+  --orbit-surface-muted: 15 16 23;
+  --orbit-surface-inset: 10 11 15;
+  --orbit-border-subtle: rgba(255, 255, 255, 0.07);
+  --orbit-border-light: rgba(255, 255, 255, 0.12);
+  --orbit-fg: 255 255 255;
+  --orbit-fg-secondary: 228 228 231;
+  --orbit-fg-muted: 161 161 170;
+  --orbit-fg-subtle: 113 113 122;
+  --orbit-fill-subtle: rgba(255, 255, 255, 0.05);
+  --orbit-fill-hover: rgba(255, 255, 255, 0.10);
+  --orbit-fill-strong: rgba(255, 255, 255, 0.15);
+  --orbit-scrollbar-thumb: rgba(255, 255, 255, 0.12);
+  --orbit-scrollbar-thumb-hover: rgba(255, 255, 255, 0.22);
 }
 
 html, body, #root {
@@ -29,11 +69,10 @@ html, body, #root {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--orbit-scrollbar-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--orbit-scrollbar-thumb-hover);
 }
-

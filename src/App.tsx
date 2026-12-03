@@ -9,6 +9,7 @@ import { QuickLookModal } from './components/modals/QuickLookModal';
 import { TransferDrawer } from './components/transfers/TransferDrawer';
 import { NewConnectionModal } from './components/modals/NewConnectionModal';
 import { ExportProfilesModal } from './components/modals/ExportProfilesModal';
+import { ImportProfilesModal } from './components/modals/ImportProfilesModal';
 import { HostKeyVerificationModal } from './components/modals/HostKeyVerificationModal';
 import { UpdateModal } from './components/modals/UpdateModal';
 import { TransferConflictModal } from './components/modals/TransferConflictModal';
@@ -29,11 +30,23 @@ export function App() {
     checkForUpdates,
     isNewConnectionModalOpen,
     isExportModalOpen,
+    isImportModalOpen,
     loadLocalEdits,
     applyLocalEditStatus,
     applyLocalEditClosed,
     confirmCloseLocalEdits,
+    syncSystemTheme,
   } = useOrbitStore();
+
+  // Keep resolved theme & native window appearance synced with OS preference changes
+  useEffect(() => {
+    syncSystemTheme();
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => syncSystemTheme();
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, [syncSystemTheme]);
 
   // Local edit sessions: initial state, then backend events.
   useEffect(() => {
@@ -209,7 +222,7 @@ export function App() {
   }, [toggleDualPane, toggleQuickLook, quickLookFile, setQuickLookFile]);
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-zinc-200 select-none antialiased">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-fg-secondary select-none antialiased">
       {/* Windows custom titlebar (hidden on macOS) */}
       <WindowsTitlebar />
 
@@ -232,6 +245,7 @@ export function App() {
       <QuickLookModal />
       {isNewConnectionModalOpen && <NewConnectionModal />}
       {isExportModalOpen && <ExportProfilesModal />}
+      {isImportModalOpen && <ImportProfilesModal />}
       <HostKeyVerificationModal />
       <UpdateModal />
       <TransferConflictModal />

@@ -8,6 +8,13 @@ pub struct ConnectionProfile {
     pub storage_type: String, // "s3" | "sftp"
     pub endpoint: Option<String>,
     pub bucket: Option<String>,
+    /// S3 only: browse every accessible bucket instead of `bucket`.
+    #[serde(
+        rename = "allBuckets",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub all_buckets: bool,
     pub region: Option<String>,
     #[serde(rename = "accessKey", default)]
     pub access_key: Option<String>,
@@ -18,6 +25,13 @@ pub struct ConnectionProfile {
     pub auth_type: Option<String>,
     #[serde(rename = "keyPath")]
     pub key_path: Option<String>,
+    /// Optional SSH agent socket (or Windows named pipe) used when `auth_type` is "agent".
+    #[serde(
+        rename = "agentSocket",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub agent_socket: Option<String>,
     #[serde(rename = "isFavorite", default)]
     pub is_favorite: bool,
     #[serde(rename = "useSudo", default)]
@@ -36,11 +50,24 @@ pub struct FileEntry {
     #[serde(default)]
     pub is_symlink: bool,
     pub size: u64,
+    /// RFC 3339 timestamp, or an empty string when the backend does not know it
+    /// (S3 virtual folders, servers that omit `mtime`).
     pub modified_at: String,
     pub permissions: Option<String>,
     pub owner: Option<String>,
     pub group: Option<String>,
     pub etag: Option<String>,
+}
+
+/// Recursive size of a directory. Symbolic links are counted as entries but never followed.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DirSize {
+    pub total_bytes: u64,
+    pub file_count: u64,
+    pub dir_count: u64,
+    /// Entries (subdirectories or files) that could not be read or stat'ed: the totals are then
+    /// a lower bound.
+    pub skipped_entries: u64,
 }
 
 /// Identity of a remote file revision, used to detect changes made by someone else.
@@ -80,6 +107,12 @@ pub struct BastionConfig {
     pub auth_type: Option<String>,
     #[serde(rename = "keyPath", default, skip_serializing_if = "Option::is_none")]
     pub key_path: Option<String>,
+    #[serde(
+        rename = "agentSocket",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub agent_socket: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,9 +141,14 @@ pub struct SftpConnectConfig {
     pub host: String,
     pub port: u16,
     pub username: String,
+    /// "password" | "key" | "agent"; `None` keeps the legacy inference from the other fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_type: Option<String>,
     pub password: Option<String>,
     pub key_path: Option<String>,
     pub passphrase: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_socket: Option<String>,
     #[serde(default)]
     pub use_sudo: bool,
     pub sudo_password: Option<String>,
@@ -124,7 +162,12 @@ pub struct SftpConnectConfig {
 pub struct S3ConnectConfig {
     pub profile_id: String,
     pub endpoint: Option<String>,
+    /// Ignored when `all_buckets` is set.
+    #[serde(default)]
     pub bucket: String,
+    /// Browse every bucket the credentials can list instead of a single one.
+    #[serde(rename = "allBuckets", default)]
+    pub all_buckets: bool,
     pub region: Option<String>,
     #[serde(rename = "accessKey")]
     pub access_key: String,
@@ -132,6 +175,12 @@ pub struct S3ConnectConfig {
     pub secret_key: Option<String>,
     #[serde(rename = "forcePathStyle", default)]
     pub force_path_style: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SshConfigImportResult {
+    pub profiles: Vec<ConnectionProfile>,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

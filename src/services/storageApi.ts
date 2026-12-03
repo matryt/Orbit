@@ -1,5 +1,5 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
-import { BastionConfig, ConnectionProfile, ConnectionTestResult, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, UpdateCheckResult, WalkEntry } from '../types';
+import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
 
@@ -8,9 +8,11 @@ export interface SftpConnectParams {
   host: string;
   port: number;
   username: string;
+  auth_type?: SshAuthType;
   password?: string;
   key_path?: string;
   passphrase?: string;
+  agent_socket?: string;
   use_sudo?: boolean;
   sudo_password?: string;
   bastion?: BastionConfig;
@@ -235,6 +237,33 @@ export const storageApi = {
     });
   },
 
+  async createFile(profileId: string | undefined, path: string): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] createFile:', path);
+      return;
+    }
+    await invoke('storage_create_file', { profileId: profileId || null, path });
+  },
+
+  async copyItem(profileId: string | undefined, srcPath: string, dstPath: string, isDir: boolean): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] copy:', srcPath, '->', dstPath);
+      return;
+    }
+    await invoke('storage_copy', { profileId: profileId || null, srcPath, dstPath, isDir });
+  },
+
+  /** Generates a time-limited download URL for an S3 object. */
+  async presignedUrl(profileId: string | undefined, path: string, expiresInSecs: number): Promise<string> {
+    if (!isTauri()) return `https://example.com/mock-bucket${path}?X-Amz-Expires=${expiresInSecs}`;
+    return await invoke<string>('storage_presigned_url', { profileId: profileId || null, path, expiresInSecs });
+  },
+
+  async dirSize(profileId: string | undefined, path: string): Promise<DirSize> {
+    if (!isTauri()) return { total_bytes: 0, file_count: 0, dir_count: 0, skipped_entries: 0 };
+    return await invoke<DirSize>('storage_dir_size', { profileId: profileId || null, path });
+  },
+
   async deleteFile(profileId: string | undefined, path: string, isDir: boolean): Promise<void> {
     if (!isTauri()) {
       console.log('[Mock] delete:', path, isDir);
@@ -437,6 +466,27 @@ export const storageApi = {
     await invoke('local_create_dir', { path });
   },
 
+  async createLocalFile(path: string): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] createLocalFile:', path);
+      return;
+    }
+    await invoke('local_create_file', { path });
+  },
+
+  async copyLocalItem(srcPath: string, dstPath: string): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] copyLocalItem:', srcPath, '->', dstPath);
+      return;
+    }
+    await invoke('local_copy', { srcPath, dstPath });
+  },
+
+  async localDirSize(path: string): Promise<DirSize> {
+    if (!isTauri()) return { total_bytes: 0, file_count: 0, dir_count: 0, skipped_entries: 0 };
+    return await invoke<DirSize>('local_dir_size', { path });
+  },
+
   async deleteLocalItem(path: string): Promise<void> {
     if (!isTauri()) {
       console.log('[Mock] deleteLocalItem:', path);
@@ -512,9 +562,10 @@ export const storageApi = {
     await invoke('save_secret', { profileId, secret });
   },
 
-  async getSecret(profileId: string): Promise<string | null> {
-    if (!isTauri()) return null;
-    return await invoke<string | null>('get_secret', { profileId });
+  /** Whether a secret is stored in the OS keyring. The secret itself never reaches the webview. */
+  async hasSecret(profileId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    return await invoke<boolean>('has_secret', { profileId });
   },
 
   async deleteSecret(profileId: string): Promise<void> {
@@ -544,6 +595,28 @@ export const storageApi = {
       return;
     }
     await invoke('save_profile', { profile });
+  },
+
+  async importProfiles(profiles: ConnectionProfile[]): Promise<number> {
+    if (!isTauri()) {
+      const stored = localStorage.getItem('orbit_connections');
+      const list: ConnectionProfile[] = stored ? JSON.parse(stored) : [];
+      for (const p of profiles) {
+        const idx = list.findIndex((item) => item.id === p.id);
+        if (idx >= 0) list[idx] = p;
+        else list.push(p);
+      }
+      localStorage.setItem('orbit_connections', JSON.stringify(list));
+      return profiles.length;
+    }
+    return await invoke<number>('import_profiles', { profiles });
+  },
+
+  async readSshConfig(path?: string): Promise<SshConfigImportResult> {
+    if (!isTauri()) {
+      return { profiles: [], warnings: [] };
+    }
+    return await invoke<SshConfigImportResult>('read_ssh_config', { path: path || null });
   },
 
   async deleteProfile(profileId: string): Promise<void> {

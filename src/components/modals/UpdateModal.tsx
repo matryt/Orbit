@@ -203,24 +203,24 @@ export const UpdateModal: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg bg-[#141722] border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] text-zinc-200"
+        className="w-full max-w-lg bg-surface-elevated border border-border-light rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] text-fg-secondary"
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-surface/40">
+        <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+            <div className="w-8 h-8 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-500 dark:text-indigo-400">
               <Rocket className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-white">Mise à jour d'Orbit</h2>
-              <p className="text-[11px] text-zinc-400">Vérification des versions GitHub</p>
+              <h2 className="text-sm font-semibold text-fg">Mise à jour d'Orbit</h2>
+              <p className="text-[11px] text-fg-muted">Vérification des versions GitHub</p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleClose}
             disabled={isBusy}
-            className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+            className="p-1 rounded-lg text-fg-muted hover:text-fg hover:bg-fill-hover transition-colors disabled:opacity-40 disabled:pointer-events-none"
           >
             <X className="w-4 h-4" />
           </button>
@@ -230,20 +230,20 @@ export const UpdateModal: React.FC = () => {
         <div className="p-6 overflow-y-auto flex-1">
           {isCheckingUpdate && phase.kind === 'idle' ? (
             <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
-              <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
-              <p className="text-sm text-zinc-300">Recherche de mise à jour sur GitHub...</p>
+              <Loader2 className="w-8 h-8 animate-spin text-indigo-500 dark:text-indigo-400" />
+              <p className="text-sm text-fg-secondary">Recherche de mise à jour sur GitHub...</p>
             </div>
           ) : updateCheckError && phase.kind === 'idle' ? (
             <div className="py-6 flex flex-col items-center justify-center gap-3 text-center">
-              <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400">
+              <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 dark:text-red-400">
                 <AlertTriangle className="w-6 h-6" />
               </div>
-              <h3 className="text-sm font-semibold text-white">Impossible de vérifier les mises à jour</h3>
-              <p className="text-xs text-zinc-400 max-w-sm">{updateCheckError}</p>
+              <h3 className="text-sm font-semibold text-fg">Impossible de vérifier les mises à jour</h3>
+              <p className="text-xs text-fg-muted max-w-sm">{updateCheckError}</p>
               <button
                 type="button"
                 onClick={() => checkForUpdates(true)}
-                className="mt-2 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs text-white font-medium transition-colors"
+                className="mt-2 px-3 py-1.5 rounded-lg bg-fill-hover hover:bg-fill-strong text-xs text-fg font-medium transition-colors"
               >
                 Réessayer
               </button>
@@ -253,26 +253,26 @@ export const UpdateModal: React.FC = () => {
               {/* Badge new release */}
               <div className="p-3.5 rounded-xl bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-transparent border border-indigo-500/20 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <Sparkles className="w-5 h-5 text-indigo-400 flex-shrink-0" />
+                  <Sparkles className="w-5 h-5 text-indigo-500 dark:text-indigo-400 flex-shrink-0" />
                   <div>
-                    <div className="text-xs font-semibold text-white">
+                    <div className="text-xs font-semibold text-fg">
                       Nouvelle version disponible !
                     </div>
-                    <div className="text-[11px] text-zinc-400">
+                    <div className="text-[11px] text-fg-muted">
                       Passez de{' '}
-                      <span className="font-mono text-zinc-300">
+                      <span className="font-mono text-fg-secondary">
                         v{availableUpdate.current_version}
                       </span>{' '}
                       à{' '}
-                      <span className="font-mono text-indigo-300 font-medium">
+                      <span className="font-mono text-indigo-600 dark:text-indigo-300 font-medium">
                         {availableUpdate.latest_version}
                       </span>
                     </div>
                   </div>
                 </div>
                 {availableUpdate.published_at && (
-                  <div className="flex items-center gap-1 text-[11px] text-zinc-400 font-mono">
-                    <Calendar className="w-3.5 h-3.5 text-zinc-500" />
+                  <div className="flex items-center gap-1 text-[11px] text-fg-muted font-mono">
+                    <Calendar className="w-3.5 h-3.5 text-fg-subtle" />
                     <span>{formatDate(availableUpdate.published_at)}</span>
                   </div>
                 )}
@@ -280,24 +280,24 @@ export const UpdateModal: React.FC = () => {
 
               {/* Release Notes */}
               <div>
-                <div className="text-xs font-medium text-zinc-400 mb-1.5">
+                <div className="text-xs font-medium text-fg-muted mb-1.5">
                   Notes de version ({availableUpdate.release_name})
                 </div>
-                <div className="p-3.5 rounded-xl bg-black/40 border border-white/5 text-xs text-zinc-300 font-mono whitespace-pre-wrap max-h-56 overflow-y-auto leading-relaxed">
+                <div className="p-3.5 rounded-xl bg-surface-inset border border-border-subtle text-xs text-fg-secondary font-mono whitespace-pre-wrap max-h-56 overflow-y-auto leading-relaxed">
                   {availableUpdate.release_notes || 'Aucune note de version spécifiée.'}
                 </div>
               </div>
 
               {phase.kind === 'downloading' && (
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                  <div className="flex items-center justify-between text-[11px] text-fg-muted">
                     <span>Téléchargement de la mise à jour…</span>
                     <span className="font-mono">
                       {formatBytes(phase.downloaded)}
                       {phase.total ? ` / ${formatBytes(phase.total)}` : ''}
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-fill-hover overflow-hidden">
                     <div
                       className={`h-full bg-indigo-500 transition-all ${phase.total ? '' : 'w-1/3 animate-pulse'}`}
                       style={phase.total ? { width: `${Math.min(100, (phase.downloaded / phase.total) * 100)}%` } : undefined}
@@ -307,20 +307,20 @@ export const UpdateModal: React.FC = () => {
               )}
 
               {phase.kind === 'installing' && (
-                <div className="flex items-center gap-2 text-xs text-zinc-300">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+                <div className="flex items-center gap-2 text-xs text-fg-secondary">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 dark:text-indigo-400" />
                   <span>Installation en cours…</span>
                 </div>
               )}
 
               {phase.kind === 'ready' && (
-                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2 text-xs text-emerald-300">
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300">
                   <CheckCircle className="w-4 h-4 flex-shrink-0" />
                   <span>
                     Orbit <span className="font-mono">v{phase.version}</span> est installée. Redémarrez Orbit pour
                     l'appliquer.
                     {newerThanInstalled && (
-                      <span className="block mt-1 text-emerald-300/70">
+                      <span className="block mt-1 text-emerald-700/80 dark:text-emerald-300/70">
                         Une version plus récente ({availableUpdate.latest_version}) est sortie depuis : elle vous sera
                         proposée après le redémarrage.
                       </span>
@@ -330,14 +330,14 @@ export const UpdateModal: React.FC = () => {
               )}
 
               {phase.kind === 'error' && (
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 flex items-start gap-2 text-xs text-red-300">
+                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
                   <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                   <span className="break-words">{phase.message}</span>
                 </div>
               )}
 
               {activeTransferCount > 0 && (phase.kind === 'ready' || (phase.kind === 'idle' && isWindows())) && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2 text-xs text-amber-300">
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
                   <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                   <span>
                     {activeTransferCount} transfert{activeTransferCount > 1 ? 's' : ''} en cours ou en attente
@@ -348,7 +348,7 @@ export const UpdateModal: React.FC = () => {
               )}
 
               {snoozedForThisVersion && phase.kind === 'idle' && updateSnooze && (
-                <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-fg-subtle">
                   <span className="flex items-center gap-1.5">
                     <BellOff className="w-3.5 h-3.5" />
                     {updateSnooze.until === 'never'
@@ -361,7 +361,7 @@ export const UpdateModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={clearUpdateSnooze}
-                    className="text-zinc-400 hover:text-white underline-offset-2 hover:underline transition-colors"
+                    className="text-fg-muted hover:text-fg underline-offset-2 hover:underline transition-colors"
                   >
                     Réactiver
                   </button>
@@ -370,13 +370,13 @@ export const UpdateModal: React.FC = () => {
             </div>
           ) : (
             <div className="py-8 flex flex-col items-center justify-center gap-3 text-center">
-              <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+              <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
                 <CheckCircle className="w-6 h-6" />
               </div>
-              <h3 className="text-sm font-semibold text-white">Orbit est à jour</h3>
-              <p className="text-xs text-zinc-400">
+              <h3 className="text-sm font-semibold text-fg">Orbit est à jour</h3>
+              <p className="text-xs text-fg-muted">
                 Vous utilisez actuellement la version la plus récente ({' '}
-                <span className="font-mono text-emerald-400 font-medium">
+                <span className="font-mono text-emerald-600 dark:text-emerald-400 font-medium">
                   v{availableUpdate?.current_version || APP_VERSION}
                 </span>{' '}
                 ).
@@ -386,13 +386,13 @@ export const UpdateModal: React.FC = () => {
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-white/10 flex items-center justify-between bg-surface/30">
+        <div className="px-6 py-3.5 border-t border-border-subtle flex items-center justify-between bg-surface-muted/40">
           <div>
             {availableUpdate?.release_url && (
               <button
                 type="button"
                 onClick={() => handleOpenLink(availableUpdate.release_url)}
-                className="text-xs text-zinc-400 hover:text-white flex items-center gap-1 transition-colors"
+                className="text-xs text-fg-muted hover:text-fg flex items-center gap-1 transition-colors"
               >
                 <span>Voir sur GitHub</span>
                 <ExternalLink className="w-3 h-3" />
@@ -406,7 +406,7 @@ export const UpdateModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleClose}
-                  className="px-3.5 py-1.5 rounded-lg hover:bg-white/10 text-xs text-zinc-300 hover:text-white transition-colors"
+                  className="px-3.5 py-1.5 rounded-lg hover:bg-fill-hover text-xs text-fg-secondary hover:text-fg transition-colors"
                 >
                   Plus tard
                 </button>
@@ -423,7 +423,7 @@ export const UpdateModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setUpdateModalOpen(false)}
-                className="px-3.5 py-1.5 rounded-lg hover:bg-white/10 text-xs text-zinc-300 hover:text-white transition-colors"
+                className="px-3.5 py-1.5 rounded-lg hover:bg-fill-hover text-xs text-fg-secondary hover:text-fg transition-colors"
               >
                 Fermer
               </button>
@@ -436,7 +436,7 @@ export const UpdateModal: React.FC = () => {
                     disabled={isBusy}
                     aria-haspopup="menu"
                     aria-expanded={isSnoozeMenuOpen}
-                    className="px-3 py-1.5 rounded-lg hover:bg-white/10 text-xs text-zinc-300 hover:text-white flex items-center gap-1 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                    className="px-3 py-1.5 rounded-lg hover:bg-fill-hover text-xs text-fg-secondary hover:text-fg flex items-center gap-1 transition-colors disabled:opacity-40 disabled:pointer-events-none"
                   >
                     <span>Plus tard</span>
                     <ChevronDown className="w-3.5 h-3.5" />
@@ -447,7 +447,7 @@ export const UpdateModal: React.FC = () => {
                       <div className="fixed inset-0 z-10" onClick={() => setSnoozeMenuOpen(false)} />
                       <div
                         role="menu"
-                        className="absolute right-0 bottom-full mb-1.5 z-20 w-48 py-1 rounded-xl bg-[#1b1f2d] border border-white/10 shadow-2xl"
+                        className="absolute right-0 bottom-full mb-1.5 z-20 w-48 py-1 rounded-xl bg-surface-elevated border border-border-light shadow-2xl"
                       >
                         {SNOOZE_OPTIONS.map(({ duration, label }) => (
                           <button
@@ -455,8 +455,8 @@ export const UpdateModal: React.FC = () => {
                             type="button"
                             role="menuitem"
                             onClick={() => handleSnooze(duration)}
-                            className={`w-full text-left px-3 py-1.5 text-xs hover:bg-white/10 transition-colors ${
-                              duration === 'version' ? 'text-zinc-400 border-t border-white/5 mt-1 pt-2' : 'text-zinc-200'
+                            className={`w-full text-left px-3 py-1.5 text-xs hover:bg-fill-hover transition-colors ${
+                              duration === 'version' ? 'text-fg-muted border-t border-border-subtle mt-1 pt-2' : 'text-fg-secondary'
                             }`}
                           >
                             {label}
