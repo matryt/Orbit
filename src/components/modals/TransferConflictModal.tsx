@@ -38,27 +38,27 @@ export const TransferConflictModal: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-[#161926] border border-amber-500/30 rounded-xl shadow-2xl p-5 text-zinc-200"
+        className="w-full max-w-md bg-surface-elevated border border-amber-500/30 rounded-xl shadow-2xl p-5 text-fg-secondary"
       >
         <div className="flex items-center gap-3 mb-3">
-          <div className="w-10 h-10 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 flex-shrink-0">
+          <div className="w-10 h-10 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-600 dark:text-amber-400 flex-shrink-0">
             <Copy className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-white">Le fichier existe déjà</h3>
-            <p className="text-xs text-zinc-400 truncate font-mono mt-0.5" title={fileName}>
+            <h3 className="text-sm font-semibold text-fg">Le fichier existe déjà</h3>
+            <p className="text-xs text-fg-muted truncate font-mono mt-0.5" title={fileName}>
               {fileName}
             </p>
           </div>
         </div>
 
-        <p className="text-xs text-zinc-400 mb-4 bg-white/5 p-2.5 rounded-lg border border-white/5">
+        <p className="text-xs text-fg-muted mb-4 bg-fill-subtle p-2.5 rounded-lg border border-border-subtle">
           Un élément portant ce nom existe déjà {direction === 'upload' ? 'sur le serveur' : 'en local'} dans{' '}
-          <span className="font-mono text-zinc-300 break-all">{destinationDir}</span>.
+          <span className="font-mono text-fg-secondary break-all">{destinationDir}</span>.
         </p>
 
         {otherConflicts > 0 && (
-          <label className="flex items-center gap-2 mb-4 text-xs text-zinc-300 cursor-pointer select-none">
+          <label className="flex items-center gap-2 mb-4 text-xs text-fg-secondary cursor-pointer select-none">
             <input
               type="checkbox"
               checked={applyToAll}
@@ -73,7 +73,7 @@ export const TransferConflictModal: React.FC = () => {
           <button
             type="button"
             onClick={() => resolveTransferConflict(null)}
-            className="px-3 py-1.5 rounded-md hover:bg-white/10 text-xs text-zinc-400 hover:text-white transition-colors"
+            className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors"
             title="Annuler tout le lot de transferts (Échap)"
           >
             Tout annuler
@@ -82,21 +82,21 @@ export const TransferConflictModal: React.FC = () => {
             <button
               type="button"
               onClick={() => choose('skip')}
-              className="px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/10 border border-border-subtle text-xs text-zinc-200 transition-colors"
+              className="px-3 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-subtle text-xs text-fg-secondary transition-colors"
             >
               Ignorer
             </button>
             <button
               type="button"
               onClick={() => choose('keepBoth')}
-              className="px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/10 border border-border-subtle text-xs text-zinc-200 transition-colors"
+              className="px-3 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-subtle text-xs text-fg-secondary transition-colors"
             >
               Garder les deux
             </button>
             <button
               type="button"
               onClick={() => choose('replace')}
-              className="px-3.5 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium transition-colors shadow-sm shadow-amber-900/50"
+              className="px-3.5 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium transition-colors shadow-sm shadow-amber-500/20 dark:shadow-amber-900/50"
             >
               Remplacer
             </button>

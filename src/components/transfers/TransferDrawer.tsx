@@ -49,18 +49,18 @@ const GroupRow: React.FC<{
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {group.direction === 'upload' ? (
-            <ArrowUpRight className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+            <ArrowUpRight className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 flex-shrink-0" />
           ) : (
-            <ArrowDownLeft className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+            <ArrowDownLeft className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 flex-shrink-0" />
           )}
-          <Folder className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
-          <span className="font-medium text-zinc-200 truncate">{group.name}</span>
+          <Folder className="w-3.5 h-3.5 text-fg-muted flex-shrink-0" />
+          <span className="font-medium text-fg-secondary truncate">{group.name}</span>
           {group.serverName && (
-            <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-mono text-zinc-400 bg-white/[0.05] border border-border-subtle flex-shrink-0">
+            <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-mono text-fg-muted bg-fill-subtle border border-border-subtle flex-shrink-0">
               {group.serverType === 's3' ? (
-                <Cloud className="w-3 h-3 text-amber-400/80" />
+                <Cloud className="w-3 h-3 text-amber-500 dark:text-amber-400/80" />
               ) : (
-                <Server className="w-3 h-3 text-sky-400/80" />
+                <Server className="w-3 h-3 text-sky-500 dark:text-sky-400/80" />
               )}
               <span>{group.serverName}</span>
             </span>
@@ -68,19 +68,19 @@ const GroupRow: React.FC<{
         </div>
 
         <div className="flex items-center gap-2 flex-shrink-0">
-          <div className="font-mono text-[11px] text-zinc-400">
+          <div className="font-mono text-[11px] text-fg-muted">
             {s.status === 'scanning' && (
               <span className="flex items-center gap-1">
                 <Loader2 className="w-3 h-3 animate-spin" /> Analyse du dossier…
               </span>
             )}
             {s.status === 'completed' && (
-              <span className="flex items-center gap-1 text-emerald-400">
+              <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                 <CheckCircle2 className="w-3 h-3" /> Terminé · {s.filesTotal} fichier{s.filesTotal > 1 ? 's' : ''}
               </span>
             )}
             {s.status === 'failed' && (
-              <span className="flex items-center gap-1 text-red-400 font-medium" title={group.error}>
+              <span className="flex items-center gap-1 text-red-600 dark:text-red-400 font-medium" title={group.error}>
                 <AlertTriangle className="w-3 h-3 flex-shrink-0" />
                 <span className="truncate max-w-[220px]">
                   {group.error
@@ -89,16 +89,16 @@ const GroupRow: React.FC<{
                 </span>
               </span>
             )}
-            {s.status === 'cancelled' && <span className="text-zinc-500 line-through">Arrêté</span>}
+            {s.status === 'cancelled' && <span className="text-fg-subtle line-through">Arrêté</span>}
             {(s.status === 'transferring' || s.status === 'queued' || s.status === 'paused') && (
               <span className="flex items-center gap-1.5">
                 <span>
                   {s.filesDone} / {s.filesTotal} fichiers
                 </span>
-                <span className="text-zinc-500">•</span>
+                <span className="text-fg-subtle">•</span>
                 <span>{formatBytes(s.bytesTransferred)} / {formatBytes(s.totalBytes)}</span>
-                <span className="text-zinc-500">•</span>
-                <span className="text-white font-semibold">{progress}%</span>
+                <span className="text-fg-subtle">•</span>
+                <span className="text-fg font-semibold">{progress}%</span>
               </span>
             )}
           </div>
@@ -107,7 +107,7 @@ const GroupRow: React.FC<{
             {(s.status === 'transferring' || (s.status === 'queued' && !group.paused)) && (
               <button
                 onClick={onPause}
-                className="p-1 rounded hover:bg-amber-500/20 text-zinc-400 hover:text-amber-300 transition-colors"
+                className="p-1 rounded hover:bg-amber-500/20 text-fg-muted hover:text-amber-600 dark:hover:text-amber-300 transition-colors"
                 title="Mettre en pause le dossier"
               >
                 <Pause className="w-3 h-3" />
@@ -116,7 +116,7 @@ const GroupRow: React.FC<{
             {(s.status === 'paused' || group.paused) && (
               <button
                 onClick={onResume}
-                className="p-1 rounded hover:bg-emerald-500/20 text-zinc-400 hover:text-emerald-300 transition-colors"
+                className="p-1 rounded hover:bg-emerald-500/20 text-fg-muted hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors"
                 title="Reprendre le transfert du dossier"
               >
                 <Play className="w-3 h-3" />
@@ -125,7 +125,7 @@ const GroupRow: React.FC<{
             {canCancel && (
               <button
                 onClick={onCancel}
-                className="p-1 rounded hover:bg-red-500/20 text-zinc-400 hover:text-red-400 transition-colors"
+                className="p-1 rounded hover:bg-red-500/20 text-fg-muted hover:text-red-600 dark:hover:text-red-400 transition-colors"
                 title="Arrêter le transfert du dossier"
               >
                 <Square className="w-3 h-3" />
@@ -135,7 +135,7 @@ const GroupRow: React.FC<{
         </div>
       </div>
 
-      <div className="w-full bg-black/40 h-1.5 rounded-full overflow-hidden">
+      <div className="w-full bg-surface-inset h-1.5 rounded-full overflow-hidden">
         <div
           className={`h-full transition-all duration-300 ${
             s.status === 'completed'
@@ -143,7 +143,7 @@ const GroupRow: React.FC<{
               : s.status === 'failed'
               ? 'bg-red-500'
               : s.status === 'cancelled' || s.status === 'scanning'
-              ? 'bg-zinc-600'
+              ? 'bg-zinc-400 dark:bg-zinc-600'
               : 'bg-indigo-500'
           }`}
           style={{ width: `${progress}%` }}
@@ -154,7 +154,7 @@ const GroupRow: React.FC<{
         <div className="flex flex-col gap-1">
           <button
             onClick={() => setShowFailures((v) => !v)}
-            className="self-start flex items-center gap-1 text-[11px] text-red-400/90 hover:text-red-300 transition-colors"
+            className="self-start flex items-center gap-1 text-[11px] text-red-600 dark:text-red-400/90 hover:text-red-700 dark:hover:text-red-300 transition-colors"
           >
             {showFailures ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
             {failedFiles.length} fichier{failedFiles.length > 1 ? 's' : ''} en échec
@@ -164,11 +164,11 @@ const GroupRow: React.FC<{
               {failedFiles.map((f) => (
                 <li
                   key={f.id}
-                  className="truncate text-zinc-400"
+                  className="truncate text-fg-muted"
                   title={`${f.direction === 'upload' ? f.localPath : f.remotePath}${f.error ? `\n${f.error}` : ''}`}
                 >
-                  <span className="text-zinc-200">{f.fileName}</span>
-                  {f.error && <span className="text-red-400/80"> : {f.error}</span>}
+                  <span className="text-fg-secondary">{f.fileName}</span>
+                  {f.error && <span className="text-red-600 dark:text-red-400/80"> : {f.error}</span>}
                 </li>
               ))}
             </ul>
@@ -222,23 +222,23 @@ export const TransferDrawer: React.FC = () => {
     return (
       <div
         onClick={() => setTransferDrawerOpen(true)}
-        className="fixed bottom-3 right-6 z-40 bg-surface border border-border-light shadow-xl rounded-lg px-4 py-2.5 flex items-center gap-3 cursor-pointer hover:bg-surface-hover transition-all"
+        className="fixed bottom-3 right-6 z-40 bg-surface-elevated border border-border-light shadow-xl rounded-lg px-4 py-2.5 flex items-center gap-3 cursor-pointer hover:bg-surface-hover transition-all"
       >
-        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+        <span className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400 animate-ping" />
         <div className="text-xs">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-white">
+            <span className="font-semibold text-fg">
               {collapsedIndicatorLabel(runningTransfers.length, queuedCount, scanningCount)}
-              {queuedCount > 0 && <span className="text-zinc-400 font-normal"> · {queuedCount} en attente</span>}
+              {queuedCount > 0 && <span className="text-fg-muted font-normal"> · {queuedCount} en attente</span>}
             </span>
             {firstActive?.serverName && (
-              <span className="text-[10px] text-zinc-400 bg-white/5 border border-border-subtle px-1.5 py-0.2 rounded font-mono truncate max-w-[140px]">
+              <span className="text-[10px] text-fg-muted bg-fill-subtle border border-border-subtle px-1.5 py-0.2 rounded font-mono truncate max-w-[140px]">
                 {firstActive.serverName}
               </span>
             )}
           </div>
           {runningTransfers.length > 0 && (
-            <span className="text-zinc-400 font-mono text-[11px]">
+            <span className="text-fg-muted font-mono text-[11px]">
               {formatBytes(totalSpeed)}/s
             </span>
           )}
@@ -256,12 +256,12 @@ export const TransferDrawer: React.FC = () => {
       {/* Drawer Header */}
       <div className="h-9 px-4 flex items-center justify-between border-b border-border-subtle bg-surface-muted/60 select-none">
         <div className="flex items-center gap-2.5">
-          <span className="text-xs font-semibold text-white">Transferts de fichiers</span>
-          <span className="text-[11px] font-mono text-zinc-400 bg-white/5 border border-border-subtle px-2 py-0.5 rounded">
+          <span className="text-xs font-semibold text-fg">Transferts de fichiers</span>
+          <span className="text-[11px] font-mono text-fg-muted bg-fill-subtle border border-border-subtle px-2 py-0.5 rounded">
             {formatBytes(totalSpeed)}/s
           </span>
           {queuedCount > 0 && (
-            <span className="text-[11px] text-zinc-400">{queuedCount} en attente</span>
+            <span className="text-[11px] text-fg-muted">{queuedCount} en attente</span>
           )}
         </div>
 
@@ -269,7 +269,7 @@ export const TransferDrawer: React.FC = () => {
           {hasFinishedTransfers && (
             <button
               onClick={clearCompletedTransfers}
-              className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200 px-2 py-0.5 rounded hover:bg-white/5 transition-colors"
+              className="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg px-2 py-0.5 rounded hover:bg-fill-subtle transition-colors"
               title="Effacer les transferts terminés ou arrêtés"
             >
               <Trash2 className="w-3 h-3" />
@@ -278,7 +278,7 @@ export const TransferDrawer: React.FC = () => {
           )}
           <button
             onClick={() => setTransferDrawerOpen(false)}
-            className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+            className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
             title="Réduire"
           >
             <ChevronDown className="w-3.5 h-3.5" />
@@ -310,19 +310,19 @@ export const TransferDrawer: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   {tx.direction === 'upload' ? (
-                    <ArrowUpRight className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    <ArrowUpRight className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 flex-shrink-0" />
                   ) : (
-                    <ArrowDownLeft className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+                    <ArrowDownLeft className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 flex-shrink-0" />
                   )}
-                  <span className="font-medium text-zinc-200 truncate">{tx.fileName}</span>
+                  <span className="font-medium text-fg-secondary truncate">{tx.fileName}</span>
 
                   {/* Server Badge */}
                   {tx.serverName && (
-                    <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-mono text-zinc-400 bg-white/[0.05] border border-border-subtle flex-shrink-0">
+                    <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-mono text-fg-muted bg-fill-subtle border border-border-subtle flex-shrink-0">
                       {tx.serverType === 's3' ? (
-                        <Cloud className="w-3 h-3 text-amber-400/80" />
+                        <Cloud className="w-3 h-3 text-amber-500 dark:text-amber-400/80" />
                       ) : (
-                        <Server className="w-3 h-3 text-sky-400/80" />
+                        <Server className="w-3 h-3 text-sky-500 dark:text-sky-400/80" />
                       )}
                       <span>{tx.serverName}</span>
                     </span>
@@ -331,15 +331,15 @@ export const TransferDrawer: React.FC = () => {
 
                 {/* Status / Metric + Control Buttons */}
                 <div className="flex items-center gap-2 flex-shrink-0">
-                  <div className="font-mono text-[11px] text-zinc-400">
+                  <div className="font-mono text-[11px] text-fg-muted">
                     {tx.status === 'completed' && (
-                      <span className="flex items-center gap-1 text-emerald-400">
+                      <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                         <CheckCircle2 className="w-3 h-3" /> Terminé
                       </span>
                     )}
                     {tx.status === 'failed' && (
                       <span
-                        className="flex items-center gap-1 text-red-400 font-medium"
+                        className="flex items-center gap-1 text-red-600 dark:text-red-400 font-medium"
                         title={tx.error}
                       >
                         <AlertTriangle className="w-3 h-3 flex-shrink-0" />
@@ -349,19 +349,19 @@ export const TransferDrawer: React.FC = () => {
                       </span>
                     )}
                     {tx.status === 'paused' && (
-                      <span className="text-amber-400 font-medium">En pause</span>
+                      <span className="text-amber-600 dark:text-amber-400 font-medium">En pause</span>
                     )}
                     {tx.status === 'cancelled' && (
-                      <span className="text-zinc-500 line-through">Arrêté</span>
+                      <span className="text-fg-subtle line-through">Arrêté</span>
                     )}
                     {tx.status === 'queued' && (
-                      <span className="text-zinc-400">En attente</span>
+                      <span className="text-fg-muted">En attente</span>
                     )}
                     {tx.status === 'transferring' && (
                       <span className="flex items-center gap-1.5">
                         <span>{formatBytes(tx.bytesTransferred)} / {formatBytes(tx.totalBytes)}</span>
-                        <span className="text-zinc-500">•</span>
-                        <span className="text-white font-semibold">{progress}%</span>
+                        <span className="text-fg-subtle">•</span>
+                        <span className="text-fg font-semibold">{progress}%</span>
                       </span>
                     )}
                   </div>
@@ -371,7 +371,7 @@ export const TransferDrawer: React.FC = () => {
                     {tx.status === 'transferring' && (
                       <button
                         onClick={() => pauseTransfer(tx.id)}
-                        className="p-1 rounded hover:bg-amber-500/20 text-zinc-400 hover:text-amber-300 transition-colors"
+                        className="p-1 rounded hover:bg-amber-500/20 text-fg-muted hover:text-amber-600 dark:hover:text-amber-300 transition-colors"
                         title="Mettre en pause"
                       >
                         <Pause className="w-3 h-3" />
@@ -381,7 +381,7 @@ export const TransferDrawer: React.FC = () => {
                     {tx.status === 'paused' && (
                       <button
                         onClick={() => resumeTransfer(tx.id)}
-                        className="p-1 rounded hover:bg-emerald-500/20 text-zinc-400 hover:text-emerald-300 transition-colors"
+                        className="p-1 rounded hover:bg-emerald-500/20 text-fg-muted hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors"
                         title="Reprendre"
                       >
                         <Play className="w-3 h-3" />
@@ -391,7 +391,7 @@ export const TransferDrawer: React.FC = () => {
                     {(tx.status === 'transferring' || tx.status === 'paused' || tx.status === 'queued') && (
                       <button
                         onClick={() => cancelTransfer(tx.id)}
-                        className="p-1 rounded hover:bg-red-500/20 text-zinc-400 hover:text-red-400 transition-colors"
+                        className="p-1 rounded hover:bg-red-500/20 text-fg-muted hover:text-red-600 dark:hover:text-red-400 transition-colors"
                         title="Arrêter le transfert"
                       >
                         <Square className="w-3 h-3" />
@@ -402,7 +402,7 @@ export const TransferDrawer: React.FC = () => {
               </div>
 
               {/* Progress Bar */}
-              <div className="w-full bg-black/40 h-1.5 rounded-full overflow-hidden">
+              <div className="w-full bg-surface-inset h-1.5 rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-300 ${
                     tx.status === 'completed'
@@ -412,7 +412,7 @@ export const TransferDrawer: React.FC = () => {
                       : tx.status === 'paused'
                       ? 'bg-amber-500'
                       : tx.status === 'cancelled' || tx.status === 'queued'
-                      ? 'bg-zinc-600'
+                      ? 'bg-zinc-400 dark:bg-zinc-600'
                       : 'bg-indigo-500'
                   }`}
                   style={{ width: `${progress}%` }}

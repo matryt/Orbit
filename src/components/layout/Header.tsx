@@ -132,14 +132,14 @@ export const Header: React.FC = () => {
       {/* Left: Breadcrumbs navigation */}
       <div
         data-tauri-drag-region
-        className="flex items-center gap-1.5 text-xs text-zinc-400 overflow-x-auto no-scrollbar"
+        className="flex items-center gap-1.5 text-xs text-fg-muted overflow-x-auto no-scrollbar"
       >
         {isDualPane && (
           <span
             className={`px-1.5 py-0.5 rounded text-[10px] font-mono border font-medium ${
               isLocalActive
-                ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                : 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'
+                ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/25 dark:border-amber-500/20'
+                : 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border-indigo-500/25 dark:border-indigo-500/20'
             }`}
           >
             {isLocalActive ? 'Local' : 'Distant'}
@@ -148,22 +148,22 @@ export const Header: React.FC = () => {
 
         <button
           onClick={() => handleBreadcrumbClick(-1)}
-          className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white/10 hover:text-white transition-colors"
+          className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-fill-hover hover:text-fg transition-colors"
           title="Racine"
         >
-          <Folder className="w-3.5 h-3.5 text-zinc-400" />
-          <span className="font-mono text-zinc-300">{rootPrefix}</span>
+          <Folder className="w-3.5 h-3.5 text-fg-muted" />
+          <span className="font-mono text-fg-secondary">{rootPrefix}</span>
         </button>
 
         {pathSegments.map((segment, index) => (
           <React.Fragment key={index}>
-            <ChevronRight className="w-3 h-3 text-zinc-600 flex-shrink-0" />
+            <ChevronRight className="w-3 h-3 text-fg-subtle flex-shrink-0" />
             <button
               onClick={() => handleBreadcrumbClick(index)}
               className={`px-1.5 py-0.5 rounded transition-colors truncate max-w-[120px] font-mono ${
                 index === pathSegments.length - 1
-                  ? 'text-white font-medium bg-white/[0.08]'
-                  : 'hover:bg-white/10 hover:text-white text-zinc-300'
+                  ? 'text-fg font-medium bg-fill-hover'
+                  : 'hover:bg-fill-hover hover:text-fg text-fg-secondary'
               }`}
             >
               {segment}
@@ -173,7 +173,7 @@ export const Header: React.FC = () => {
 
         {/* Loading spinner */}
         {(isLoadingFiles || (isLocalActive && isLoadingLocalFiles) || isConnecting) && (
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400 ml-1.5 flex-shrink-0" />
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-500 dark:text-sky-400 ml-1.5 flex-shrink-0" />
         )}
 
         {/* Elevated Sudo Root badge */}
@@ -181,10 +181,10 @@ export const Header: React.FC = () => {
           <div
             role="status"
             aria-label="Mode Superutilisateur Root actif"
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-mono font-medium tracking-wide shadow-sm ml-1.5 flex-shrink-0"
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[10px] font-mono font-medium tracking-wide shadow-sm ml-1.5 flex-shrink-0"
             title="Session SFTP exécutée avec les privilèges root (sudo)"
           >
-            <ShieldAlert className="w-3 h-3 text-amber-400" />
+            <ShieldAlert className="w-3 h-3 text-amber-500 dark:text-amber-400" />
             <span>ROOT</span>
           </div>
         )}
@@ -193,7 +193,7 @@ export const Header: React.FC = () => {
         {connectionError && (
           <div
             onClick={clearConnectionError}
-            className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-red-500/10 border border-red-500/20 text-red-400 text-[11px] cursor-pointer ml-2 hover:bg-red-500/20 transition-colors"
+            className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 text-[11px] cursor-pointer ml-2 hover:bg-red-500/20 transition-colors"
             title="Cliquez pour masquer l'erreur"
           >
             <AlertCircle className="w-3 h-3 flex-shrink-0" />
@@ -215,10 +215,10 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setUpdateModalOpen(true)}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-500/15 to-orange-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-medium hover:bg-amber-500/25 transition-all shadow-sm"
+            className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-500/15 to-orange-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-medium hover:bg-amber-500/25 transition-all shadow-sm"
             title={`Mise à jour ${availableUpdate.latest_version} disponible !`}
           >
-            <Sparkles className="w-3 h-3 text-amber-400" />
+            <Sparkles className="w-3 h-3 text-amber-500 dark:text-amber-400" />
             <span className="font-mono">{availableUpdate.latest_version}</span>
           </button>
         )}
@@ -227,27 +227,27 @@ export const Header: React.FC = () => {
         {!isLocalActive && (
           <button
             onClick={handleUploadClick}
-            className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+            className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
             title="Importer des fichiers vers le dossier distant"
           >
-            <Upload className="w-3.5 h-3.5 text-zinc-400 hover:text-indigo-400 transition-colors" />
+            <Upload className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
           </button>
         )}
 
         {/* New Folder button */}
         <button
           onClick={() => setNewFolderModalOpen(true)}
-          className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+          className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
           title={isLocalActive ? 'Nouveau dossier local' : 'Nouveau dossier distant'}
         >
-          <FolderPlus className="w-3.5 h-3.5 text-zinc-400 hover:text-indigo-400 transition-colors" />
+          <FolderPlus className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
         </button>
 
         {/* Refresh button */}
         <button
           onClick={() => (isLocalActive ? refreshLocal() : refreshRemote())}
           disabled={isLocalActive ? isLoadingLocalFiles : isLoadingFiles}
-          className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+          className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
           title={isLocalActive ? 'Rafraîchir le dossier local' : 'Rafraîchir le dossier distant'}
         >
           <RefreshCw
@@ -260,16 +260,16 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => openExternalTerminal(currentPath)}
-            className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+            className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
             title={`Ouvrir dans le terminal (${currentPath})`}
           >
-            <Terminal className="w-3.5 h-3.5 text-zinc-400 hover:text-indigo-400 transition-colors" />
+            <Terminal className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
           </button>
         )}
 
         {/* Instant filter input */}
         <div className="relative flex items-center">
-          <Search className="w-3.5 h-3.5 absolute left-2 text-zinc-500 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 absolute left-2 text-fg-subtle pointer-events-none" />
           <input
             ref={searchInputRef}
             type="text"
@@ -285,7 +285,7 @@ export const Header: React.FC = () => {
               }
             }}
             placeholder="Filtrer..."
-            className="w-36 focus:w-48 transition-all bg-surface-muted border border-border-subtle rounded-md pl-7 pr-12 py-1 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-white/20 focus:ring-1 focus:ring-white/20 font-mono"
+            className="w-36 focus:w-48 transition-all bg-surface-muted border border-border-subtle rounded-md pl-7 pr-12 py-1 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-border-light focus:ring-1 focus:ring-border-light font-mono"
           />
           {searchQuery ? (
             <button
@@ -294,13 +294,13 @@ export const Header: React.FC = () => {
                 setSearchQuery('');
                 searchInputRef.current?.focus();
               }}
-              className="absolute right-1.5 p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+              className="absolute right-1.5 p-0.5 rounded text-fg-muted hover:text-fg hover:bg-fill-hover transition-colors"
               title="Effacer le filtre (Échap)"
             >
               <X className="w-3 h-3" />
             </button>
           ) : (
-            <kbd className="absolute right-1.5 text-[9px] bg-white/5 border border-border-subtle text-zinc-500 px-1 py-0.5 rounded pointer-events-none">
+            <kbd className="absolute right-1.5 text-[9px] bg-fill-subtle border border-border-subtle text-fg-subtle px-1 py-0.5 rounded pointer-events-none">
               ⌘F
             </kbd>
           )}
@@ -310,21 +310,21 @@ export const Header: React.FC = () => {
         <button
           onClick={toggleDualPane}
           className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border transition-all ${isDualPane
-              ? 'bg-accent-brand/20 border-indigo-500/40 text-indigo-300 shadow-sm'
-              : 'bg-surface-muted hover:bg-surface-hover border-border-subtle text-zinc-400 hover:text-zinc-200'
+              ? 'bg-accent-brand/15 dark:bg-accent-brand/20 border-indigo-500/40 text-indigo-700 dark:text-indigo-300 shadow-sm'
+              : 'bg-surface-muted hover:bg-surface-hover border-border-subtle text-fg-muted hover:text-fg-secondary'
             }`}
           title="Bascule mode double panneau (Local | Distant) [⌘B]"
         >
           <Columns2 className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Double</span>
-          <kbd className="text-[9px] text-zinc-500 bg-white/5 px-1 rounded">⌘B</kbd>
+          <kbd className="text-[9px] text-fg-subtle bg-fill-subtle px-1 rounded">⌘B</kbd>
         </button>
 
         {/* Active transfers drawer trigger */}
         {activeTransfersCount > 0 && (
           <button
             onClick={toggleTransferDrawer}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 transition-all animate-pulse"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-all animate-pulse"
             title="Ouvrir la file des transferts"
           >
             <ArrowUpDown className="w-3.5 h-3.5" />

@@ -1,6 +1,16 @@
 import { create } from 'zustand';
 import { ask } from '@tauri-apps/plugin-dialog';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ConnectionProfile, FileEntry, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult } from '../types';
+import {
+  ResolvedTheme,
+  ThemePreference,
+  applyThemeToDocument,
+  getSystemPrefersDark,
+  loadThemePreference,
+  resolveTheme,
+  saveThemePreference,
+} from '../lib/theme';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
@@ -145,6 +155,12 @@ interface OrbitState {
   toggleDualPane: () => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
+
+  // Theme
+  theme: ThemePreference;
+  resolvedTheme: ResolvedTheme;
+  setTheme: (theme: ThemePreference) => void;
+  syncSystemTheme: () => void;
 
   // Quick Look modal
   quickLookFile: FileEntry | null;
@@ -509,7 +525,34 @@ async function copyEntriesInto(
   }
 }
 
+const initialThemePreference = loadThemePreference();
+
+function syncNativeWindowTheme(theme: ThemePreference): void {
+  if (!isTauri()) return;
+  getCurrentWindow()
+    .setTheme(theme === 'system' ? null : theme)
+    .catch((err) => console.warn('Failed to update native window theme:', err));
+}
+
 export const useOrbitStore = create<OrbitState>((set, get) => ({
+  theme: initialThemePreference,
+  resolvedTheme: resolveTheme(initialThemePreference, getSystemPrefersDark()),
+  setTheme: (theme) => {
+    saveThemePreference(theme);
+    const resolved = resolveTheme(theme, getSystemPrefersDark());
+    applyThemeToDocument(resolved);
+    syncNativeWindowTheme(theme);
+    set({ theme, resolvedTheme: resolved });
+  },
+  syncSystemTheme: () => {
+    const preference = get().theme;
+    const resolved = resolveTheme(preference, getSystemPrefersDark());
+    applyThemeToDocument(resolved);
+    syncNativeWindowTheme(preference);
+    if (resolved !== get().resolvedTheme) {
+      set({ resolvedTheme: resolved });
+    }
+  },
   profiles: [],
   activeProfileId: '',
   isConnecting: false,

@@ -244,16 +244,16 @@ export const ImportProfilesModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-2xl bg-surface border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-2xl bg-surface-elevated border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <div className="flex items-center gap-2">
-            <Upload className="w-4 h-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-white">Importer des Profils</h2>
+            <Upload className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
+            <h2 className="text-sm font-semibold text-fg">Importer des Profils</h2>
           </div>
           <button
             onClick={handleClose}
-            className="p-1.5 rounded-md hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+            className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -265,8 +265,8 @@ export const ImportProfilesModal: React.FC = () => {
             type="button"
             onClick={() => setActiveTab('ssh')}
             className={`flex items-center gap-2 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${activeTab === 'ssh'
-                ? 'border-indigo-500 text-white'
-                : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                ? 'border-indigo-500 text-fg'
+                : 'border-transparent text-fg-muted hover:text-fg-secondary'
               }`}
           >
             <Terminal className="w-3.5 h-3.5" />
@@ -276,8 +276,8 @@ export const ImportProfilesModal: React.FC = () => {
             type="button"
             onClick={() => setActiveTab('json')}
             className={`flex items-center gap-2 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${activeTab === 'json'
-                ? 'border-indigo-500 text-white'
-                : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                ? 'border-indigo-500 text-fg'
+                : 'border-transparent text-fg-muted hover:text-fg-secondary'
               }`}
           >
             <FileText className="w-3.5 h-3.5" />
@@ -290,22 +290,22 @@ export const ImportProfilesModal: React.FC = () => {
           {activeTab === 'ssh' && (
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-zinc-300">Chemin du fichier de configuration SSH</label>
+                <label className="text-xs font-medium text-fg-secondary">Chemin du fichier de configuration SSH</label>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={sshConfigPath}
                     onChange={(e) => setSshConfigPath(e.target.value)}
                     placeholder="~/.ssh/config"
-                    className="flex-1 bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500"
+                    className="flex-1 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500"
                   />
                   <button
                     type="button"
                     onClick={handleBrowseSshFile}
-                    className="px-3 py-1.5 rounded-md text-xs font-medium bg-white/5 hover:bg-white/10 text-zinc-200 border border-border-subtle flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-md text-xs font-medium bg-fill-subtle hover:bg-fill-hover text-fg-secondary border border-border-subtle flex items-center gap-1.5"
                     title="Parcourir le système de fichiers"
                   >
-                    <FolderOpen className="w-3.5 h-3.5 text-zinc-400" />
+                    <FolderOpen className="w-3.5 h-3.5 text-fg-muted" />
                     <span>Parcourir</span>
                   </button>
                   <button
@@ -320,19 +320,19 @@ export const ImportProfilesModal: React.FC = () => {
               </div>
 
               {sshError && (
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-300 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-500 dark:text-red-400 flex-shrink-0 mt-0.5" />
                   <p>{sshError}</p>
                 </div>
               )}
 
               {sshWarnings.length > 0 && (
-                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 space-y-1">
+                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-800 dark:text-amber-300 space-y-1">
                   <div className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
                     <span>Avertissements de lecture :</span>
                   </div>
-                  <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-200/80">
+                  <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-700 dark:text-amber-200/80">
                     {sshWarnings.map((w, idx) => (
                       <li key={idx}>{w}</li>
                     ))}
@@ -342,14 +342,14 @@ export const ImportProfilesModal: React.FC = () => {
 
               {detectedSshProfiles.length > 0 && (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
-                    <span className="font-medium text-zinc-300">
+                  <div className="flex items-center justify-between text-xs text-fg-muted px-1">
+                    <span className="font-medium text-fg-secondary">
                       {detectedSshProfiles.length} profil(s) détecté(s) ({selectedProfileIds.size} sélectionné(s))
                     </span>
                     <button
                       type="button"
                       onClick={toggleSelectAllSsh}
-                      className="text-indigo-400 hover:text-indigo-300 transition-colors"
+                      className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-500 dark:hover:text-indigo-300 transition-colors"
                     >
                       {selectedProfileIds.size === detectedSshProfiles.length
                         ? 'Tout désélectionner'
@@ -365,8 +365,8 @@ export const ImportProfilesModal: React.FC = () => {
                           key={p.id}
                           onClick={() => toggleSelectProfile(p.id)}
                           className={`p-2.5 rounded-lg border transition-all cursor-pointer flex items-center justify-between gap-3 ${isSelected
-                              ? 'bg-indigo-500/10 border-indigo-500/30 text-white'
-                              : 'bg-white/[0.02] border-border-subtle text-zinc-400 hover:bg-white/[0.05]'
+                              ? 'bg-indigo-500/10 border-indigo-500/35 dark:border-indigo-500/30 text-fg'
+                              : 'bg-fill-subtle border-border-subtle text-fg-muted hover:bg-fill-hover'
                             }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
@@ -375,34 +375,34 @@ export const ImportProfilesModal: React.FC = () => {
                               checked={isSelected}
                               onChange={() => toggleSelectProfile(p.id)}
                               onClick={(e) => e.stopPropagation()}
-                              className="rounded border-zinc-700 bg-surface text-indigo-500 focus:ring-0 cursor-pointer"
+                              className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface text-indigo-500 focus:ring-0 cursor-pointer"
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
-                                <span className="text-xs font-semibold text-zinc-100 truncate">{p.name}</span>
+                                <span className="text-xs font-semibold text-fg truncate">{p.name}</span>
                                 {p.authType === 'agent' && (
-                                  <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.2 rounded font-mono">
+                                  <span className="text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 dark:border-emerald-500/20 px-1.5 py-0.2 rounded font-mono">
                                     Agent SSH
                                   </span>
                                 )}
                                 {p.bastion?.enabled && (
-                                  <span className="flex items-center gap-1 text-[10px] bg-sky-500/10 text-sky-400 border border-sky-500/20 px-1.5 py-0.2 rounded font-mono">
+                                  <span className="flex items-center gap-1 text-[10px] bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/25 dark:border-sky-500/20 px-1.5 py-0.2 rounded font-mono">
                                     <Route className="w-2.5 h-2.5" /> Bastion
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-zinc-400 flex items-center gap-2 mt-0.5 truncate">
+                              <div className="text-[11px] text-fg-muted flex items-center gap-2 mt-0.5 truncate">
                                 <span>
                                   {p.username ? `${p.username}@` : ''}
                                   {p.host}:{p.port || 22}
                                 </span>
                                 {p.keyPath && (
-                                  <span className="text-zinc-500 truncate" title={p.keyPath}>
+                                  <span className="text-fg-subtle truncate" title={p.keyPath}>
                                     • clé: {p.keyPath.split('/').pop()}
                                   </span>
                                 )}
                                 {p.bastion?.enabled && (
-                                  <span className="text-sky-400/80 truncate">
+                                  <span className="text-sky-600 dark:text-sky-400/80 truncate">
                                     • via {p.bastion.profileId ? p.bastion.profileId : p.bastion.host}
                                   </span>
                                 )}
@@ -422,11 +422,11 @@ export const ImportProfilesModal: React.FC = () => {
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-zinc-300">Contenu JSON des profils</label>
+                  <label className="text-xs font-medium text-fg-secondary">Contenu JSON des profils</label>
                   <button
                     type="button"
                     onClick={handleBrowseJsonFile}
-                    className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                    className="text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-500 dark:hover:text-indigo-300 flex items-center gap-1"
                   >
                     <FolderOpen className="w-3 h-3" />
                     <span>Ouvrir un fichier .json</span>
@@ -437,24 +437,24 @@ export const ImportProfilesModal: React.FC = () => {
                   onChange={(e) => handleJsonChange(e.target.value)}
                   placeholder="Collez ici le JSON de vos profils Orbit ou ouvrez un fichier..."
                   rows={8}
-                  className="w-full bg-surface-muted border border-border-subtle rounded-md p-3 text-xs font-mono text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-indigo-500 leading-relaxed"
+                  className="w-full bg-surface-muted border border-border-light rounded-md p-3 text-xs font-mono text-fg-secondary placeholder-fg-subtle focus:outline-none focus:border-indigo-500 leading-relaxed"
                 />
               </div>
 
               {jsonError && (
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-300 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-500 dark:text-red-400 flex-shrink-0 mt-0.5" />
                   <p>{jsonError}</p>
                 </div>
               )}
 
               {jsonWarnings.length > 0 && (
-                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 space-y-1">
+                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-800 dark:text-amber-300 space-y-1">
                   <div className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
                     <span>Avertissements de validation :</span>
                   </div>
-                  <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-200/80">
+                  <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-700 dark:text-amber-200/80">
                     {jsonWarnings.map((w, idx) => (
                       <li key={idx}>{w}</li>
                     ))}
@@ -463,9 +463,9 @@ export const ImportProfilesModal: React.FC = () => {
               )}
 
               {parsedJsonProfiles.length > 0 && (
-                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 flex items-center justify-between">
+                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-medium">
-                    <Check className="w-4 h-4 text-emerald-400" />
+                    <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     {parsedJsonProfiles.length} profil(s) valide(s) prêt(s) à être importé(s)
                   </span>
                 </div>
@@ -476,13 +476,13 @@ export const ImportProfilesModal: React.FC = () => {
 
         {/* Footer Actions */}
         <div className="p-4 border-t border-border-subtle bg-surface-muted/40 flex items-center justify-between flex-shrink-0">
-          <div className="text-xs text-zinc-400">
+          <div className="text-xs text-fg-muted">
             {importSuccessMessage ? (
-              <span className="text-emerald-400 font-medium flex items-center gap-1.5">
+              <span className="text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1.5">
                 <Check className="w-3.5 h-3.5" /> {importSuccessMessage}
               </span>
             ) : (
-              <span className="text-zinc-500 text-[11px]">
+              <span className="text-fg-subtle text-[11px]">
                 {activeTab === 'ssh'
                   ? 'Importation automatique des hôtes, clés et sauts de bastion'
                   : 'Importation sécurisée avec assainissement des identifiants'}
@@ -493,7 +493,7 @@ export const ImportProfilesModal: React.FC = () => {
             <button
               type="button"
               onClick={handleClose}
-              className="px-3 py-1.5 rounded-md text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/5 transition-colors"
+              className="px-3 py-1.5 rounded-md text-xs font-medium text-fg-secondary hover:text-fg hover:bg-fill-subtle transition-colors"
             >
               Fermer
             </button>
