@@ -45,6 +45,7 @@ import {
   getDefaultDirection,
 } from '../../lib/fileSort';
 import { localDownloadTarget } from '../../lib/transferGroups';
+import { isAllBucketsRoot } from '../../lib/s3Utils';
 
 interface ExplorerViewProps {
   files: FileEntry[];
@@ -126,6 +127,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';
   const isS3 = activeProfile?.type === 's3';
+  // Root of an all-buckets S3 connection: its entries are buckets, which Orbit neither creates,
+  // renames nor deletes, and nothing can be stored next to them.
+  const isBucketList = !isLocal && isAllBucketsRoot(activeProfile, currentPath);
 
   const selectedPaths = isLocal ? selectedLocalPaths : selectedRemotePaths;
 
@@ -299,7 +303,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget || shareTarget) return;
 
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === 'v' && pasteAvailable) {
+    if (mod && e.key.toLowerCase() === 'v' && pasteAvailable && !isBucketList) {
       e.preventDefault();
       handlePaste();
       return;
@@ -323,16 +327,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       if (selectedFile) {
         handleRowDoubleClick(selectedFile);
       }
-    } else if (mod && e.key.toLowerCase() === 'c' && selectedFile) {
+    } else if (mod && e.key.toLowerCase() === 'c' && selectedFile && !isBucketList) {
       e.preventDefault();
       handleCopy(selectedFile);
-    } else if (mod && e.key.toLowerCase() === 'd' && selectedFile) {
+    } else if (mod && e.key.toLowerCase() === 'd' && selectedFile && !isBucketList) {
       e.preventDefault();
       handleDuplicate(selectedFile);
-    } else if (e.key === 'F2' && selectedFile) {
+    } else if (e.key === 'F2' && selectedFile && !isBucketList) {
       e.preventDefault();
       setRenameTarget(selectedFile);
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedFile) {
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedFile && !isBucketList) {
       e.preventDefault();
       setDeleteTarget(selectedFile);
     }
@@ -361,6 +365,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const handleBackgroundContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     setActivePane(isLocal ? 'local' : 'remote');
+    // Nothing can be created or pasted next to the buckets themselves.
+    if (isBucketList) return;
 
     const menuWidth = 200;
     const menuHeight = isLocal ? 170 : 230;
@@ -438,7 +444,15 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   // Dual pane quick send from local to remote
   const handleSendToRemote = async (file: FileEntry) => {
     setContextMenu(null);
-    const { currentPath: remoteCurrentPath } = useOrbitStore.getState();
+    const { currentPath: remoteCurrentPath, profiles: storeProfiles, activeProfileId: storeProfileId } = useOrbitStore.getState();
+    const remoteProfile = storeProfiles.find((p) => p.id === storeProfileId);
+    if (isAllBucketsRoot(remoteProfile, remoteCurrentPath)) {
+      setActionStatus({
+        kind: 'error',
+        message: "Ouvrez d'abord un bucket avant d'envoyer un élément vers le serveur.",
+      });
+      return;
+    }
     if (file.is_dir) {
       await enqueueFolder({ direction: 'upload', sourcePath: file.path, destDir: remoteCurrentPath, name: file.name });
       return;
@@ -752,6 +766,15 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         // Pin the profile for the whole drop: the loop awaits folder scans, during which the
         // user may switch profiles.
         const profileId = store.activeProfileId;
+        const remoteProfile = store.profiles.find((p) => p.id === profileId);
+        // Check the store's remote state: during a local -> remote drag, this component's `isBucketList` is false.
+        if (targetPane === 'remote' && !targetFolder && isAllBucketsRoot(remoteProfile, store.currentPath)) {
+          setActionStatus({
+            kind: 'error',
+            message: "Ouvrez d'abord un bucket (ou déposez sur l'un d'eux) : rien ne peut être envoyé à la racine.",
+          });
+          return;
+        }
         const targetBaseDir =
           targetFolder ||
           (targetPane === 'remote' ? store.currentPath : store.localPath);
@@ -801,38 +824,38 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     >
       {/* Pane title bar if specified (e.g. for dual pane) */}
       {title && (
-        <div className="h-8 px-3 flex items-center justify-between bg-surface-muted/60 border-b border-border-subtle text-xs text-zinc-400 font-mono">
+        <div className="h-8 px-3 flex items-center justify-between bg-surface-muted/60 border-b border-border-subtle text-xs text-fg-muted font-mono">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={handleGoUp}
               disabled={currentPath === '/' || currentPath === '' || currentPath === '\\'}
-              className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent transition-colors flex-shrink-0"
+              className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent transition-colors flex-shrink-0"
               title="Dossier parent (..)"
             >
               <FolderUp className="w-3.5 h-3.5" />
             </button>
-            <div className="flex items-center gap-1 font-semibold text-zinc-300 flex-shrink-0">
-              <HardDrive className="w-3.5 h-3.5 text-zinc-400" />
+            <div className="flex items-center gap-1 font-semibold text-fg-secondary flex-shrink-0">
+              <HardDrive className="w-3.5 h-3.5 text-fg-muted" />
               <span>{title}</span>
             </div>
-            <span className="text-zinc-600 flex-shrink-0">/</span>
+            <span className="text-fg-subtle flex-shrink-0">/</span>
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-[11px] min-w-0">
               <button
                 type="button"
                 onClick={() => handlePaneBreadcrumbClick(-1)}
-                className="hover:text-white text-zinc-400 transition-colors flex-shrink-0"
+                className="hover:text-fg text-fg-muted transition-colors flex-shrink-0"
                 title="Racine"
               >
                 {rootPrefix}
               </button>
               {paneSegments.map((segment, idx) => (
                 <React.Fragment key={idx}>
-                  <span className="text-zinc-600 flex-shrink-0">/</span>
+                  <span className="text-fg-subtle flex-shrink-0">/</span>
                   <button
                     type="button"
                     onClick={() => handlePaneBreadcrumbClick(idx)}
-                    className={`hover:text-white transition-colors truncate max-w-[100px] flex-shrink-0 ${idx === paneSegments.length - 1 ? 'text-zinc-200 font-semibold' : 'text-zinc-400'
+                    className={`hover:text-fg transition-colors truncate max-w-[100px] flex-shrink-0 ${idx === paneSegments.length - 1 ? 'text-fg font-semibold' : 'text-fg-muted'
                       }`}
                     title={segment}
                   >
@@ -843,7 +866,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-1 flex-shrink-0 ml-2">
-            <span className="text-[11px] text-zinc-500">
+            <span className="text-[11px] text-fg-subtle">
               {files.length} élément{files.length > 1 ? 's' : ''}
               {searchQuery.trim() ? ' (filtré)' : ''}
             </span>
@@ -852,10 +875,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 type="button"
                 onKeyDown={(e) => e.stopPropagation()}
                 onClick={() => openExternalTerminal(currentPath)}
-                className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors ml-1"
+                className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors ml-1"
                 title={`Ouvrir dans le terminal (${currentPath})`}
               >
-                <Terminal className="w-3.5 h-3.5 text-zinc-400 hover:text-indigo-400 transition-colors" />
+                <Terminal className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
               </button>
             )}
           </div>
@@ -865,96 +888,96 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       {/* Table Header with interactive column sorting */}
       <div
         onKeyDown={(e) => e.stopPropagation()}
-        className="grid grid-cols-12 gap-x-3 px-4 py-2 text-[11px] font-medium text-zinc-500 uppercase tracking-wider border-b border-border-subtle bg-surface/30 select-none"
+        className="grid grid-cols-12 gap-x-3 px-4 py-2 text-[11px] font-medium text-fg-subtle uppercase tracking-wider border-b border-border-subtle bg-surface/30 select-none"
       >
         <button
           type="button"
           onClick={() => handleSort('name')}
-          className="col-span-5 flex items-center gap-1.5 hover:text-zinc-200 transition-colors text-left group"
+          className="col-span-5 flex items-center gap-1.5 hover:text-fg transition-colors text-left group"
           title="Trier par nom"
         >
-          <span className={sortColumn === 'name' ? 'text-zinc-200 font-semibold' : ''}>Nom</span>
+          <span className={sortColumn === 'name' ? 'text-fg font-semibold' : ''}>Nom</span>
           {sortColumn === 'name' ? (
             sortDirection === 'asc' ? (
-              <ArrowUp className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowUp className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             ) : (
-              <ArrowDown className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowDown className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             )
           ) : (
-            <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
+            <ArrowUpDown className="w-3 h-3 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
           )}
         </button>
 
         <button
           type="button"
           onClick={() => handleSort('size')}
-          className="col-span-2 flex items-center justify-end gap-1.5 hover:text-zinc-200 transition-colors group text-right"
+          className="col-span-2 flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
           title="Trier par taille"
         >
           {sortColumn === 'size' ? (
             sortDirection === 'asc' ? (
-              <ArrowUp className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowUp className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             ) : (
-              <ArrowDown className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowDown className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             )
           ) : (
-            <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
+            <ArrowUpDown className="w-3 h-3 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
           )}
-          <span className={sortColumn === 'size' ? 'text-zinc-200 font-semibold' : ''}>Taille</span>
+          <span className={sortColumn === 'size' ? 'text-fg font-semibold' : ''}>Taille</span>
         </button>
 
         <button
           type="button"
           onClick={() => handleSort('owner')}
-          className="col-span-2 flex items-center justify-end gap-1.5 hover:text-zinc-200 transition-colors group text-right"
+          className="col-span-2 flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
           title="Trier par propriétaire"
         >
           {sortColumn === 'owner' ? (
             sortDirection === 'asc' ? (
-              <ArrowUp className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowUp className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             ) : (
-              <ArrowDown className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowDown className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             )
           ) : (
-            <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
+            <ArrowUpDown className="w-3 h-3 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
           )}
-          <span className={sortColumn === 'owner' ? 'text-zinc-200 font-semibold' : ''}>Propriétaire</span>
+          <span className={sortColumn === 'owner' ? 'text-fg font-semibold' : ''}>Propriétaire</span>
         </button>
 
         <button
           type="button"
           onClick={() => handleSort('mtime')}
-          className="col-span-2 flex items-center justify-end gap-1.5 hover:text-zinc-200 transition-colors group text-right"
+          className="col-span-2 flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
           title="Trier par date de modification"
         >
           {sortColumn === 'mtime' ? (
             sortDirection === 'asc' ? (
-              <ArrowUp className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowUp className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             ) : (
-              <ArrowDown className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowDown className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             )
           ) : (
-            <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
+            <ArrowUpDown className="w-3 h-3 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
           )}
-          <span className={sortColumn === 'mtime' ? 'text-zinc-200 font-semibold' : ''}>Modifié</span>
+          <span className={sortColumn === 'mtime' ? 'text-fg font-semibold' : ''}>Modifié</span>
         </button>
 
         <button
           type="button"
           onClick={() => handleSort('permissions')}
-          className="col-span-1 flex items-center justify-end gap-1 hover:text-zinc-200 transition-colors group text-right font-mono"
+          className="col-span-1 flex items-center justify-end gap-1 hover:text-fg transition-colors group text-right font-mono"
           title="Trier par permissions"
         >
           {sortColumn === 'permissions' ? (
             sortDirection === 'asc' ? (
-              <ArrowUp className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowUp className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             ) : (
-              <ArrowDown className="w-3 h-3 text-sky-400 flex-shrink-0" />
+              <ArrowDown className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
             )
           ) : (
-            <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
+            <ArrowUpDown className="w-3 h-3 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
           )}
-          <span className={sortColumn === 'permissions' ? 'text-zinc-200 font-semibold' : ''}>Attr</span>
+          <span className={sortColumn === 'permissions' ? 'text-fg font-semibold' : ''}>Attr</span>
         </button>
       </div>
 
@@ -971,9 +994,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           className="mx-2 my-1.5 p-2.5 rounded-lg bg-red-500/10 border border-red-500/25 flex items-start justify-between gap-2.5 text-xs animate-in fade-in duration-150"
         >
           <div className="flex items-start gap-2 min-w-0">
-            <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+            <AlertTriangle className="w-4 h-4 text-red-500 dark:text-red-400 flex-shrink-0 mt-0.5" />
             <div className="space-y-1.5 min-w-0">
-              <div className="text-red-300 font-medium">
+              <div className="text-red-700 dark:text-red-300 font-medium">
                 {currentNavigationError.message}
               </div>
               {currentNavigationError.isPermissionDenied && !isLocal && sudoCapability === 'passwordless' && (
@@ -981,9 +1004,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => elevateActiveSession(currentNavigationError.path)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-medium transition-all shadow-sm"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-800 dark:text-amber-200 text-[11px] font-medium transition-all shadow-sm"
                   >
-                    <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                     <span>Ouvrir avec les privilèges Sudo</span>
                   </button>
                 </div>
@@ -993,7 +1016,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           <button
             type="button"
             onClick={() => clearNavigationError(isLocal ? 'local' : 'remote')}
-            className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors flex-shrink-0"
+            className="p-1 rounded text-fg-muted hover:text-fg hover:bg-fill-hover transition-colors flex-shrink-0"
             title="Masquer l'alerte"
           >
             <X className="w-3.5 h-3.5" />
@@ -1006,13 +1029,13 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         <div
           role="status"
           onKeyDown={(e) => e.stopPropagation()}
-          className={`mx-2 my-1.5 p-2.5 rounded-lg flex items-start justify-between gap-2.5 text-xs border ${actionStatus.kind === 'error' ? 'bg-red-500/10 border-red-500/25 text-red-300' : 'bg-sky-500/10 border-sky-500/25 text-sky-200'}`}
+          className={`mx-2 my-1.5 p-2.5 rounded-lg flex items-start justify-between gap-2.5 text-xs border ${actionStatus.kind === 'error' ? 'bg-red-500/10 border-red-500/25 text-red-700 dark:text-red-300' : 'bg-sky-500/10 border-sky-500/25 text-sky-700 dark:text-sky-200'}`}
         >
           <div className="flex items-start gap-2 min-w-0">
             {actionStatus.kind === 'busy' ? (
               <Loader2 className="w-4 h-4 animate-spin flex-shrink-0 mt-0.5" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+              <AlertTriangle className="w-4 h-4 text-red-500 dark:text-red-400 flex-shrink-0 mt-0.5" />
             )}
             <span className="break-words min-w-0">{actionStatus.message}</span>
           </div>
@@ -1020,7 +1043,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             <button
               type="button"
               onClick={() => setActionStatus(null)}
-              className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors flex-shrink-0"
+              className="p-1 rounded text-fg-muted hover:text-fg hover:bg-fill-hover transition-colors flex-shrink-0"
               title="Masquer l'alerte"
             >
               <X className="w-3.5 h-3.5" />
@@ -1033,8 +1056,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       <div className="relative flex-1 overflow-y-auto px-1 py-1 divide-y divide-transparent">
         {isTargetOfDrag && (
           <div className="absolute inset-1 z-20 pointer-events-none border-2 border-dashed border-indigo-500 bg-indigo-500/15 backdrop-blur-[1px] flex items-center justify-center rounded-lg animate-in fade-in duration-100">
-            <div className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#141722]/95 border border-indigo-500/40 text-white text-xs font-medium shadow-2xl">
-              <Upload className="w-4 h-4 text-indigo-400 animate-bounce" />
+            <div className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-surface-elevated/95 border border-indigo-500/40 text-fg text-xs font-medium shadow-2xl">
+              <Upload className="w-4 h-4 text-indigo-500 dark:text-indigo-400 animate-bounce" />
               <span>
                 Déposer {activeDrag?.files.length} élément{activeDrag?.files.length! > 1 ? 's' : ''} pour {isLocal ? 'télécharger ici' : 'importer sur le serveur'}
               </span>
@@ -1045,28 +1068,28 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         {currentPath !== '/' && currentPath !== '' && (
           <div
             onDoubleClick={handleGoUp}
-            className="grid grid-cols-12 gap-x-3 px-3 py-1.5 rounded text-xs text-zinc-400 hover:bg-surface-hover hover:text-white cursor-pointer items-center transition-colors"
+            className="grid grid-cols-12 gap-x-3 px-3 py-1.5 rounded text-xs text-fg-muted hover:bg-surface-hover hover:text-fg cursor-pointer items-center transition-colors"
           >
             <div className="col-span-5 flex items-center gap-2.5">
-              <FolderUp className="w-4 h-4 text-zinc-500" />
-              <span className="font-mono text-zinc-400">..</span>
+              <FolderUp className="w-4 h-4 text-fg-subtle" />
+              <span className="font-mono text-fg-muted">..</span>
             </div>
-            <div className="col-span-2 text-right text-zinc-600 font-mono text-[11px]">Dossier parent</div>
-            <div className="col-span-2 text-right text-zinc-600 font-mono text-[11px]">--</div>
-            <div className="col-span-2 text-right text-zinc-600 text-[11px]">--</div>
-            <div className="col-span-1 text-right text-zinc-600 font-mono text-[10px]">--</div>
+            <div className="col-span-2 text-right text-fg-subtle font-mono text-[11px]">Dossier parent</div>
+            <div className="col-span-2 text-right text-fg-subtle font-mono text-[11px]">--</div>
+            <div className="col-span-2 text-right text-fg-subtle text-[11px]">--</div>
+            <div className="col-span-1 text-right text-fg-subtle font-mono text-[10px]">--</div>
           </div>
         )}
 
         {sortedFiles.length === 0 ? (
-          <div className="h-64 flex flex-col items-center justify-center text-center p-6 text-zinc-500">
+          <div className="h-64 flex flex-col items-center justify-center text-center p-6 text-fg-subtle">
             {!isLocal && profiles.length === 0 ? (
               <>
-                <div className="w-10 h-10 rounded-full bg-white/5 border border-border-subtle flex items-center justify-center mb-2.5">
-                  <Server className="w-5 h-5 text-zinc-500" />
+                <div className="w-10 h-10 rounded-full bg-fill-subtle border border-border-subtle flex items-center justify-center mb-2.5">
+                  <Server className="w-5 h-5 text-fg-subtle" />
                 </div>
-                <p className="text-zinc-300 text-xs font-medium">Aucun serveur connecté</p>
-                <p className="text-zinc-500 text-[11px] mt-1 mb-3">
+                <p className="text-fg-secondary text-xs font-medium">Aucun serveur connecté</p>
+                <p className="text-fg-subtle text-[11px] mt-1 mb-3">
                   Créez ou sélectionnez une connexion pour explorer vos fichiers distants.
                 </p>
                 <button
@@ -1083,28 +1106,32 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <p className="text-xs">
                   {searchQuery.trim()
                     ? `Aucun fichier ne correspond à "${searchQuery}"`
-                    : 'Dossier vide ou aucun fichier trouvé'}
+                    : isBucketList
+                      ? 'Aucun bucket accessible avec ces identifiants'
+                      : 'Dossier vide ou aucun fichier trouvé'}
                 </p>
                 {!searchQuery.trim() && (
                   <div className="flex items-center gap-2">
+                    {!isBucketList && (
                     <button
                       type="button"
                       onClick={() => {
                         setActivePane(isLocal ? 'local' : 'remote');
                         setNewFolderModalOpen(true);
                       }}
-                      className="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 text-zinc-300 text-xs flex items-center gap-1.5 transition-colors"
+                      className="px-2.5 py-1 rounded bg-fill-subtle hover:bg-fill-hover text-fg-secondary text-xs flex items-center gap-1.5 transition-colors"
                     >
-                      <FolderPlus className="w-3.5 h-3.5 text-indigo-400" />
+                      <FolderPlus className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                       <span>Créer un dossier</span>
                     </button>
-                    {!isLocal && (
+                    )}
+                    {!isLocal && !isBucketList && (
                       <button
                         type="button"
                         onClick={handleUploadDialog}
-                        className="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs flex items-center gap-1.5 transition-colors"
+                        className="px-2.5 py-1 rounded bg-indigo-600/15 dark:bg-indigo-600/20 hover:bg-indigo-600/25 dark:hover:bg-indigo-600/30 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-xs flex items-center gap-1.5 transition-colors"
                       >
-                        <Upload className="w-3.5 h-3.5 text-indigo-400" />
+                        <Upload className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                         <span>Importer des fichiers...</span>
                       </button>
                     )}
@@ -1131,10 +1158,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 onDoubleClick={() => handleRowDoubleClick(file)}
                 onContextMenu={(e) => handleRowContextMenu(e, file)}
                 className={`grid grid-cols-12 gap-x-3 px-3 py-1.5 rounded text-xs items-center cursor-pointer transition-colors select-none ${isHoveredTarget
-                    ? 'ring-2 ring-indigo-500 bg-indigo-500/25 text-white font-medium'
+                    ? 'ring-2 ring-indigo-500 bg-indigo-500/20 dark:bg-indigo-500/25 text-fg font-medium'
                     : isSelected
-                      ? 'bg-indigo-600/20 text-white border border-indigo-500/30 font-medium'
-                      : 'text-zinc-300 hover:bg-surface-hover hover:text-white'
+                      ? 'bg-indigo-600/15 dark:bg-indigo-600/20 text-fg border border-indigo-500/35 dark:border-indigo-500/30 font-medium'
+                      : 'text-fg-secondary hover:bg-surface-hover hover:text-fg'
                   }`}
               >
                 {/* Name */}
@@ -1157,11 +1184,11 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   }
                   return (
                     <div
-                      className={`col-span-2 text-right font-mono text-[11px] ${dirSize && dirSize !== 'error' ? 'text-sky-300' : 'text-zinc-400'}`}
+                      className={`col-span-2 text-right font-mono text-[11px] ${dirSize && dirSize !== 'error' ? 'text-sky-600 dark:text-sky-300' : 'text-fg-muted'}`}
                       title={tooltip}
                     >
                       {dirSize === 'loading' ? (
-                        <Loader2 className="w-3 h-3 animate-spin inline-block text-zinc-500" />
+                        <Loader2 className="w-3 h-3 animate-spin inline-block text-fg-subtle" />
                       ) : (
                         label
                       )}
@@ -1171,7 +1198,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
                 {/* Owner / Group */}
                 <div
-                  className="col-span-2 text-right font-mono text-[11px] text-zinc-400 truncate"
+                  className="col-span-2 text-right font-mono text-[11px] text-fg-muted truncate"
                   title={file.owner ? `${file.owner}${file.group ? `:${file.group}` : ''}` : undefined}
                 >
                   {file.owner ? `${file.owner}${file.group ? `:${file.group}` : ''}` : '--'}
@@ -1179,14 +1206,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
                 {/* Modified date */}
                 <div
-                  className="col-span-2 text-right text-[11px] text-zinc-400"
+                  className="col-span-2 text-right text-[11px] text-fg-muted"
                   title={formatDateTimeFull(file.modified_at)}
                 >
                   {formatDate(file.modified_at)}
                 </div>
 
                 {/* Permissions / Attr */}
-                <div className="col-span-1 text-right font-mono text-[10px] text-zinc-500">
+                <div className="col-span-1 text-right font-mono text-[10px] text-fg-subtle">
                   {file.permissions || (file.is_dir ? 'drwxr-xr-x' : '-rw-r--r--')}
                 </div>
               </div>
@@ -1196,14 +1223,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       </div>
 
       {/* Bottom status bar for the pane */}
-      <div className="h-6 px-3 bg-surface-muted/40 border-t border-border-subtle flex items-center justify-between text-[11px] text-zinc-500 font-mono">
+      <div className="h-6 px-3 bg-surface-muted/40 border-t border-border-subtle flex items-center justify-between text-[11px] text-fg-subtle font-mono">
         <div className="flex items-center gap-2">
           <span>
             {files.length} élément{files.length > 1 ? 's' : ''}
             {searchQuery.trim() ? ' (filtré)' : ''}
           </span>
-          <span className="text-zinc-600">·</span>
-          <span className="text-zinc-400">
+          <span className="text-fg-subtle">·</span>
+          <span className="text-fg-muted">
             Tri : {sortColumn === 'name' ? 'Nom' : sortColumn === 'size' ? 'Taille' : sortColumn === 'owner' ? 'Propriétaire' : sortColumn === 'mtime' ? 'Date' : 'Attr'} ({sortDirection === 'asc' ? 'croissant' : 'décroissant'})
           </span>
         </div>
@@ -1219,7 +1246,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         <div
           style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 w-52 bg-[#141722]/95 backdrop-blur-xl border border-white/10 rounded-lg shadow-2xl py-1 text-xs text-zinc-300 select-none animate-in fade-in duration-75"
+          className="fixed z-50 w-52 bg-surface-elevated/95 backdrop-blur-xl border border-border-light rounded-lg shadow-2xl py-1 text-xs text-fg-secondary select-none animate-in fade-in duration-75"
         >
           {contextMenu.file ? (
             <>
@@ -1232,13 +1259,13 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                     setContextMenu(null);
                     if (f) setQuickLookFile(f);
                   }}
-                  className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <div className="flex items-center gap-2">
-                    <Eye className="w-3.5 h-3.5 text-zinc-400" />
+                    <Eye className="w-3.5 h-3.5 text-fg-muted" />
                     <span>Aperçu rapide</span>
                   </div>
-                  <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">Espace</kbd>
+                  <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">Espace</kbd>
                 </button>
               )}
 
@@ -1252,14 +1279,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                     setContextMenu(null);
                     if (target) openLocalEdit(target.path);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed"
                   title={
                     isElevated
                       ? "Désactivé en mode sudo"
                       : "Ouvrir dans l'éditeur de texte du système ; chaque enregistrement est renvoyé sur le serveur"
                   }
                 >
-                  <FilePen className="w-3.5 h-3.5 text-emerald-400" />
+                  <FilePen className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                   <span>Modifier localement</span>
                 </button>
               )}
@@ -1269,9 +1296,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSendToRemote(contextMenu.file!)}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-indigo-600/20 text-indigo-300 hover:text-white transition-colors"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-indigo-600/15 dark:hover:bg-indigo-600/20 text-indigo-600 dark:text-indigo-300 hover:text-indigo-700 dark:hover:text-white transition-colors"
                 >
-                  <ArrowRight className="w-3.5 h-3.5 text-indigo-400" />
+                  <ArrowRight className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                   <span>Envoyer vers le distant</span>
                 </button>
               )}
@@ -1280,9 +1307,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleDownloadToLocal(contextMenu.file!)}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-indigo-600/20 text-indigo-300 hover:text-white transition-colors"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-indigo-600/15 dark:hover:bg-indigo-600/20 text-indigo-600 dark:text-indigo-300 hover:text-indigo-700 dark:hover:text-white transition-colors"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5 text-indigo-400" />
+                  <ArrowLeft className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                   <span>Télécharger dans le dossier local</span>
                 </button>
               )}
@@ -1292,9 +1319,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleDownload(contextMenu.file!)}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
-                  <Download className="w-3.5 h-3.5 text-sky-400" />
+                  <Download className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                   <span>{contextMenu.file.is_dir ? 'Télécharger le dossier dans...' : 'Télécharger sous...'}</span>
                 </button>
               )}
@@ -1308,9 +1335,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                     setContextMenu(null);
                     if (target) setShareTarget(target);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
-                  <Link2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <Link2 className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                   <span>Partager un lien...</span>
                 </button>
               )}
@@ -1326,13 +1353,15 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                       openExternalTerminal(dirPath);
                     }
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
-                  <Terminal className="w-3.5 h-3.5 text-zinc-400" />
+                  <Terminal className="w-3.5 h-3.5 text-fg-muted" />
                   <span>Ouvrir un terminal ici</span>
                 </button>
               )}
 
+              {!isBucketList && (
+                <>
               {/* Rename */}
               <button
                 type="button"
@@ -1341,50 +1370,53 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   setContextMenu(null);
                   if (target) setRenameTarget(target);
                 }}
-                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <div className="flex items-center gap-2">
-                  <Pencil className="w-3.5 h-3.5 text-amber-400" />
+                  <Pencil className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
                   <span>Renommer...</span>
                 </div>
-                <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">F2</kbd>
+                <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">F2</kbd>
               </button>
 
               {/* Copy (pasted later in the same storage) */}
               <button
                 type="button"
                 onClick={() => handleCopy(contextMenu.file!)}
-                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <div className="flex items-center gap-2">
-                  <Copy className="w-3.5 h-3.5 text-sky-400" />
+                  <Copy className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                   <span>Copier</span>
                 </div>
-                <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">{MOD_KEY}C</kbd>
+                <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">{MOD_KEY}C</kbd>
               </button>
 
               {/* Duplicate next to the original */}
               <button
                 type="button"
                 onClick={() => handleDuplicate(contextMenu.file!)}
-                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 title={!isLocal && isSftp ? 'Le protocole SFTP ne sait pas copier côté serveur : les données transitent par cette machine' : undefined}
               >
                 <div className="flex items-center gap-2">
-                  <CopyPlus className="w-3.5 h-3.5 text-sky-400" />
+                  <CopyPlus className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                   <span>Dupliquer</span>
                 </div>
-                <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">{MOD_KEY}D</kbd>
+                <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">{MOD_KEY}D</kbd>
               </button>
+
+                </>
+              )}
 
               {/* Paste into this folder */}
               {contextMenu.file.is_dir && pasteAvailable && (
                 <button
                   type="button"
                   onClick={() => handlePaste(contextMenu.file!.path)}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
-                  <ClipboardPaste className="w-3.5 h-3.5 text-sky-400" />
+                  <ClipboardPaste className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                   <span>Coller dans ce dossier</span>
                 </button>
               )}
@@ -1394,9 +1426,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleComputeSize(contextMenu.file!)}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
-                  <Calculator className="w-3.5 h-3.5 text-zinc-400" />
+                  <Calculator className="w-3.5 h-3.5 text-fg-muted" />
                   <span>Calculer la taille</span>
                 </button>
               )}
@@ -1410,16 +1442,18 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                     setContextMenu(null);
                     if (target) setPermissionsTarget(target);
                   }}
-                  className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <div className="flex items-center gap-2">
-                    <KeyRound className="w-3.5 h-3.5 text-indigo-400" />
+                    <KeyRound className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                     <span>Permissions...</span>
                   </div>
                 </button>
               )}
 
-              <div className="my-1 border-t border-white/10" />
+              {!isBucketList && (
+                <>
+              <div className="my-1 border-t border-border-subtle" />
 
               {/* New Folder inside current dir */}
               <button
@@ -1429,22 +1463,22 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   setContextMenu(null);
                   setNewFolderModalOpen(true);
                 }}
-                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
-                <FolderPlus className="w-3.5 h-3.5 text-indigo-400" />
+                <FolderPlus className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                 <span>Nouveau dossier...</span>
               </button>
 
               <button
                 type="button"
                 onClick={openNewFileModal}
-                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
-                <FilePlus className="w-3.5 h-3.5 text-emerald-400" />
+                <FilePlus className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                 <span>Nouveau fichier...</span>
               </button>
 
-              <div className="my-1 border-t border-white/10" />
+              <div className="my-1 border-t border-border-subtle" />
 
               {/* Delete */}
               <button
@@ -1454,25 +1488,27 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   setContextMenu(null);
                   if (target) setDeleteTarget(target);
                 }}
-                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-red-500/10 text-red-400 hover:text-red-300 transition-colors"
+                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-red-500/10 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 transition-colors"
               >
                 <div className="flex items-center gap-2">
-                  <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                  <Trash2 className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
                   <span>Supprimer</span>
                 </div>
-                <kbd className="text-[10px] text-red-400/60 bg-red-500/10 px-1 py-0.5 rounded font-mono">⌫</kbd>
+                <kbd className="text-[10px] text-red-500/70 dark:text-red-400/60 bg-red-500/10 px-1 py-0.5 rounded font-mono">⌫</kbd>
               </button>
+                </>
+              )}
             </>
           ) : (
             <>
               {/* Context menu on empty area */}
-              {!isLocal && (
+              {!isLocal && !isBucketList && (
                 <button
                   type="button"
                   onClick={handleUploadDialog}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
-                  <Upload className="w-3.5 h-3.5 text-indigo-400" />
+                  <Upload className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                   <span>Importer des fichiers...</span>
                 </button>
               )}
@@ -1485,13 +1521,15 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                     setContextMenu(null);
                     openExternalTerminal(currentPath);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
-                  <Terminal className="w-3.5 h-3.5 text-zinc-400" />
+                  <Terminal className="w-3.5 h-3.5 text-fg-muted" />
                   <span>Ouvrir un terminal ici</span>
                 </button>
               )}
 
+              {!isBucketList && (
+                <>
               <button
                 type="button"
                 onClick={() => {
@@ -1499,34 +1537,37 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   setContextMenu(null);
                   setNewFolderModalOpen(true);
                 }}
-                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
-                <FolderPlus className="w-3.5 h-3.5 text-indigo-400" />
+                <FolderPlus className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                 <span>Nouveau dossier...</span>
               </button>
 
               <button
                 type="button"
                 onClick={openNewFileModal}
-                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
-                <FilePlus className="w-3.5 h-3.5 text-emerald-400" />
+                <FilePlus className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                 <span>Nouveau fichier...</span>
               </button>
 
-              {pasteAvailable && (
+                </>
+              )}
+
+              {pasteAvailable && !isBucketList && (
                 <button
                   type="button"
                   onClick={() => handlePaste()}
-                  className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                  className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <div className="flex items-center gap-2">
-                    <ClipboardPaste className="w-3.5 h-3.5 text-sky-400" />
+                    <ClipboardPaste className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                     <span>
                       Coller {clipboard!.entries.length > 1 ? `${clipboard!.entries.length} éléments` : `« ${clipboard!.entries[0]?.name} »`}
                     </span>
                   </div>
-                  <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">{MOD_KEY}V</kbd>
+                  <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">{MOD_KEY}V</kbd>
                 </button>
               )}
 
@@ -1540,9 +1581,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                     refreshRemote();
                   }
                 }}
-                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
-                <RefreshCw className="w-3.5 h-3.5 text-zinc-400" />
+                <RefreshCw className="w-3.5 h-3.5 text-fg-muted" />
                 <span>Actualiser</span>
               </button>
             </>
@@ -1555,16 +1596,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-[#161926] border border-white/10 rounded-xl shadow-2xl p-5 text-zinc-200"
+            className="w-full max-w-sm bg-surface-elevated border border-border-light rounded-xl shadow-2xl p-5 text-fg-secondary"
           >
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+                <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-500 dark:text-indigo-400">
                   <FolderPlus className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-white">Nouveau dossier</h3>
-                  <p className="text-[11px] text-zinc-400 truncate max-w-[220px]">
+                  <h3 className="text-sm font-semibold text-fg">Nouveau dossier</h3>
+                  <p className="text-[11px] text-fg-muted truncate max-w-[220px]">
                     Dans : {currentPath}
                   </p>
                 </div>
@@ -1572,14 +1613,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               <button
                 type="button"
                 onClick={() => setNewFolderModalOpen(false)}
-                className="p-1 rounded text-zinc-500 hover:text-white transition-colors"
+                className="p-1 rounded text-fg-subtle hover:text-fg transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {modalError && (
-              <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+              <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
                 <span>{modalError}</span>
               </div>
@@ -1587,7 +1628,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
             <form onSubmit={handleCreateFolderSubmit}>
               <div className="mb-4">
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                <label className="block text-xs font-medium text-fg-muted mb-1.5">
                   Nom du dossier
                 </label>
                 <input
@@ -1599,7 +1640,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   value={newFolderNameInput}
                   onChange={(e) => setNewFolderNameInput(e.target.value)}
                   placeholder="ex: assets, uploads, logs..."
-                  className="w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-mono"
+                  className="w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-mono"
                 />
               </div>
 
@@ -1608,7 +1649,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   type="button"
                   onClick={() => setNewFolderModalOpen(false)}
                   disabled={isSubmitting}
-                  className="px-3 py-1.5 rounded-md hover:bg-white/10 text-xs text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
                 >
                   Annuler
                 </button>
@@ -1635,16 +1676,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               e.stopPropagation();
               if (e.key === 'Escape') setNewFileOpen(false);
             }}
-            className="w-full max-w-sm bg-[#161926] border border-white/10 rounded-xl shadow-2xl p-5 text-zinc-200"
+            className="w-full max-w-sm bg-surface-elevated border border-border-light rounded-xl shadow-2xl p-5 text-fg-secondary"
           >
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
                   <FilePlus className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-white">Nouveau fichier</h3>
-                  <p className="text-[11px] text-zinc-400 truncate max-w-[220px]">
+                  <h3 className="text-sm font-semibold text-fg">Nouveau fichier</h3>
+                  <p className="text-[11px] text-fg-muted truncate max-w-[220px]">
                     Dans : {currentPath}
                   </p>
                 </div>
@@ -1652,14 +1693,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               <button
                 type="button"
                 onClick={() => setNewFileOpen(false)}
-                className="p-1 rounded text-zinc-500 hover:text-white transition-colors"
+                className="p-1 rounded text-fg-subtle hover:text-fg transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {modalError && (
-              <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+              <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
                 <span>{modalError}</span>
               </div>
@@ -1667,7 +1708,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
             <form onSubmit={handleCreateFileSubmit}>
               <div className="mb-4">
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                <label className="block text-xs font-medium text-fg-muted mb-1.5">
                   Nom du fichier
                 </label>
                 <input
@@ -1679,7 +1720,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   value={newFileNameInput}
                   onChange={(e) => setNewFileNameInput(e.target.value)}
                   placeholder="ex: README.md, .env, notes.txt..."
-                  className="w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 font-mono"
+                  className="w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 font-mono"
                 />
               </div>
 
@@ -1688,7 +1729,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   type="button"
                   onClick={() => setNewFileOpen(false)}
                   disabled={isSubmitting}
-                  className="px-3 py-1.5 rounded-md hover:bg-white/10 text-xs text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
                 >
                   Annuler
                 </button>
@@ -1711,16 +1752,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-[#161926] border border-white/10 rounded-xl shadow-2xl p-5 text-zinc-200"
+            className="w-full max-w-sm bg-surface-elevated border border-border-light rounded-xl shadow-2xl p-5 text-fg-secondary"
           >
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+                <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-600 dark:text-amber-400">
                   <Pencil className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-white">Renommer l'élément</h3>
-                  <p className="text-[11px] text-zinc-400 truncate max-w-[220px]">
+                  <h3 className="text-sm font-semibold text-fg">Renommer l'élément</h3>
+                  <p className="text-[11px] text-fg-muted truncate max-w-[220px]">
                     Actuel : {renameTarget.name}
                   </p>
                 </div>
@@ -1728,14 +1769,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               <button
                 type="button"
                 onClick={() => setRenameTarget(null)}
-                className="p-1 rounded text-zinc-500 hover:text-white transition-colors"
+                className="p-1 rounded text-fg-subtle hover:text-fg transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {modalError && (
-              <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+              <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
                 <span>{modalError}</span>
               </div>
@@ -1743,7 +1784,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
             <form onSubmit={handleRenameSubmit}>
               <div className="mb-4">
-                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                <label className="block text-xs font-medium text-fg-muted mb-1.5">
                   Nouveau nom
                 </label>
                 <input
@@ -1754,7 +1795,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   spellCheck={false}
                   value={renameInput}
                   onChange={(e) => setRenameInput(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 font-mono"
+                  className="w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 font-mono"
                 />
               </div>
 
@@ -1763,7 +1804,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   type="button"
                   onClick={() => setRenameTarget(null)}
                   disabled={isSubmitting}
-                  className="px-3 py-1.5 rounded-md hover:bg-white/10 text-xs text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
                 >
                   Annuler
                 </button>
@@ -1786,49 +1827,49 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-[#161926] border border-red-500/30 rounded-xl shadow-2xl p-5 text-zinc-200"
+            className="w-full max-w-sm bg-surface-elevated border border-red-500/30 rounded-xl shadow-2xl p-5 text-fg-secondary"
           >
             <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 flex-shrink-0">
+              <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 dark:text-red-400 flex-shrink-0">
                 <Trash2 className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-white">Supprimer {deleteTarget.is_dir ? 'le dossier' : 'le fichier'} ?</h3>
-                <p className="text-xs text-zinc-400 truncate max-w-[220px] font-mono mt-0.5">
+                <h3 className="text-sm font-semibold text-fg">Supprimer {deleteTarget.is_dir ? 'le dossier' : 'le fichier'} ?</h3>
+                <p className="text-xs text-fg-muted truncate max-w-[220px] font-mono mt-0.5">
                   {deleteTarget.name}
                 </p>
               </div>
             </div>
 
             {deleteTarget.is_dir ? (
-              <div className="mb-4 bg-amber-500/10 border border-amber-500/20 p-3 rounded-lg text-xs space-y-1.5">
-                <div className="flex items-center gap-1.5 font-medium text-amber-300">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+              <div className="mb-4 bg-amber-500/10 border border-amber-500/25 dark:border-amber-500/20 p-3 rounded-lg text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-300">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
                   <span>Suppression récursive du dossier</span>
                 </div>
                 {deleteItemCount !== null && (
-                  <p className="text-[11px] text-zinc-300">
+                  <p className="text-[11px] text-fg-secondary">
                     {deleteItemCount === 0 ? (
-                      <span className="text-zinc-400">Le dossier est actuellement vide.</span>
+                      <span className="text-fg-muted">Le dossier est actuellement vide.</span>
                     ) : (
-                      <span className="text-amber-200">
-                        Ce dossier contient au moins <strong className="font-semibold text-white">{deleteItemCount}</strong> élément{deleteItemCount > 1 ? 's' : ''}.
+                      <span className="text-amber-700 dark:text-amber-200">
+                        Ce dossier contient au moins <strong className="font-semibold text-fg">{deleteItemCount}</strong> élément{deleteItemCount > 1 ? 's' : ''}.
                       </span>
                     )}
                   </p>
                 )}
-                <p className="text-zinc-400 text-[11px] leading-relaxed">
-                  Cette action est <span className="text-red-400 font-medium">définitive et irréversible</span>. Le dossier ainsi que tous les fichiers et sous-dossiers qu'il contient seront définitivement supprimés.
+                <p className="text-fg-muted text-[11px] leading-relaxed">
+                  Cette action est <span className="text-red-600 dark:text-red-400 font-medium">définitive et irréversible</span>. Le dossier ainsi que tous les fichiers et sous-dossiers qu'il contient seront définitivement supprimés.
                 </p>
               </div>
             ) : (
-              <p className="text-xs text-zinc-400 mb-4 bg-white/5 p-2.5 rounded-lg border border-white/5">
-                Cette action est <span className="text-red-400 font-medium">définitive et irréversible</span>. Le fichier sera effacé du serveur distant.
+              <p className="text-xs text-fg-muted mb-4 bg-fill-subtle p-2.5 rounded-lg border border-border-subtle">
+                Cette action est <span className="text-red-600 dark:text-red-400 font-medium">définitive et irréversible</span>. Le fichier sera effacé du serveur distant.
               </p>
             )}
 
             {modalError && (
-              <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+              <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
                 <span>{modalError}</span>
               </div>
@@ -1839,7 +1880,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 type="button"
                 onClick={() => setDeleteTarget(null)}
                 disabled={isSubmitting}
-                className="px-3 py-1.5 rounded-md hover:bg-white/10 text-xs text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+                className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
               >
                 Annuler
               </button>
@@ -1847,7 +1888,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 type="button"
                 onClick={handleDeleteSubmit}
                 disabled={isSubmitting}
-                className="px-3.5 py-1.5 rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-sm shadow-red-900/50"
+                className="px-3.5 py-1.5 rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-sm shadow-red-500/20 dark:shadow-red-900/50"
               >
                 {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>Supprimer définitivement</span>

@@ -575,6 +575,7 @@ mod tests {
         key_path: Option<&str>,
     ) -> ConnectionProfile {
         ConnectionProfile {
+            all_buckets: false,
             id: id.to_string(),
             name: id.to_string(),
             storage_type: storage_type.to_string(),

@@ -250,7 +250,7 @@ pub async fn test_s3_connection(
     match S3Provider::test_connection(config).await {
         Ok((_provider, logs)) => Ok(ConnectionTestResult {
             success: true,
-            message: "Connexion S3 établie avec succès ! Accès au bucket validé.".into(),
+            message: "Connexion S3 établie avec succès !".into(),
             logs,
         }),
         Err((err, logs)) => Ok(ConnectionTestResult {

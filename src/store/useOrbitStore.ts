@@ -1,6 +1,16 @@
 import { create } from 'zustand';
 import { ask } from '@tauri-apps/plugin-dialog';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ConnectionProfile, FileEntry, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult } from '../types';
+import {
+  ResolvedTheme,
+  ThemePreference,
+  applyThemeToDocument,
+  getSystemPrefersDark,
+  loadThemePreference,
+  resolveTheme,
+  saveThemePreference,
+} from '../lib/theme';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
@@ -15,6 +25,7 @@ import {
   saveSnooze,
 } from '../lib/updateSnooze';
 import { buildCopyName, buildNewFolderPath, joinChildPath, buildRenamePath, canOpenTerminal, parentPath, resolveTerminalTargetPath } from '../lib/pathUtils';
+import { storageNamespaceKey } from '../lib/s3Utils';
 import {
   findFileDirCollisions,
   folderDestination,
@@ -62,6 +73,8 @@ export interface ExplorerClipboard {
   pane: Pane;
   /** Remote session the entries belong to; null for the local filesystem. */
   profileId: string | null;
+  /** Namespace signature at copy time so mode/bucket changes invalidate stale paths. */
+  namespace: string | null;
   entries: Pick<FileEntry, 'name' | 'path' | 'is_dir'>[];
 }
 
@@ -142,6 +155,12 @@ interface OrbitState {
   toggleDualPane: () => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
+
+  // Theme
+  theme: ThemePreference;
+  resolvedTheme: ResolvedTheme;
+  setTheme: (theme: ThemePreference) => void;
+  syncSystemTheme: () => void;
 
   // Quick Look modal
   quickLookFile: FileEntry | null;
@@ -506,7 +525,34 @@ async function copyEntriesInto(
   }
 }
 
+const initialThemePreference = loadThemePreference();
+
+function syncNativeWindowTheme(theme: ThemePreference): void {
+  if (!isTauri()) return;
+  getCurrentWindow()
+    .setTheme(theme === 'system' ? null : theme)
+    .catch((err) => console.warn('Failed to update native window theme:', err));
+}
+
 export const useOrbitStore = create<OrbitState>((set, get) => ({
+  theme: initialThemePreference,
+  resolvedTheme: resolveTheme(initialThemePreference, getSystemPrefersDark()),
+  setTheme: (theme) => {
+    saveThemePreference(theme);
+    const resolved = resolveTheme(theme, getSystemPrefersDark());
+    applyThemeToDocument(resolved);
+    syncNativeWindowTheme(theme);
+    set({ theme, resolvedTheme: resolved });
+  },
+  syncSystemTheme: () => {
+    const preference = get().theme;
+    const resolved = resolveTheme(preference, getSystemPrefersDark());
+    applyThemeToDocument(resolved);
+    syncNativeWindowTheme(preference);
+    if (resolved !== get().resolvedTheme) {
+      set({ resolvedTheme: resolved });
+    }
+  },
   profiles: [],
   activeProfileId: '',
   isConnecting: false,
@@ -650,8 +696,12 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     }
 
+    const nextNamespace = storageNamespaceKey(profile);
     set((state) => ({
       profiles: state.profiles.map((p) => (p.id === profile.id ? profile : p)),
+      ...(state.clipboard?.profileId === profile.id && state.clipboard.namespace !== nextNamespace
+        ? { clipboard: null }
+        : {}),
     }));
 
     if (get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
@@ -752,7 +802,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         sessionInfo = await storageApi.connectS3({
           profile_id: profile.id,
           endpoint: profile.endpoint,
-          bucket: profile.bucket || '',
+          bucket: profile.allBuckets ? '' : profile.bucket || '',
+          allBuckets: Boolean(profile.allBuckets),
           region: profile.region,
           accessKey: profile.accessKey || '',
           secretKey: secretVal,
@@ -1142,18 +1193,24 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   clipboard: null,
   copyToClipboard: (pane, entries) => {
     if (entries.length === 0) return;
+    const { activeProfileId, profiles } = get();
+    const activeProfile = profiles.find((p) => p.id === activeProfileId);
     set({
       clipboard: {
         pane,
-        profileId: pane === 'remote' ? get().activeProfileId ?? null : null,
+        profileId: pane === 'remote' ? activeProfileId ?? null : null,
+        namespace: pane === 'remote' ? storageNamespaceKey(activeProfile) : null,
         entries: entries.map(({ name, path, is_dir }) => ({ name, path, is_dir })),
       },
     });
   },
   canPaste: (pane) => {
-    const { clipboard, activeProfileId } = get();
+    const { clipboard, activeProfileId, profiles } = get();
     if (!clipboard || clipboard.pane !== pane) return false;
-    return pane === 'local' || clipboard.profileId === (activeProfileId ?? null);
+    if (pane === 'local') return true;
+    if (clipboard.profileId !== (activeProfileId ?? null)) return false;
+    const activeProfile = profiles.find((p) => p.id === activeProfileId);
+    return clipboard.namespace === storageNamespaceKey(activeProfile);
   },
   pasteClipboard: async (pane, destDir) => {
     const { clipboard, canPaste, currentPath, localPath } = get();

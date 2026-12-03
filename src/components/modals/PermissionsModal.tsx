@@ -67,18 +67,18 @@ const ComboboxSelect: React.FC<ComboboxSelectProps> = ({
           autoComplete="off"
           list={`${id}-datalist`}
           placeholder={placeholder}
-          className="w-full pl-3 pr-8 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
+          className="w-full pl-3 pr-8 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg placeholder-fg-subtle font-mono focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
         />
         <button
           type="button"
           tabIndex={-1}
           disabled={disabled}
           onClick={() => setIsOpen(!isOpen)}
-          className="absolute right-1.5 p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+          className="absolute right-1.5 p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
           title="Afficher les suggestions"
         >
           <ChevronDown
-            className={`w-3.5 h-3.5 transition-transform ${isOpen ? 'rotate-180 text-white' : ''}`}
+            className={`w-3.5 h-3.5 transition-transform ${isOpen ? 'rotate-180 text-fg' : ''}`}
           />
         </button>
       </div>
@@ -90,7 +90,7 @@ const ComboboxSelect: React.FC<ComboboxSelectProps> = ({
       </datalist>
 
       {isOpen && filteredOptions.length > 0 && (
-        <ul className="absolute z-50 mt-1 w-full max-h-40 overflow-y-auto rounded-lg bg-[#141722]/95 backdrop-blur-xl border border-white/10 shadow-2xl py-1 text-xs select-none">
+        <ul className="absolute z-50 mt-1 w-full max-h-40 overflow-y-auto rounded-lg bg-surface-elevated/95 backdrop-blur-xl border border-border-light shadow-2xl py-1 text-xs select-none">
           {filteredOptions.map((opt) => (
             <li
               key={opt}
@@ -100,12 +100,12 @@ const ComboboxSelect: React.FC<ComboboxSelectProps> = ({
               }}
               className={`px-3 py-1.5 flex items-center justify-between font-mono cursor-pointer transition-colors ${
                 opt === value
-                  ? 'bg-indigo-600/20 text-indigo-300 font-semibold'
-                  : 'text-zinc-300 hover:bg-white/10 hover:text-white'
+                  ? 'bg-indigo-600/15 dark:bg-indigo-600/20 text-indigo-700 dark:text-indigo-300 font-semibold'
+                  : 'text-fg-secondary hover:bg-fill-hover hover:text-fg'
               }`}
             >
               <span>{opt}</span>
-              {opt === value && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+              {opt === value && <Check className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />}
             </li>
           ))}
         </ul>
@@ -334,19 +334,19 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
         aria-labelledby="permissions-modal-title"
         onKeyDown={handleModalKeyDown}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-[#161926] border border-white/10 rounded-xl shadow-2xl overflow-hidden flex flex-col text-zinc-200"
+        className="w-full max-w-md bg-surface-elevated border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col text-fg-secondary"
       >
         {/* Header */}
         <div className="h-14 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 flex-shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-500 dark:text-indigo-400 flex-shrink-0">
               <KeyRound className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 id="permissions-modal-title" className="text-sm font-semibold text-white truncate">
+              <h3 id="permissions-modal-title" className="text-sm font-semibold text-fg truncate">
                 Permissions et droits
               </h3>
-              <p className="text-[11px] text-zinc-400 truncate max-w-[280px]">
+              <p className="text-[11px] text-fg-muted truncate max-w-[280px]">
                 {file.name}
               </p>
             </div>
@@ -357,7 +357,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Fermer la boîte de dialogue"
-            className="p-1.5 rounded-md hover:bg-white/10 text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+            className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
@@ -366,47 +366,47 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           {submitError && (
-            <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+            <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 flex-shrink-0" />
               <span>{submitError}</span>
             </div>
           )}
 
           {/* Item Meta Bar */}
-          <div className="flex items-center justify-between p-2.5 rounded-lg bg-white/5 border border-white/5 text-xs">
+          <div className="flex items-center justify-between p-2.5 rounded-lg bg-fill-subtle border border-border-subtle text-xs">
             <div className="flex items-center gap-2 min-w-0">
               {file.is_dir ? (
-                <Folder className="w-4 h-4 text-indigo-400 flex-shrink-0" />
+                <Folder className="w-4 h-4 text-indigo-500 dark:text-indigo-400 flex-shrink-0" />
               ) : (
-                <FileText className="w-4 h-4 text-zinc-400 flex-shrink-0" />
+                <FileText className="w-4 h-4 text-fg-muted flex-shrink-0" />
               )}
-              <span className="font-medium text-white truncate max-w-[200px]" title={file.path}>
+              <span className="font-medium text-fg truncate max-w-[200px]" title={file.path}>
                 {file.name}
               </span>
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-zinc-400 font-mono">
+            <div className="flex items-center gap-2 text-[11px] text-fg-muted font-mono">
               {file.owner && <span>u: {file.owner}</span>}
               {file.group && <span>g: {file.group}</span>}
             </div>
           </div>
 
           {/* Matrix Checkboxes */}
-          <div className="border border-white/10 rounded-lg overflow-hidden bg-black/20">
+          <div className="border border-border-light rounded-lg overflow-hidden bg-surface-inset/70 dark:bg-black/20">
             <table className="w-full text-xs text-left">
               <thead>
-                <tr className="border-b border-white/10 bg-white/5 text-zinc-400 text-[11px]">
+                <tr className="border-b border-border-light bg-fill-subtle text-fg-muted text-[11px]">
                   <th className="py-2 px-3 font-medium">Classe</th>
                   <th className="py-2 px-3 text-center font-medium">Lecture (r)</th>
                   <th className="py-2 px-3 text-center font-medium">Écriture (w)</th>
                   <th className="py-2 px-3 text-center font-medium">Exécution (x)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5">
+              <tbody className="divide-y divide-border-subtle">
                 {/* Propriétaire */}
                 <tr>
-                  <td className="py-2 px-3 font-medium text-zinc-300">
+                  <td className="py-2 px-3 font-medium text-fg-secondary">
                     Propriétaire
-                    <span className="text-[10px] text-zinc-500 block font-mono">user</span>
+                    <span className="text-[10px] text-fg-subtle block font-mono">user</span>
                   </td>
                   <td className="py-2 px-3 text-center">
                     <input
@@ -414,7 +414,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       checked={matrix.user.read}
                       onChange={() => handleCheckboxChange('user', 'read')}
                       aria-label="Propriétaire: Lecture"
-                      className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -423,7 +423,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       checked={matrix.user.write}
                       onChange={() => handleCheckboxChange('user', 'write')}
                       aria-label="Propriétaire: Écriture"
-                      className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -432,16 +432,16 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       checked={matrix.user.execute}
                       onChange={() => handleCheckboxChange('user', 'execute')}
                       aria-label="Propriétaire: Exécution"
-                      className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                 </tr>
 
                 {/* Groupe */}
                 <tr>
-                  <td className="py-2 px-3 font-medium text-zinc-300">
+                  <td className="py-2 px-3 font-medium text-fg-secondary">
                     Groupe
-                    <span className="text-[10px] text-zinc-500 block font-mono">group</span>
+                    <span className="text-[10px] text-fg-subtle block font-mono">group</span>
                   </td>
                   <td className="py-2 px-3 text-center">
                     <input
@@ -449,7 +449,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       checked={matrix.group.read}
                       onChange={() => handleCheckboxChange('group', 'read')}
                       aria-label="Groupe: Lecture"
-                      className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -458,7 +458,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       checked={matrix.group.write}
                       onChange={() => handleCheckboxChange('group', 'write')}
                       aria-label="Groupe: Écriture"
-                      className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -467,16 +467,16 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       checked={matrix.group.execute}
                       onChange={() => handleCheckboxChange('group', 'execute')}
                       aria-label="Groupe: Exécution"
-                      className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                 </tr>
 
                 {/* Autres / Public */}
                 <tr>
-                  <td className="py-2 px-3 font-medium text-zinc-300">
+                  <td className="py-2 px-3 font-medium text-fg-secondary">
                     Autres
-                    <span className="text-[10px] text-zinc-500 block font-mono">others</span>
+                    <span className="text-[10px] text-fg-subtle block font-mono">others</span>
                   </td>
                   <td className="py-2 px-3 text-center">
                     <input
@@ -484,7 +484,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       checked={matrix.others.read}
                       onChange={() => handleCheckboxChange('others', 'read')}
                       aria-label="Autres: Lecture"
-                      className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -493,7 +493,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       checked={matrix.others.write}
                       onChange={() => handleCheckboxChange('others', 'write')}
                       aria-label="Autres: Écriture"
-                      className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -502,7 +502,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       checked={matrix.others.execute}
                       onChange={() => handleCheckboxChange('others', 'execute')}
                       aria-label="Autres: Exécution"
-                      className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
+                      className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                 </tr>
@@ -513,7 +513,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
           {/* Octal & Symbolic values */}
           <div className="grid grid-cols-2 gap-3 items-center">
             <div>
-              <label htmlFor="octal-permissions-input" className="block text-[11px] font-medium text-zinc-400 mb-1">
+              <label htmlFor="octal-permissions-input" className="block text-[11px] font-medium text-fg-muted mb-1">
                 Valeur octale
               </label>
               <input
@@ -525,23 +525,23 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                className={`w-full px-3 py-1.5 rounded-lg bg-surface-muted border text-xs text-white font-mono focus:outline-none transition-colors ${
+                className={`w-full px-3 py-1.5 rounded-lg bg-surface-muted border text-xs text-fg font-mono focus:outline-none transition-colors ${
                   octalError
                     ? 'border-red-500 focus:border-red-500'
-                    : 'border-white/10 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500'
+                    : 'border-border-light focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500'
                 }`}
                 placeholder="0755"
               />
               {octalError && (
-                <span className="text-[10px] text-red-400 mt-0.5 block">Format invalide (ex: 0755, 644)</span>
+                <span className="text-[10px] text-red-600 dark:text-red-400 mt-0.5 block">Format invalide (ex: 0755, 644)</span>
               )}
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+              <label className="block text-[11px] font-medium text-fg-muted mb-1">
                 Notation symbolique
               </label>
-              <div className="px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs font-mono text-zinc-300 select-all">
+              <div className="px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs font-mono text-fg-secondary select-all">
                 {symbolic}
               </div>
             </div>
@@ -550,7 +550,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
           {/* Owner & Group Editable Comboboxes */}
           <div className="grid grid-cols-2 gap-3 items-start">
             <div>
-              <label htmlFor="owner-combobox" className="block text-[11px] font-medium text-zinc-400 mb-1">
+              <label htmlFor="owner-combobox" className="block text-[11px] font-medium text-fg-muted mb-1">
                 propriétaire (UID ou nom)
               </label>
               <ComboboxSelect
@@ -564,7 +564,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
             </div>
 
             <div>
-              <label htmlFor="group-combobox" className="block text-[11px] font-medium text-zinc-400 mb-1">
+              <label htmlFor="group-combobox" className="block text-[11px] font-medium text-fg-muted mb-1">
                 groupe (GID ou nom)
               </label>
               <ComboboxSelect
@@ -581,18 +581,18 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
           {/* Recursive Option for Directories */}
           {file.is_dir && (
             <div className="pt-1">
-              <label className="flex items-start gap-2 p-2 rounded-lg bg-white/5 border border-white/5 cursor-pointer hover:bg-white/[0.07] transition-colors">
+              <label className="flex items-start gap-2 p-2 rounded-lg bg-fill-subtle border border-border-subtle cursor-pointer hover:bg-fill-hover transition-colors">
                 <input
                   type="checkbox"
                   checked={recursive}
                   onChange={(e) => setRecursive(e.target.checked)}
-                  className="rounded border-zinc-700 bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer mt-0.5"
+                  className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer mt-0.5"
                 />
                 <div className="text-xs">
-                  <span className="font-medium text-white block">
+                  <span className="font-medium text-fg block">
                     Appliquer récursivement
                   </span>
-                  <span className="text-[11px] text-zinc-400 block mt-0.5">
+                  <span className="text-[11px] text-fg-muted block mt-0.5">
                     Modifie également les permissions et propriétaires des sous-dossiers et fichiers contenus.
                   </span>
                 </div>
@@ -601,12 +601,12 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
           )}
 
           {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-subtle">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-3 py-1.5 rounded-md hover:bg-white/10 text-xs text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+              className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
             >
               Annuler
             </button>

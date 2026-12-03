@@ -8,6 +8,7 @@ import {
   sanitizeImportedProfile,
   parseAndValidateProfilesJson,
 } from './profileImport.ts';
+import { sanitizeProfileForExport } from './profileExport.ts';
 import type { ConnectionProfile } from '../types/index.ts';
 
 describe('profileImport security & validation', () => {
@@ -255,5 +256,34 @@ describe('profileImport security & validation', () => {
     assert.equal(target.bastion?.profileId, undefined);
     assert.equal(target.bastion?.enabled, false);
     assert.ok(warnings.some((w) => w.includes('ambiguë')));
+  });
+
+  it('round-trips the S3 all-buckets mode and only accepts a strict boolean', () => {
+    const exported = sanitizeProfileForExport({
+      id: 'all-s3',
+      name: 'Compte complet',
+      type: 's3',
+      region: 'eu-west-3',
+      accessKey: 'AKID',
+      allBuckets: true,
+      isFavorite: false,
+      status: 'connected',
+    });
+    assert.equal(exported.allBuckets, true);
+    assert.equal(exported.bucket, undefined);
+
+    const imported = sanitizeImportedProfile({ ...exported, bucket: 'ignored' }, new Set());
+    assert.ok(imported?.profile);
+    assert.equal(imported.profile.allBuckets, true);
+    assert.equal(imported.profile.bucket, undefined);
+
+    const pinned = sanitizeImportedProfile(
+      { id: 'one', name: 'Un bucket', type: 's3', bucket: 'media', allBuckets: 'yes' },
+      new Set(),
+    );
+    assert.ok(pinned?.profile);
+    assert.equal(pinned.profile.allBuckets, undefined);
+    assert.equal(pinned.profile.bucket, 'media');
+    assert.equal(sanitizeProfileForExport(pinned.profile).allBuckets, undefined);
   });
 });
