@@ -35,7 +35,18 @@ export function App() {
     applyLocalEditStatus,
     applyLocalEditClosed,
     confirmCloseLocalEdits,
+    syncSystemTheme,
   } = useOrbitStore();
+
+  // Keep resolved theme & native window appearance synced with OS preference changes
+  useEffect(() => {
+    syncSystemTheme();
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => syncSystemTheme();
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, [syncSystemTheme]);
 
   // Local edit sessions: initial state, then backend events.
   useEffect(() => {
@@ -211,7 +222,7 @@ export function App() {
   }, [toggleDualPane, toggleQuickLook, quickLookFile, setQuickLookFile]);
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-zinc-200 select-none antialiased">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-fg-secondary select-none antialiased">
       {/* Windows custom titlebar (hidden on macOS) */}
       <WindowsTitlebar />
 

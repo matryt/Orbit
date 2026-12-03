@@ -31,18 +31,18 @@ export const ExportProfilesModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-lg bg-surface border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-lg bg-surface-elevated border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-white">Exporter les Profils</h2>
-            <span className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full font-medium">
+            <h2 className="text-sm font-semibold text-fg">Exporter les Profils</h2>
+            <span className="flex items-center gap-1 text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 dark:border-emerald-500/20 px-2 py-0.5 rounded-full font-medium">
               <Shield className="w-3 h-3" /> Sans secrets
             </span>
           </div>
           <button
             onClick={() => setExportModalOpen(false)}
-            className="p-1.5 rounded-md hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+            className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -50,11 +50,11 @@ export const ExportProfilesModal: React.FC = () => {
 
         {/* Content */}
         <div className="p-4 space-y-3 overflow-y-auto flex-1">
-          <p className="text-xs text-zinc-400">
+          <p className="text-xs text-fg-muted">
             Ce fichier JSON contient les métadonnées de vos favoris serveurs. Conformément à la spécification, les clés secrètes et mots de passe sont exclus pour permettre un partage sécurisé.
           </p>
           <div className="relative">
-            <pre className="max-h-64 overflow-auto p-3 rounded-lg bg-black/50 border border-border-subtle text-[11px] font-mono text-zinc-300 leading-relaxed select-text">
+            <pre className="max-h-64 overflow-auto p-3 rounded-lg bg-surface-inset border border-border-subtle text-[11px] font-mono text-fg-secondary leading-relaxed select-text">
               <code>{jsonString}</code>
             </pre>
           </div>
@@ -64,9 +64,9 @@ export const ExportProfilesModal: React.FC = () => {
         <div className="p-4 border-t border-border-subtle bg-surface-muted/40 flex items-center justify-end gap-2 flex-shrink-0">
           <button
             onClick={handleCopy}
-            className="px-3 py-1.5 rounded-md text-xs font-medium bg-white/5 hover:bg-white/10 text-zinc-200 border border-border-subtle transition-all flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-md text-xs font-medium bg-fill-subtle hover:bg-fill-hover text-fg-secondary border border-border-subtle transition-all flex items-center gap-1.5"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copied ? 'Copié !' : 'Copier JSON'}</span>
           </button>
           <button

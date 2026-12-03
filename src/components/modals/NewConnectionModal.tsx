@@ -677,15 +677,15 @@ export const NewConnectionModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-lg bg-surface border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-lg bg-surface-elevated border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
-          <h2 className="text-sm font-semibold text-white">
+          <h2 className="text-sm font-semibold text-fg">
             {editingProfile ? 'Modifier la connexion' : 'Nouvelle connexion'}
           </h2>
           <button
             onClick={handleClose}
-            className="p-1.5 rounded-md hover:bg-white/10 text-zinc-400 hover:text-white transition-colors"
+            className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -702,11 +702,11 @@ export const NewConnectionModal: React.FC = () => {
                 setTestResult(null);
               }}
               className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${type === 'sftp'
-                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30 shadow-sm'
-                  : 'text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent'
+                  ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30 shadow-sm'
+                  : 'text-fg-muted hover:text-fg hover:bg-fill-subtle border border-transparent'
                 }`}
             >
-              <Server className={`w-4 h-4 ${type === 'sftp' ? 'text-sky-400' : 'text-zinc-400'}`} />
+              <Server className={`w-4 h-4 ${type === 'sftp' ? 'text-sky-600 dark:text-sky-400' : 'text-fg-muted'}`} />
               <span>SFTP (SSH)</span>
             </button>
             <button
@@ -716,18 +716,18 @@ export const NewConnectionModal: React.FC = () => {
                 setTestResult(null);
               }}
               className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${type === 's3'
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow-sm'
-                  : 'text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent'
+                  ? 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/35 dark:border-amber-500/30 shadow-sm'
+                  : 'text-fg-muted hover:text-fg hover:bg-fill-subtle border border-transparent'
                 }`}
             >
-              <Cloud className={`w-4 h-4 ${type === 's3' ? 'text-amber-400' : 'text-zinc-400'}`} />
+              <Cloud className={`w-4 h-4 ${type === 's3' ? 'text-amber-600 dark:text-amber-400' : 'text-fg-muted'}`} />
               <span>Amazon S3 / R2 / MinIO</span>
             </button>
           </div>
 
           {/* Profile Name */}
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+            <label className="block text-xs font-medium text-fg-secondary mb-1.5">
               Nom de la connexion
             </label>
             <input
@@ -739,14 +739,14 @@ export const NewConnectionModal: React.FC = () => {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="ex: Serveur Production, VPS Debian..."
-              className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500/50"
+              className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50"
             />
           </div>
 
           {type === 's3' ? (
             <>
               <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                   Endpoint URL (Optionnel pour AWS standard)
                 </label>
                 <input
@@ -757,13 +757,13 @@ export const NewConnectionModal: React.FC = () => {
                   value={endpoint}
                   onChange={(e) => setEndpoint(e.target.value)}
                   placeholder="https://<account_id>.r2.cloudflarestorage.com"
-                  className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500/50 font-mono"
+                  className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
                 />
                 {endpoint.trim().startsWith('http://') &&
                   !endpoint.includes('localhost') &&
                   !endpoint.includes('127.0.0.1') &&
                   !endpoint.includes('::1') && (
-                    <p className="mt-1 text-[11px] text-amber-400">
+                    <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
                       ⚠️ Attention : cet endpoint utilise HTTP non chiffré. Vos identifiants et données transiteront en clair.
                     </p>
                   )}
@@ -771,11 +771,11 @@ export const NewConnectionModal: React.FC = () => {
 
               <div className="flex items-start justify-between gap-3 rounded-md border border-border-subtle bg-surface-muted/50 px-3 py-2">
                 <div className="flex-1">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
-                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-fg-secondary">
+                    <Layers className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                     <span id="all-buckets-label">Tous les buckets</span>
                   </div>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                  <p className="text-[11px] text-fg-subtle mt-0.5">
                     Affiche à la racine tous les buckets accessibles avec ces identifiants (droit <code className="font-mono">s3:ListAllMyBuckets</code> requis).
                   </p>
                 </div>
@@ -788,7 +788,7 @@ export const NewConnectionModal: React.FC = () => {
                     setAllBuckets((v) => !v);
                     setTestResult(null);
                   }}
-                  className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${allBuckets ? 'bg-indigo-600' : 'bg-zinc-700'}`}
+                  className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${allBuckets ? 'bg-indigo-600' : 'bg-zinc-300 dark:bg-zinc-700'}`}
                 >
                   <span
                     className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${allBuckets ? 'translate-x-4' : 'translate-x-0.5'}`}
@@ -798,7 +798,7 @@ export const NewConnectionModal: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                     Bucket Name
                   </label>
                   <input
@@ -810,11 +810,11 @@ export const NewConnectionModal: React.FC = () => {
                     onChange={(e) => setBucket(e.target.value)}
                     disabled={allBuckets}
                     placeholder={allBuckets ? 'Tous les buckets' : 'my-bucket'}
-                    className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500/50 font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                     Région
                   </label>
                   <input
@@ -825,13 +825,13 @@ export const NewConnectionModal: React.FC = () => {
                     value={region}
                     onChange={(e) => setRegion(e.target.value)}
                     placeholder="auto / eu-west-3"
-                    className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500/50 font-mono"
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                   Access Key ID
                 </label>
                 <input
@@ -842,17 +842,17 @@ export const NewConnectionModal: React.FC = () => {
                   value={accessKey}
                   onChange={(e) => setAccessKey(e.target.value)}
                   placeholder="AKIAIOSFODNN7EXAMPLE"
-                  className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500/50 font-mono"
+                  className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
                 />
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-zinc-300">
+                  <label className="text-xs font-medium text-fg-secondary">
                     Secret Access Key
                   </label>
-                  <span className="text-[10px] text-zinc-500 flex items-center gap-1">
-                    <Lock className="w-3 h-3 text-emerald-400" /> Trousseau OS
+                  <span className="text-[10px] text-fg-subtle flex items-center gap-1">
+                    <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Trousseau OS
                   </span>
                 </div>
                 <input
@@ -863,7 +863,7 @@ export const NewConnectionModal: React.FC = () => {
                   value={secretKey}
                   onChange={(e) => setSecretKey(e.target.value)}
                   placeholder="••••••••••••••••••••••••••••••"
-                  className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500/50 font-mono"
+                  className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
                 />
               </div>
             </>
@@ -872,7 +872,7 @@ export const NewConnectionModal: React.FC = () => {
               {/* Host & Port */}
               <div className="grid grid-cols-4 gap-3">
                 <div className="col-span-3">
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                     Hôte ou adresse IP
                   </label>
                   <input
@@ -887,11 +887,11 @@ export const NewConnectionModal: React.FC = () => {
                       setTestResult(null);
                     }}
                     placeholder="192.168.1.100 ou ssh.mondomaine.com"
-                    className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                     Port
                   </label>
                   <input
@@ -909,14 +909,14 @@ export const NewConnectionModal: React.FC = () => {
                         e.preventDefault();
                       }
                     }}
-                    className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                   />
                 </div>
               </div>
 
               {/* Username */}
               <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                   Nom d'utilisateur
                 </label>
                 <input
@@ -931,13 +931,13 @@ export const NewConnectionModal: React.FC = () => {
                     setTestResult(null);
                   }}
                   placeholder="root / ubuntu / deploy"
-                  className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
+                  className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                 />
               </div>
 
               {/* SFTP Authentication Type Switcher */}
               <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                   Méthode d'authentification
                 </label>
                 <div className="grid grid-cols-3 gap-2 p-1 bg-surface-muted/80 rounded-lg border border-border-subtle">
@@ -948,8 +948,8 @@ export const NewConnectionModal: React.FC = () => {
                       setTestResult(null);
                     }}
                     className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${authType === 'key'
-                        ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30'
+                        : 'text-fg-muted hover:text-fg'
                       }`}
                   >
                     <Key className="w-3.5 h-3.5" />
@@ -962,8 +962,8 @@ export const NewConnectionModal: React.FC = () => {
                       setTestResult(null);
                     }}
                     className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${authType === 'password'
-                        ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30'
+                        : 'text-fg-muted hover:text-fg'
                       }`}
                   >
                     <Lock className="w-3.5 h-3.5" />
@@ -976,8 +976,8 @@ export const NewConnectionModal: React.FC = () => {
                       setTestResult(null);
                     }}
                     className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${authType === 'agent'
-                        ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30'
+                        : 'text-fg-muted hover:text-fg'
                       }`}
                     title="ssh-agent, 1Password, Secretive…"
                   >
@@ -989,7 +989,7 @@ export const NewConnectionModal: React.FC = () => {
 
               {authType === 'agent' ? (
                 <>
-                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  <p className="text-[11px] text-fg-muted leading-relaxed">
                     Les clés restent dans l'agent (ssh-agent, 1Password, Secretive…) : Orbit ne stocke aucun secret.
                     Détection automatique via <span className="font-mono">SSH_AUTH_SOCK</span>, puis les emplacements
                     connus de 1Password et Secretive.
@@ -997,7 +997,7 @@ export const NewConnectionModal: React.FC = () => {
 
                   {/* Optional public key restricting the agent identity */}
                   <div>
-                    <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                    <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                       Clé à utiliser dans l'agent (optionnel)
                     </label>
                     <div className="flex items-center gap-2">
@@ -1012,19 +1012,19 @@ export const NewConnectionModal: React.FC = () => {
                           setTestResult(null);
                         }}
                         placeholder="~/.ssh/id_ed25519.pub — toutes les clés de l'agent si vide"
-                        className="flex-1 bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
+                        className="flex-1 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                       />
                       <button
                         type="button"
                         onClick={handleBrowseAgentKey}
-                        className="px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/10 text-xs font-medium text-zinc-200 border border-border-subtle transition-colors flex items-center gap-1.5 flex-shrink-0"
+                        className="px-3 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover text-xs font-medium text-fg-secondary border border-border-subtle transition-colors flex items-center gap-1.5 flex-shrink-0"
                         title="Ouvrir le sélecteur de fichier natif"
                       >
-                        <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
+                        <FolderOpen className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                         <span>Parcourir...</span>
                       </button>
                     </div>
-                    <p className="mt-1 text-[10px] text-zinc-500">
+                    <p className="mt-1 text-[10px] text-fg-subtle">
                       Fichier .pub ou chemin de la clé privée : sert seulement à choisir l'identité, la clé privée
                       n'est jamais lue. Recommandé si l'agent contient beaucoup de clés (« Too many authentication
                       failures »).
@@ -1033,7 +1033,7 @@ export const NewConnectionModal: React.FC = () => {
 
                   {/* Optional agent socket override */}
                   <div>
-                    <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                    <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                       Socket de l'agent (optionnel)
                     </label>
                     <input
@@ -1047,7 +1047,7 @@ export const NewConnectionModal: React.FC = () => {
                         setTestResult(null);
                       }}
                       placeholder="Automatique"
-                      className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
+                      className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                     />
                   </div>
                 </>
@@ -1056,10 +1056,10 @@ export const NewConnectionModal: React.FC = () => {
                   {/* SSH Key File Picker */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-medium text-zinc-300">
+                      <label className="text-xs font-medium text-fg-secondary">
                         Fichier de clé privée
                       </label>
-                      <div className="flex items-center gap-1 text-[10px] text-zinc-500">
+                      <div className="flex items-center gap-1 text-[10px] text-fg-subtle">
                         <span>Presets :</span>
                         <button
                           type="button"
@@ -1067,7 +1067,7 @@ export const NewConnectionModal: React.FC = () => {
                             setKeyPath('~/.ssh/id_ed25519');
                             setTestResult(null);
                           }}
-                          className="hover:text-sky-400 underline font-mono"
+                          className="hover:text-sky-600 dark:hover:text-sky-400 underline font-mono"
                         >
                           id_ed25519
                         </button>
@@ -1078,7 +1078,7 @@ export const NewConnectionModal: React.FC = () => {
                             setKeyPath('~/.ssh/id_rsa');
                             setTestResult(null);
                           }}
-                          className="hover:text-sky-400 underline font-mono"
+                          className="hover:text-sky-600 dark:hover:text-sky-400 underline font-mono"
                         >
                           id_rsa
                         </button>
@@ -1098,15 +1098,15 @@ export const NewConnectionModal: React.FC = () => {
                           setTestResult(null);
                         }}
                         placeholder="~/.ssh/id_ed25519 ou /chemin/vers/cle.pem"
-                        className="flex-1 bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
+                        className="flex-1 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                       />
                       <button
                         type="button"
                         onClick={handleBrowseKey}
-                        className="px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/10 text-xs font-medium text-zinc-200 border border-border-subtle transition-colors flex items-center gap-1.5 flex-shrink-0"
+                        className="px-3 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover text-xs font-medium text-fg-secondary border border-border-subtle transition-colors flex items-center gap-1.5 flex-shrink-0"
                         title="Ouvrir le sélecteur de fichier natif"
                       >
-                        <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
+                        <FolderOpen className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                         <span>Parcourir...</span>
                       </button>
                     </div>
@@ -1115,11 +1115,11 @@ export const NewConnectionModal: React.FC = () => {
                   {/* Key Passphrase */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-medium text-zinc-300">
+                      <label className="text-xs font-medium text-fg-secondary">
                         Passphrase de la clé (si chiffrée)
                       </label>
-                      <span className="text-[10px] text-zinc-500 flex items-center gap-1">
-                        <Lock className="w-3 h-3 text-emerald-400" /> Trousseau OS
+                      <span className="text-[10px] text-fg-subtle flex items-center gap-1">
+                        <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Trousseau OS
                       </span>
                     </div>
                     <input
@@ -1133,7 +1133,7 @@ export const NewConnectionModal: React.FC = () => {
                         setTestResult(null);
                       }}
                       placeholder="Laisser vide si la clé n'a pas de passphrase"
-                      className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
+                      className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                     />
                   </div>
                 </>
@@ -1141,11 +1141,11 @@ export const NewConnectionModal: React.FC = () => {
                 /* Password Auth */
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-medium text-zinc-300">
+                    <label className="text-xs font-medium text-fg-secondary">
                       Mot de passe du compte
                     </label>
-                    <span className="text-[10px] text-zinc-500 flex items-center gap-1">
-                      <Lock className="w-3 h-3 text-emerald-400" /> Trousseau OS
+                    <span className="text-[10px] text-fg-subtle flex items-center gap-1">
+                      <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Trousseau OS
                     </span>
                   </div>
                   <div className="relative flex items-center">
@@ -1161,12 +1161,12 @@ export const NewConnectionModal: React.FC = () => {
                         setTestResult(null);
                       }}
                       placeholder="••••••••••••••••••••••••••••••"
-                      className="w-full bg-surface-muted border border-border-subtle rounded-md pl-3 pr-9 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500/50 font-mono"
+                      className="w-full bg-surface-muted border border-border-light rounded-md pl-3 pr-9 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-2.5 text-zinc-400 hover:text-white transition-colors"
+                      className="absolute right-2.5 text-fg-muted hover:text-fg transition-colors"
                       title={showPassword ? 'Masquer' : 'Afficher'}
                     >
                       {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -1176,7 +1176,7 @@ export const NewConnectionModal: React.FC = () => {
               )}
 
               {/* Sudo / Root privileges toggle */}
-              <div className="pt-2 border-t border-white/5">
+              <div className="pt-2 border-t border-border-subtle">
                 <label className="flex items-start gap-2.5 cursor-pointer group">
                   <input
                     type="checkbox"
@@ -1185,14 +1185,14 @@ export const NewConnectionModal: React.FC = () => {
                       setUseSudo(e.target.checked);
                       setTestResult(null);
                     }}
-                    className="w-4 h-4 mt-0.5 rounded border-border-subtle bg-surface-muted text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                    className="w-4 h-4 mt-0.5 rounded border-border-light bg-surface-muted text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
                   />
                   <div className="flex-1">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-300 group-hover:text-white transition-colors">
-                      <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-fg-secondary group-hover:text-fg transition-colors">
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
                       <span>Mode Superutilisateur (Sudo / Root)</span>
                     </div>
-                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                    <p className="text-[11px] text-fg-subtle mt-0.5">
                       Lance le serveur SFTP avec sudo pour accéder aux dossiers système protégés (nécessite les privilèges sudo).
                     </p>
                   </div>
@@ -1200,22 +1200,22 @@ export const NewConnectionModal: React.FC = () => {
               </div>
 
               {/* Réseau, Bastion & Proxy Accordion */}
-              <div className="pt-2 border-t border-white/5 space-y-3">
+              <div className="pt-2 border-t border-border-subtle space-y-3">
                 <button
                   type="button"
                   onClick={() => setShowNetworkSettings(!showNetworkSettings)}
-                  className="w-full flex items-center justify-between text-xs font-medium text-zinc-300 hover:text-white transition-colors py-1 group"
+                  className="w-full flex items-center justify-between text-xs font-medium text-fg-secondary hover:text-fg transition-colors py-1 group"
                 >
                   <div className="flex items-center gap-2">
-                    <Globe className="w-3.5 h-3.5 text-indigo-400" />
+                    <Globe className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                     <span>Réseau & Passerelle (Bastion SSH / Proxy)</span>
                     {(bastionEnabled || proxyEnabled) && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-mono">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 font-mono">
                         {[bastionEnabled && 'Bastion', proxyEnabled && `Proxy ${proxyType.toUpperCase()}`].filter(Boolean).join(' + ')}
                       </span>
                     )}
                   </div>
-                  {showNetworkSettings ? <ChevronUp className="w-3.5 h-3.5 text-zinc-400 group-hover:text-white" /> : <ChevronDown className="w-3.5 h-3.5 text-zinc-400 group-hover:text-white" />}
+                  {showNetworkSettings ? <ChevronUp className="w-3.5 h-3.5 text-fg-muted group-hover:text-fg" /> : <ChevronDown className="w-3.5 h-3.5 text-fg-muted group-hover:text-fg" />}
                 </button>
 
                 {showNetworkSettings && (
@@ -1234,10 +1234,10 @@ export const NewConnectionModal: React.FC = () => {
                             }
                             setTestResult(null);
                           }}
-                          className="w-4 h-4 rounded border-border-subtle bg-surface-muted text-sky-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                          className="w-4 h-4 rounded border-border-light bg-surface-muted text-sky-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
                         />
-                        <span className="font-semibold text-white flex items-center gap-1.5">
-                          <Network className="w-3.5 h-3.5 text-sky-400" />
+                        <span className="font-semibold text-fg flex items-center gap-1.5">
+                          <Network className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                           Passer par un Bastion SSH (Jump Host / ProxyJump)
                         </span>
                       </label>
@@ -1246,7 +1246,7 @@ export const NewConnectionModal: React.FC = () => {
                         <div className="pl-6 space-y-3 border-l-2 border-sky-500/30 pt-1">
                           {otherSftpProfiles.length > 0 && (
                             <div className="flex items-center gap-4 text-[11px] mb-2">
-                              <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
+                              <label className="flex items-center gap-1.5 cursor-pointer text-fg-secondary">
                                 <input
                                   type="radio"
                                   name="bastionMode"
@@ -1262,7 +1262,7 @@ export const NewConnectionModal: React.FC = () => {
                                 />
                                 <span>Utiliser un profil SFTP existant</span>
                               </label>
-                              <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
+                              <label className="flex items-center gap-1.5 cursor-pointer text-fg-secondary">
                                 <input
                                   type="radio"
                                   name="bastionMode"
@@ -1280,7 +1280,7 @@ export const NewConnectionModal: React.FC = () => {
 
                           {bastionMode === 'profile' && otherSftpProfiles.length > 0 ? (
                             <div>
-                              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                              <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                 Sélectionner la passerelle SSH
                               </label>
                               <select
@@ -1289,7 +1289,7 @@ export const NewConnectionModal: React.FC = () => {
                                   setBastionProfileId(e.target.value);
                                   setTestResult(null);
                                 }}
-                                className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500/50"
+                                className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1.5 text-xs text-fg focus:outline-none focus:border-sky-500/50"
                               >
                                 {otherSftpProfiles.map((p) => (
                                   <option key={p.id} value={p.id}>
@@ -1302,7 +1302,7 @@ export const NewConnectionModal: React.FC = () => {
                             <div className="space-y-3">
                               <div className="grid grid-cols-4 gap-2">
                                 <div className="col-span-3">
-                                  <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                                  <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                     Hôte du Bastion
                                   </label>
                                   <input
@@ -1313,11 +1313,11 @@ export const NewConnectionModal: React.FC = () => {
                                       setTestResult(null);
                                     }}
                                     placeholder="jump.mondomaine.com"
-                                    className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-sky-500/50"
+                                    className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                                  <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                     Port
                                   </label>
                                   <input
@@ -1335,13 +1335,13 @@ export const NewConnectionModal: React.FC = () => {
                                         e.preventDefault();
                                       }
                                     }}
-                                    className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none focus:border-sky-500/50"
+                                    className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg placeholder-fg-subtle font-mono focus:outline-none focus:border-sky-500/50"
                                   />
                                 </div>
                               </div>
 
                               <div>
-                                <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                                <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                   Utilisateur Bastion
                                 </label>
                                 <input
@@ -1352,30 +1352,30 @@ export const NewConnectionModal: React.FC = () => {
                                     setTestResult(null);
                                   }}
                                   placeholder="bastion-user"
-                                  className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-sky-500/50"
+                                  className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                 />
                               </div>
 
                               <div>
-                                <div className="grid grid-cols-3 gap-1.5 p-0.5 bg-black/20 rounded-md border border-border-subtle mb-2">
+                                <div className="grid grid-cols-3 gap-1.5 p-0.5 bg-surface-inset rounded-md border border-border-subtle mb-2">
                                   <button
                                     type="button"
                                     onClick={() => setBastionAuthType('key')}
-                                    className={`py-1 rounded text-[11px] font-medium ${bastionAuthType === 'key' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'text-zinc-400 hover:text-white'}`}
+                                    className={`py-1 rounded text-[11px] font-medium ${bastionAuthType === 'key' ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30' : 'text-fg-muted hover:text-fg'}`}
                                   >
                                     Clé SSH
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setBastionAuthType('password')}
-                                    className={`py-1 rounded text-[11px] font-medium ${bastionAuthType === 'password' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'text-zinc-400 hover:text-white'}`}
+                                    className={`py-1 rounded text-[11px] font-medium ${bastionAuthType === 'password' ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30' : 'text-fg-muted hover:text-fg'}`}
                                   >
                                     Mot de passe
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setBastionAuthType('agent')}
-                                    className={`py-1 rounded text-[11px] font-medium ${bastionAuthType === 'agent' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'text-zinc-400 hover:text-white'}`}
+                                    className={`py-1 rounded text-[11px] font-medium ${bastionAuthType === 'agent' ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30' : 'text-fg-muted hover:text-fg'}`}
                                   >
                                     Agent SSH
                                   </button>
@@ -1388,14 +1388,14 @@ export const NewConnectionModal: React.FC = () => {
                                       value={bastionAgentKeyPath}
                                       onChange={(e) => setBastionAgentKeyPath(e.target.value)}
                                       placeholder="Clé à utiliser dans l'agent (.pub, optionnel)"
-                                      className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-sky-500/50"
+                                      className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                     />
                                     <input
                                       type="text"
                                       value={bastionAgentSocket}
                                       onChange={(e) => setBastionAgentSocket(e.target.value)}
                                       placeholder="Socket SSH agent (optionnel, ex: /tmp/ssh-xxx/agent.sock)"
-                                      className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-sky-500/50"
+                                      className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                     />
                                   </div>
                                 ) : bastionAuthType === 'key' ? (
@@ -1406,12 +1406,12 @@ export const NewConnectionModal: React.FC = () => {
                                         value={bastionKeyPath}
                                         onChange={(e) => setBastionKeyPath(e.target.value)}
                                         placeholder="~/.ssh/id_ed25519"
-                                        className="flex-1 bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-sky-500/50"
+                                        className="flex-1 bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                       />
                                       <button
                                         type="button"
                                         onClick={handleBrowseBastionKey}
-                                        className="px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-[11px] text-zinc-300 border border-border-subtle"
+                                        className="px-2 py-1 rounded bg-fill-subtle hover:bg-fill-hover text-[11px] text-fg-secondary border border-border-subtle"
                                       >
                                         Parcourir...
                                       </button>
@@ -1421,7 +1421,7 @@ export const NewConnectionModal: React.FC = () => {
                                       value={bastionPassphrase}
                                       onChange={(e) => setBastionPassphrase(e.target.value)}
                                       placeholder="Passphrase Bastion (si chiffrée)"
-                                      className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-sky-500/50"
+                                      className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                     />
                                   </div>
                                 ) : (
@@ -1431,12 +1431,12 @@ export const NewConnectionModal: React.FC = () => {
                                       value={bastionPassword}
                                       onChange={(e) => setBastionPassword(e.target.value)}
                                       placeholder="Mot de passe Bastion"
-                                      className="w-full bg-surface-muted border border-border-subtle rounded-md pl-2.5 pr-8 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-sky-500/50"
+                                      className="w-full bg-surface-muted border border-border-light rounded-md pl-2.5 pr-8 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                     />
                                     <button
                                       type="button"
                                       onClick={() => setShowBastionPassword(!showBastionPassword)}
-                                      className="absolute right-2 text-zinc-400 hover:text-white"
+                                      className="absolute right-2 text-fg-muted hover:text-fg"
                                     >
                                       {showBastionPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                     </button>
@@ -1450,7 +1450,7 @@ export const NewConnectionModal: React.FC = () => {
                     </div>
 
                     {/* --- Proxy Section --- */}
-                    <div className="space-y-3 pt-3 border-t border-white/5">
+                    <div className="space-y-3 pt-3 border-t border-border-subtle">
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
                           type="checkbox"
@@ -1459,17 +1459,17 @@ export const NewConnectionModal: React.FC = () => {
                             setProxyEnabled(e.target.checked);
                             setTestResult(null);
                           }}
-                          className="w-4 h-4 rounded border-border-subtle bg-surface-muted text-emerald-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                          className="w-4 h-4 rounded border-border-light bg-surface-muted text-emerald-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
                         />
-                        <span className="font-semibold text-white flex items-center gap-1.5">
-                          <Globe className="w-3.5 h-3.5 text-emerald-400" />
+                        <span className="font-semibold text-fg flex items-center gap-1.5">
+                          <Globe className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                           Passer par un Proxy réseau (SOCKS5 / HTTP)
                         </span>
                       </label>
 
                       {proxyEnabled && (
                         <div className="pl-6 space-y-3 border-l-2 border-emerald-500/30 pt-1">
-                          <div className="grid grid-cols-2 gap-1.5 p-0.5 bg-black/20 rounded-md border border-border-subtle">
+                          <div className="grid grid-cols-2 gap-1.5 p-0.5 bg-surface-inset rounded-md border border-border-subtle">
                             <button
                               type="button"
                               onClick={() => {
@@ -1477,7 +1477,7 @@ export const NewConnectionModal: React.FC = () => {
                                 if (resolvePort(proxyPort, 8080) === 8080) setProxyPort(1080);
                                 setTestResult(null);
                               }}
-                              className={`py-1 rounded text-[11px] font-medium ${proxyType === 'socks5' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'text-zinc-400 hover:text-white'}`}
+                              className={`py-1 rounded text-[11px] font-medium ${proxyType === 'socks5' ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 dark:border-emerald-500/30' : 'text-fg-muted hover:text-fg'}`}
                             >
                               SOCKS5
                             </button>
@@ -1488,15 +1488,15 @@ export const NewConnectionModal: React.FC = () => {
                                 if (resolvePort(proxyPort, 1080) === 1080) setProxyPort(8080);
                                 setTestResult(null);
                               }}
-                              className={`py-1 rounded text-[11px] font-medium ${proxyType === 'http' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'text-zinc-400 hover:text-white'}`}
+                              className={`py-1 rounded text-[11px] font-medium ${proxyType === 'http' ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 dark:border-emerald-500/30' : 'text-fg-muted hover:text-fg'}`}
                             >
                               HTTP CONNECT
                             </button>
                           </div>
 
                           {proxyType === 'http' && (
-                            <div className="flex items-start gap-1.5 p-2 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300">
-                              <ShieldAlert className="w-3.5 h-3.5 flex-shrink-0 mt-0.5 text-amber-400" />
+                            <div className="flex items-start gap-1.5 p-2 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-800 dark:text-amber-300">
+                              <ShieldAlert className="w-3.5 h-3.5 flex-shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                               <span>
                                 Les proxys HTTP CONNECT transmettent les identifiants d'authentification en clair (Base64 non chiffré) sur le réseau local. Utilisez un réseau de confiance ou SOCKS5.
                               </span>
@@ -1505,7 +1505,7 @@ export const NewConnectionModal: React.FC = () => {
 
                           <div className="grid grid-cols-4 gap-2">
                             <div className="col-span-3">
-                              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                              <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                 Hôte du Proxy
                               </label>
                               <input
@@ -1516,11 +1516,11 @@ export const NewConnectionModal: React.FC = () => {
                                   setTestResult(null);
                                 }}
                                 placeholder="127.0.0.1 ou proxy.entreprise.lan"
-                                className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-emerald-500/50"
+                                className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
                               />
                             </div>
                             <div>
-                              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                              <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                 Port
                               </label>
                               <input
@@ -1538,14 +1538,14 @@ export const NewConnectionModal: React.FC = () => {
                                     e.preventDefault();
                                   }
                                 }}
-                                className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none focus:border-emerald-500/50"
+                                className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg placeholder-fg-subtle font-mono focus:outline-none focus:border-emerald-500/50"
                               />
                             </div>
                           </div>
 
                           <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                              <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                 Utilisateur (optionnel)
                               </label>
                               <input
@@ -1556,11 +1556,11 @@ export const NewConnectionModal: React.FC = () => {
                                   setTestResult(null);
                                 }}
                                 placeholder="proxy-user"
-                                className="w-full bg-surface-muted border border-border-subtle rounded-md px-2.5 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-emerald-500/50"
+                                className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
                               />
                             </div>
                             <div>
-                              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+                              <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                 Mot de passe (optionnel)
                               </label>
                               <div className="relative flex items-center">
@@ -1572,12 +1572,12 @@ export const NewConnectionModal: React.FC = () => {
                                     setTestResult(null);
                                   }}
                                   placeholder="••••••••"
-                                  className="w-full bg-surface-muted border border-border-subtle rounded-md pl-2.5 pr-8 py-1 text-xs text-white font-mono placeholder-zinc-500 focus:outline-none focus:border-emerald-500/50"
+                                  className="w-full bg-surface-muted border border-border-light rounded-md pl-2.5 pr-8 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => setShowProxyPassword(!showProxyPassword)}
-                                  className="absolute right-2 text-zinc-400 hover:text-white"
+                                  className="absolute right-2 text-fg-muted hover:text-fg"
                                 >
                                   {showProxyPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                 </button>
@@ -1599,15 +1599,15 @@ export const NewConnectionModal: React.FC = () => {
               {/* Summary Banner */}
               <div
                 className={`p-3 rounded-lg border text-xs flex items-start justify-between gap-2.5 ${testResult.type === 'success'
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                    : 'bg-red-500/10 border-red-500/30 text-red-300'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300'
                   }`}
               >
                 <div className="flex items-start gap-2.5 flex-1 min-w-0">
                   {testResult.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5" />
                   ) : (
-                    <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                    <AlertCircle className="w-4 h-4 text-red-500 dark:text-red-400 flex-shrink-0 mt-0.5" />
                   )}
                   <div className="flex-1 min-w-0">
                     <div className="font-semibold mb-0.5">
@@ -1624,9 +1624,9 @@ export const NewConnectionModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowLogs(!showLogs)}
-                    className="flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-black/30 hover:bg-black/50 text-zinc-300 transition-colors flex-shrink-0 font-medium"
+                    className="flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-fill-subtle hover:bg-fill-hover text-fg-secondary transition-colors flex-shrink-0 font-medium"
                   >
-                    <Terminal className="w-3 h-3 text-sky-400" />
+                    <Terminal className="w-3 h-3 text-sky-500 dark:text-sky-400" />
                     <span>{showLogs ? 'Masquer logs' : 'Voir logs'}</span>
                     {showLogs ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                   </button>
@@ -1635,24 +1635,24 @@ export const NewConnectionModal: React.FC = () => {
 
               {/* Expandable Technical Log Box */}
               {showLogs && testResult.logs && (
-                <div className="p-3 bg-[#090a0f] border border-border-subtle rounded-lg space-y-2">
-                  <div className="flex items-center justify-between pb-1.5 border-b border-border-subtle text-[11px] text-zinc-400 font-mono">
-                    <span className="flex items-center gap-1.5 text-zinc-300 font-semibold">
-                      <Terminal className="w-3.5 h-3.5 text-sky-400" />
+                <div className="p-3 bg-surface-inset border border-border-subtle rounded-lg space-y-2">
+                  <div className="flex items-center justify-between pb-1.5 border-b border-border-subtle text-[11px] text-fg-muted font-mono">
+                    <span className="flex items-center gap-1.5 text-fg-secondary font-semibold">
+                      <Terminal className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                       Journal de négociation SSH / SFTP
                     </span>
                     <button
                       type="button"
                       onClick={handleCopyLogs}
-                      className="flex items-center gap-1 text-[10px] text-zinc-400 hover:text-white px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 transition-colors"
+                      className="flex items-center gap-1 text-[10px] text-fg-muted hover:text-fg px-2 py-0.5 rounded bg-fill-subtle hover:bg-fill-hover transition-colors"
                       title="Copier les logs complets dans le presse-papiers"
                     >
-                      {copiedLogs ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                      {copiedLogs ? <Check className="w-3 h-3 text-emerald-500 dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
                       <span>{copiedLogs ? 'Copié !' : 'Copier logs'}</span>
                     </button>
                   </div>
 
-                  <div className="max-h-44 overflow-y-auto space-y-1 font-mono text-[11px] text-zinc-300 select-text leading-relaxed">
+                  <div className="max-h-44 overflow-y-auto space-y-1 font-mono text-[11px] text-fg-secondary select-text leading-relaxed">
                     {testResult.logs.map((line, idx) => {
                       const isErr = line.includes('❌') || line.includes('Échec') || line.includes('Erreur');
                       const isOk = line.includes('✅') || line.includes('acceptée') || line.includes('succès');
@@ -1662,12 +1662,12 @@ export const NewConnectionModal: React.FC = () => {
                         <div
                           key={idx}
                           className={`truncate ${isErr
-                              ? 'text-red-400 font-medium'
+                              ? 'text-red-600 dark:text-red-400 font-medium'
                               : isOk
-                                ? 'text-emerald-400 font-medium'
+                                ? 'text-emerald-600 dark:text-emerald-400 font-medium'
                                 : isTip
-                                  ? 'text-amber-300/90'
-                                  : 'text-zinc-400'
+                                  ? 'text-amber-700 dark:text-amber-300/90'
+                                  : 'text-fg-muted'
                             }`}
                         >
                           {line}
@@ -1686,16 +1686,16 @@ export const NewConnectionModal: React.FC = () => {
               type="button"
               disabled={isTesting}
               onClick={handleTestConnection}
-              className="px-3 py-1.5 rounded-md text-xs font-medium bg-white/[0.08] hover:bg-white/[0.12] text-zinc-200 hover:text-white border border-border-subtle transition-colors flex items-center justify-center gap-1.5 min-w-[155px] disabled:opacity-50"
+              className="px-3 py-1.5 rounded-md text-xs font-medium bg-fill-subtle hover:bg-fill-hover text-fg-secondary hover:text-fg border border-border-subtle transition-colors flex items-center justify-center gap-1.5 min-w-[155px] disabled:opacity-50"
             >
               {isTesting ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-500 dark:text-sky-400" />
                   <span>Test en cours...</span>
                 </>
               ) : (
                 <>
-                  <Activity className="w-3.5 h-3.5 text-sky-400" />
+                  <Activity className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                   <span>Tester la connexion</span>
                 </>
               )}
@@ -1705,7 +1705,7 @@ export const NewConnectionModal: React.FC = () => {
               <button
                 type="button"
                 onClick={handleClose}
-                className="px-3 py-1.5 rounded-md text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/5 transition-colors"
+                className="px-3 py-1.5 rounded-md text-xs font-medium text-fg-muted hover:text-fg hover:bg-fill-subtle transition-colors"
               >
                 Annuler
               </button>

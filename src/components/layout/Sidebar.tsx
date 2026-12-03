@@ -17,7 +17,17 @@ import {
   Play,
   Pencil,
   Rocket,
+  Sun,
+  Moon,
+  Monitor,
 } from 'lucide-react';
+import type { ThemePreference } from '../../lib/theme';
+
+const THEME_OPTIONS: { value: ThemePreference; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
+  { value: 'light', label: 'Thème clair', Icon: Sun },
+  { value: 'dark', label: 'Thème sombre', Icon: Moon },
+  { value: 'system', label: 'Thème système', Icon: Monitor },
+];
 
 export const Sidebar: React.FC = () => {
   const {
@@ -35,6 +45,8 @@ export const Sidebar: React.FC = () => {
     isConnecting,
     checkForUpdates,
     availableUpdate,
+    theme,
+    setTheme,
   } = useOrbitStore();
 
   const [menuOpenProfileId, setMenuOpenProfileId] = useState<string | null>(null);
@@ -92,19 +104,19 @@ export const Sidebar: React.FC = () => {
         data-tauri-drag-region
         className="h-11 flex-shrink-0 flex items-center px-4"
       >
-        <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider pl-16 pointer-events-none">
+        <span className="text-[11px] font-semibold text-fg-subtle uppercase tracking-wider pl-16 pointer-events-none">
           Orbit
         </span>
       </div>
 
       {/* Profiles list header */}
       <div className="px-3 pt-2 pb-1 flex items-center justify-between">
-        <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wider">
+        <span className="text-[11px] font-medium text-fg-muted uppercase tracking-wider">
           Connexions
         </span>
         <button
           onClick={() => setNewConnectionModalOpen(true)}
-          className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-zinc-200 transition-colors"
+          className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
           title="Nouvelle connexion"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -115,11 +127,11 @@ export const Sidebar: React.FC = () => {
       <div ref={menuContainerRef} className="flex-1 overflow-y-auto px-2 space-y-0.5 relative">
         {profiles.length === 0 ? (
           <div className="h-44 flex flex-col items-center justify-center text-center px-3 py-6">
-            <div className="w-10 h-10 rounded-full bg-white/5 border border-border-subtle flex items-center justify-center mb-2.5">
-              <Server className="w-5 h-5 text-zinc-500" />
+            <div className="w-10 h-10 rounded-full bg-fill-subtle border border-border-subtle flex items-center justify-center mb-2.5">
+              <Server className="w-5 h-5 text-fg-subtle" />
             </div>
-            <p className="text-xs font-medium text-zinc-300">Aucune connexion</p>
-            <p className="text-[11px] text-zinc-500 mt-1 mb-3 leading-relaxed">
+            <p className="text-xs font-medium text-fg-secondary">Aucune connexion</p>
+            <p className="text-[11px] text-fg-subtle mt-1 mb-3 leading-relaxed">
               Ajoutez votre premier serveur SFTP ou bucket S3.
             </p>
             <div className="flex items-center gap-2">
@@ -133,10 +145,10 @@ export const Sidebar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setImportModalOpen(true)}
-                className="px-2.5 py-1.5 rounded-md bg-white/5 hover:bg-white/10 text-zinc-300 text-xs font-medium border border-border-subtle transition-all flex items-center gap-1.5"
+                className="px-2.5 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover text-fg-secondary text-xs font-medium border border-border-subtle transition-all flex items-center gap-1.5"
                 title="Importer depuis ~/.ssh/config ou JSON"
               >
-                <Upload className="w-3.5 h-3.5 text-zinc-400" />
+                <Upload className="w-3.5 h-3.5 text-fg-muted" />
                 <span>Importer</span>
               </button>
             </div>
@@ -158,27 +170,27 @@ export const Sidebar: React.FC = () => {
                   }}
                   className={`w-full group px-2.5 py-2 rounded-md flex items-center justify-between text-xs cursor-pointer transition-all ${
                     isActive
-                      ? 'bg-surface-active text-white font-medium shadow-sm border border-border-light'
-                      : 'text-zinc-400 hover:bg-surface-hover hover:text-zinc-200'
+                      ? 'bg-surface-active text-fg font-medium shadow-sm border border-border-light'
+                      : 'text-fg-muted hover:bg-surface-hover hover:text-fg'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     {profile.type === 's3' ? (
                       <Cloud
                         className={`w-4 h-4 flex-shrink-0 ${
-                          isActive ? 'text-amber-400' : 'text-zinc-500 group-hover:text-amber-400/80'
+                          isActive ? 'text-amber-500 dark:text-amber-400' : 'text-fg-subtle group-hover:text-amber-500 dark:group-hover:text-amber-400/80'
                         }`}
                       />
                     ) : (
                       <Server
                         className={`w-4 h-4 flex-shrink-0 ${
-                          isActive ? 'text-sky-400' : 'text-zinc-500 group-hover:text-sky-400/80'
+                          isActive ? 'text-sky-500 dark:text-sky-400' : 'text-fg-subtle group-hover:text-sky-500 dark:group-hover:text-sky-400/80'
                         }`}
                       />
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="truncate leading-tight">{profile.name}</div>
-                      <div className="text-[10px] text-zinc-500 truncate mt-0.5 font-mono">
+                      <div className="text-[10px] text-fg-subtle truncate mt-0.5 font-mono">
                         {profile.allBuckets ? 'Tous les buckets' : profile.bucket || profile.host || 'orbit-storage'}
                       </div>
                     </div>
@@ -189,19 +201,19 @@ export const Sidebar: React.FC = () => {
                     <span
                       className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-semibold uppercase tracking-wider ${
                         profile.type === 's3'
-                          ? 'bg-amber-500/10 text-amber-400/90 border border-amber-500/20'
-                          : 'bg-sky-500/10 text-sky-400/90 border border-sky-500/20'
+                          ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400/90 border border-amber-500/25 dark:border-amber-500/20'
+                          : 'bg-sky-500/10 text-sky-700 dark:text-sky-400/90 border border-sky-500/25 dark:border-sky-500/20'
                       }`}
                     >
                       {profile.type}
                     </span>
 
                     {isThisConnecting ? (
-                      <Loader2 className="w-2.5 h-2.5 animate-spin text-sky-400" />
+                      <Loader2 className="w-2.5 h-2.5 animate-spin text-sky-500 dark:text-sky-400" />
                     ) : profile.status === 'connected' ? (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
                     ) : profile.status === 'error' ? (
-                      <span className="w-1.5 h-1.5 rounded-full bg-red-400 shadow-[0_0_6px_rgba(248,113,113,0.8)]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500 dark:bg-red-400 shadow-[0_0_6px_rgba(248,113,113,0.8)]" />
                     ) : null}
 
                     {/* 3-dots action button */}
@@ -218,8 +230,8 @@ export const Sidebar: React.FC = () => {
                         e.stopPropagation();
                         setMenuOpenProfileId(isMenuOpen ? null : profile.id);
                       }}
-                      className={`p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-all focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-white/20 ${
-                        isMenuOpen ? 'opacity-100 bg-white/10 text-white' : 'opacity-0 group-hover:opacity-100'
+                      className={`p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-all focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-border-light ${
+                        isMenuOpen ? 'opacity-100 bg-fill-hover text-fg' : 'opacity-0 group-hover:opacity-100'
                       }`}
                       title="Options de la connexion"
                     >
@@ -232,7 +244,7 @@ export const Sidebar: React.FC = () => {
                 {isMenuOpen && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="absolute right-1 top-full mt-1 z-50 w-48 bg-[#141722] border border-border-light rounded-lg shadow-2xl py-1 text-xs text-zinc-300 animate-in fade-in duration-100"
+                    className="absolute right-1 top-full mt-1 z-50 w-48 bg-surface-elevated border border-border-light rounded-lg shadow-2xl py-1 text-xs text-fg-secondary animate-in fade-in duration-100"
                   >
                     {profile.status === 'connected' ? (
                       <button
@@ -243,9 +255,9 @@ export const Sidebar: React.FC = () => {
                             disconnectProfile(profile.id);
                           }
                         }}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 text-amber-300 transition-colors"
+                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover text-amber-600 dark:text-amber-300 transition-colors"
                       >
-                        <Power className="w-3.5 h-3.5 text-amber-400" />
+                        <Power className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
                         <span>Déconnecter</span>
                       </button>
                     ) : (
@@ -255,9 +267,9 @@ export const Sidebar: React.FC = () => {
                           setMenuOpenProfileId(null);
                           connectProfile(profile.id);
                         }}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 text-emerald-300 transition-colors"
+                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover text-emerald-600 dark:text-emerald-300 transition-colors"
                       >
-                        <Play className="w-3.5 h-3.5 text-emerald-400" />
+                        <Play className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                         <span>Connecter</span>
                       </button>
                     )}
@@ -268,9 +280,9 @@ export const Sidebar: React.FC = () => {
                         setMenuOpenProfileId(null);
                         setEditingProfile(profile);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-white/10 hover:text-white transition-colors"
+                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                     >
-                      <Pencil className="w-3.5 h-3.5 text-sky-400" />
+                      <Pencil className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                       <span>Modifier...</span>
                     </button>
 
@@ -283,9 +295,9 @@ export const Sidebar: React.FC = () => {
                         setMenuOpenProfileId(null);
                         setProfileToDelete(profile);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-red-500/10 text-red-400 hover:text-red-300 transition-colors"
+                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-red-500/10 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 transition-colors"
                     >
-                      <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                      <Trash2 className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
                       <span>Supprimer...</span>
                     </button>
                   </div>
@@ -301,7 +313,7 @@ export const Sidebar: React.FC = () => {
         <button
           ref={newConnectionButtonRef}
           onClick={() => setNewConnectionModalOpen(true)}
-          className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md bg-white/[0.06] hover:bg-white/[0.1] text-xs font-medium text-zinc-200 hover:text-white border border-border-subtle transition-all"
+          className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md bg-fill-subtle hover:bg-fill-hover text-xs font-medium text-fg-secondary hover:text-fg border border-border-subtle transition-all"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Nouvelle connexion</span>
@@ -310,7 +322,7 @@ export const Sidebar: React.FC = () => {
         <div className="flex items-center gap-1 pt-1">
           <button
             onClick={() => setExportModalOpen(true)}
-            className="flex-1 flex items-center justify-center gap-1 py-1 px-1.5 rounded text-[11px] text-zinc-400 hover:text-zinc-200 hover:bg-white/5 transition-colors"
+            className="flex-1 flex items-center justify-center gap-1 py-1 px-1.5 rounded text-[11px] text-fg-muted hover:text-fg hover:bg-fill-subtle transition-colors"
             title="Exporter les profils au format JSON"
           >
             <Download className="w-3 h-3" />
@@ -318,28 +330,55 @@ export const Sidebar: React.FC = () => {
           </button>
           <button
             onClick={() => setImportModalOpen(true)}
-            className="flex-1 flex items-center justify-center gap-1 py-1 px-1.5 rounded text-[11px] text-zinc-400 hover:text-zinc-200 hover:bg-white/5 transition-colors"
+            className="flex-1 flex items-center justify-center gap-1 py-1 px-1.5 rounded text-[11px] text-fg-muted hover:text-fg hover:bg-fill-subtle transition-colors"
             title="Importer des profils depuis ~/.ssh/config ou JSON"
           >
             <Upload className="w-3 h-3" />
             <span>Importer</span>
           </button>
-          <div className="flex items-center text-[10px] text-zinc-600 px-1" title="Trousseau OS activé">
-            <ShieldCheck className="w-3.5 h-3.5 text-zinc-500" />
+          <div className="flex items-center text-[10px] text-fg-subtle px-1" title="Trousseau OS activé">
+            <ShieldCheck className="w-3.5 h-3.5 text-fg-subtle" />
           </div>
         </div>
 
-        <div className="pt-1.5 mt-0.5 border-t border-white/5 flex items-center justify-between text-[11px] text-zinc-500">
+        <div className="pt-1.5 mt-0.5 border-t border-border-subtle flex items-center justify-between text-[11px] text-fg-subtle">
           <button
             type="button"
             onClick={() => checkForUpdates(true)}
-            className="flex items-center gap-1.5 hover:text-zinc-300 transition-colors group"
+            className="flex items-center gap-1.5 hover:text-fg-secondary transition-colors group"
             title="Vérifier les mises à jour"
           >
-            <Rocket className="w-3 h-3 text-zinc-500 group-hover:text-indigo-400 transition-colors" />
+            <Rocket className="w-3 h-3 text-fg-subtle group-hover:text-indigo-500 dark:group-hover:text-indigo-400 transition-colors" />
             <span className="font-mono">v{availableUpdate?.current_version || APP_VERSION}</span>
           </button>
-          <span className="text-[10px] text-zinc-600 font-mono">Orbit</span>
+
+          <div
+            role="radiogroup"
+            aria-label="Thème de l'interface"
+            className="flex items-center gap-0.5 p-0.5 rounded-md bg-fill-subtle border border-border-subtle"
+          >
+            {THEME_OPTIONS.map(({ value, label, Icon }) => {
+              const selected = theme === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={label}
+                  title={label}
+                  onClick={() => setTheme(value)}
+                  className={`p-1 rounded transition-all ${
+                    selected
+                      ? 'bg-surface-elevated text-fg shadow-sm'
+                      : 'text-fg-muted hover:text-fg'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -368,23 +407,23 @@ export const Sidebar: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-[#161926] border border-red-500/30 rounded-xl shadow-2xl p-5 text-zinc-200"
+            className="w-full max-w-sm bg-surface-elevated border border-red-500/30 rounded-xl shadow-2xl p-5 text-fg-secondary"
           >
             <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 flex-shrink-0">
+              <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 dark:text-red-400 flex-shrink-0">
                 <Trash2 className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h3 id="delete-profile-dialog-title" className="text-sm font-semibold text-white">
+                <h3 id="delete-profile-dialog-title" className="text-sm font-semibold text-fg">
                   Supprimer la connexion ?
                 </h3>
-                <p className="text-xs text-zinc-400 truncate max-w-[220px] font-mono mt-0.5">
+                <p className="text-xs text-fg-muted truncate max-w-[220px] font-mono mt-0.5">
                   {profileToDelete.name}
                 </p>
               </div>
             </div>
 
-            <p className="text-xs text-zinc-400 mb-4 bg-white/5 p-2.5 rounded-lg border border-white/5">
+            <p className="text-xs text-fg-muted mb-4 bg-fill-subtle p-2.5 rounded-lg border border-border-subtle">
               Êtes-vous sûr de vouloir supprimer ce profil ? Les identifiants associés stockés dans le trousseau système seront également effacés.
             </p>
 
@@ -393,7 +432,7 @@ export const Sidebar: React.FC = () => {
                 ref={cancelButtonRef}
                 type="button"
                 onClick={() => setProfileToDelete(null)}
-                className="px-3 py-1.5 rounded-md hover:bg-white/10 text-xs text-zinc-400 hover:text-white transition-colors"
+                className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors"
               >
                 Annuler
               </button>
@@ -407,7 +446,7 @@ export const Sidebar: React.FC = () => {
                   await deleteProfile(target.id);
                   newConnectionButtonRef.current?.focus();
                 }}
-                className="px-3.5 py-1.5 rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 shadow-sm shadow-red-900/50"
+                className="px-3.5 py-1.5 rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 shadow-sm shadow-red-500/20 dark:shadow-red-900/50"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Supprimer</span>

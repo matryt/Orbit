@@ -112,18 +112,18 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
         aria-modal="true"
         aria-labelledby="share-link-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-[#161926] border border-white/10 rounded-xl shadow-2xl overflow-hidden flex flex-col text-zinc-200"
+        className="w-full max-w-md bg-surface-elevated border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col text-fg-secondary"
       >
         <div className="h-14 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 flex-shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400 flex-shrink-0">
               <Link2 className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 id="share-link-modal-title" className="text-sm font-semibold text-white truncate">
+              <h3 id="share-link-modal-title" className="text-sm font-semibold text-fg truncate">
                 Partager un lien présigné
               </h3>
-              <p className="text-[11px] text-zinc-400 truncate max-w-[280px]" title={file.path}>
+              <p className="text-[11px] text-fg-muted truncate max-w-[280px]" title={file.path}>
                 {file.name}
               </p>
             </div>
@@ -133,7 +133,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
             onClick={onClose}
             disabled={isGenerating}
             aria-label="Fermer la boîte de dialogue"
-            className="p-1.5 rounded-md hover:bg-white/10 text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+            className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
@@ -141,14 +141,14 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
 
         <form onSubmit={handleGenerate} className="p-5 space-y-4">
           {error && (
-            <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+            <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 flex-shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           {insecureEndpoint && (
-            <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-start gap-2">
+            <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-xs flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
               <span>
                 Cet endpoint utilise HTTP sans chiffrement : le lien et le fichier téléchargé circuleront en clair
@@ -158,7 +158,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
           )}
 
           <div className="space-y-2">
-            <label htmlFor="share-link-amount" className="block text-xs font-medium text-zinc-300">
+            <label htmlFor="share-link-amount" className="block text-xs font-medium text-fg-secondary">
               Durée de validité
             </label>
             <div className="flex gap-2">
@@ -174,7 +174,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                   setAmount(e.target.value);
                   setLink(null);
                 }}
-                className="flex-1 px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
+                className="flex-1 px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg font-mono focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
               />
               <select
                 aria-label="Unité de durée"
@@ -184,7 +184,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                   setUnit(e.target.value as DurationUnit);
                   setLink(null);
                 }}
-                className="px-3 py-1.5 rounded-lg bg-surface-muted border border-white/10 text-xs text-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
               >
                 <option value="minutes">minutes</option>
                 <option value="hours">heures</option>
@@ -202,8 +202,8 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                     onClick={() => applyPreset(preset.seconds)}
                     className={`px-2 py-0.5 rounded-md text-[11px] border transition-colors disabled:opacity-50 ${
                       active
-                        ? 'bg-indigo-600/30 border-indigo-500/50 text-white'
-                        : 'bg-white/5 border-white/10 text-zinc-400 hover:text-white hover:bg-white/10'
+                        ? 'bg-indigo-600/20 dark:bg-indigo-600/30 border-indigo-500/50 text-indigo-700 dark:text-white font-medium'
+                        : 'bg-fill-subtle border-border-subtle text-fg-muted hover:text-fg hover:bg-fill-hover'
                     }`}
                   >
                     {preset.label}
@@ -212,9 +212,9 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
               })}
             </div>
             {validationError ? (
-              <p className="text-[11px] text-red-400">{validationError}</p>
+              <p className="text-[11px] text-red-600 dark:text-red-400">{validationError}</p>
             ) : (
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-fg-subtle">
                 Toute personne disposant du lien pourra télécharger le fichier pendant 7 jours au maximum.
               </p>
             )}
@@ -229,30 +229,30 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                   value={link.url}
                   aria-label="Lien présigné"
                   onFocus={(e) => e.target.select()}
-                  className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-black/30 border border-white/10 text-[11px] text-zinc-200 font-mono focus:outline-none focus:border-indigo-500"
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-surface-inset border border-border-light text-[11px] text-fg-secondary font-mono focus:outline-none focus:border-indigo-500"
                 />
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs text-white transition-colors flex items-center gap-1.5 flex-shrink-0"
+                  className="px-3 py-1.5 rounded-md bg-fill-hover hover:bg-fill-strong text-xs text-fg transition-colors flex items-center gap-1.5 flex-shrink-0"
                 >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copied ? 'Copié' : 'Copier'}</span>
                 </button>
               </div>
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-fg-subtle">
                 Valide {formatDuration(link.seconds)}, jusqu'au{' '}
                 {link.expiresAt.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.
               </p>
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-subtle">
             <button
               type="button"
               onClick={onClose}
               disabled={isGenerating}
-              className="px-3 py-1.5 rounded-md hover:bg-white/10 text-xs text-zinc-400 hover:text-white transition-colors disabled:opacity-50"
+              className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
             >
               Fermer
             </button>
