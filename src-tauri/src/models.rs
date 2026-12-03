@@ -8,6 +8,13 @@ pub struct ConnectionProfile {
     pub storage_type: String, // "s3" | "sftp"
     pub endpoint: Option<String>,
     pub bucket: Option<String>,
+    /// S3 only: browse every accessible bucket instead of `bucket`.
+    #[serde(
+        rename = "allBuckets",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub all_buckets: bool,
     pub region: Option<String>,
     #[serde(rename = "accessKey", default)]
     pub access_key: Option<String>,
@@ -155,7 +162,12 @@ pub struct SftpConnectConfig {
 pub struct S3ConnectConfig {
     pub profile_id: String,
     pub endpoint: Option<String>,
+    /// Ignored when `all_buckets` is set.
+    #[serde(default)]
     pub bucket: String,
+    /// Browse every bucket the credentials can list instead of a single one.
+    #[serde(rename = "allBuckets", default)]
+    pub all_buckets: bool,
     pub region: Option<String>,
     #[serde(rename = "accessKey")]
     pub access_key: String,

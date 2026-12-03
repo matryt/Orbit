@@ -190,6 +190,7 @@ export function sanitizeImportedProfile(
       return { profile: null, warnings, originalId: rawId };
     }
 
+    const allBuckets = raw.allBuckets === true;
     const bucket = typeof raw.bucket === 'string' ? raw.bucket.trim() : '';
     const region = typeof raw.region === 'string' ? raw.region.trim() : undefined;
     const accessKey = typeof raw.accessKey === 'string' ? raw.accessKey.trim() : undefined;
@@ -199,7 +200,8 @@ export function sanitizeImportedProfile(
       name,
       type: 's3',
       endpoint,
-      bucket,
+      bucket: allBuckets ? undefined : bucket,
+      ...(allBuckets ? { allBuckets: true } : {}),
       region,
       accessKey,
       isFavorite,

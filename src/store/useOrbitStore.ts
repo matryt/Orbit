@@ -754,7 +754,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         sessionInfo = await storageApi.connectS3({
           profile_id: profile.id,
           endpoint: profile.endpoint,
-          bucket: profile.bucket || '',
+          bucket: profile.allBuckets ? '' : profile.bucket || '',
+          allBuckets: Boolean(profile.allBuckets),
           region: profile.region,
           accessKey: profile.accessKey || '',
           secretKey: secretVal,

@@ -126,6 +126,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';
   const isS3 = activeProfile?.type === 's3';
+  // Root of an all-buckets S3 connection: its entries are buckets, which Orbit neither creates,
+  // renames nor deletes, and nothing can be stored next to them.
+  const isBucketList =
+    !isLocal && isS3 && Boolean(activeProfile?.allBuckets) && (currentPath === '/' || currentPath === '');
 
   const selectedPaths = isLocal ? selectedLocalPaths : selectedRemotePaths;
 
@@ -361,6 +365,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const handleBackgroundContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     setActivePane(isLocal ? 'local' : 'remote');
+    // Nothing can be created or pasted next to the buckets themselves.
+    if (isBucketList) return;
 
     const menuWidth = 200;
     const menuHeight = isLocal ? 170 : 230;
@@ -1083,10 +1089,13 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <p className="text-xs">
                   {searchQuery.trim()
                     ? `Aucun fichier ne correspond à "${searchQuery}"`
-                    : 'Dossier vide ou aucun fichier trouvé'}
+                    : isBucketList
+                      ? 'Aucun bucket accessible avec ces identifiants'
+                      : 'Dossier vide ou aucun fichier trouvé'}
                 </p>
                 {!searchQuery.trim() && (
                   <div className="flex items-center gap-2">
+                    {!isBucketList && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1098,7 +1107,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                       <FolderPlus className="w-3.5 h-3.5 text-indigo-400" />
                       <span>Créer un dossier</span>
                     </button>
-                    {!isLocal && (
+                    )}
+                    {!isLocal && !isBucketList && (
                       <button
                         type="button"
                         onClick={handleUploadDialog}
@@ -1333,6 +1343,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
+              {!isBucketList && (
+                <>
               {/* Rename */}
               <button
                 type="button"
@@ -1377,6 +1389,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <kbd className="text-[10px] text-zinc-500 bg-white/5 px-1 py-0.5 rounded font-mono">{MOD_KEY}D</kbd>
               </button>
 
+                </>
+              )}
+
               {/* Paste into this folder */}
               {contextMenu.file.is_dir && pasteAvailable && (
                 <button
@@ -1419,6 +1434,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
+              {!isBucketList && (
+                <>
               <div className="my-1 border-t border-white/10" />
 
               {/* New Folder inside current dir */}
@@ -1462,11 +1479,13 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </div>
                 <kbd className="text-[10px] text-red-400/60 bg-red-500/10 px-1 py-0.5 rounded font-mono">⌫</kbd>
               </button>
+                </>
+              )}
             </>
           ) : (
             <>
               {/* Context menu on empty area */}
-              {!isLocal && (
+              {!isLocal && !isBucketList && (
                 <button
                   type="button"
                   onClick={handleUploadDialog}
@@ -1492,6 +1511,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
+              {!isBucketList && (
+                <>
               <button
                 type="button"
                 onClick={() => {
@@ -1514,7 +1535,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <span>Nouveau fichier...</span>
               </button>
 
-              {pasteAvailable && (
+                </>
+              )}
+
+              {pasteAvailable && !isBucketList && (
                 <button
                   type="button"
                   onClick={() => handlePaste()}

@@ -34,6 +34,8 @@ export interface ConnectionProfile {
   type: StorageType;
   endpoint?: string;
   bucket?: string;
+  /** S3 only: browse every bucket the credentials can list instead of `bucket`. */
+  allBuckets?: boolean;
   region?: string;
   accessKey?: string;
   host?: string;
@@ -161,6 +163,7 @@ export interface S3ConnectParams {
   profile_id: string;
   endpoint?: string;
   bucket: string;
+  allBuckets?: boolean;
   region?: string;
   accessKey: string;
   secretKey?: string;
