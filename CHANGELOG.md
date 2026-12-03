@@ -5,6 +5,66 @@ Toutes les modifications notables apportées au projet Orbit sont documentées d
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [0.6.0] - 2026-12-03
+
+### 🚀 Nouveautés majeures
+
+* **Authentification via Agent SSH (ssh-agent, 1Password, Secretive)** :
+  - Prise en charge native des agents SSH sur macOS, Linux (`SSH_AUTH_SOCK`, 1Password, Secretive) et Windows (named pipe OpenSSH, Pageant).
+  - Nouveau type d'authentification « Agent SSH » pour la cible et les bastions, avec sélection optionnelle de la clé publique (`.pub` ou clé privée OpenSSH chiffrée) et du socket personnalisé.
+  - Fallback automatique vers l'agent SSH pour les clés chiffrées sans passphrase et en mode automatique, avec messages d'erreur différenciant échec client et rejet serveur.
+  - Passage de `-o IdentityAgent=...` lors de l'ouverture dans un terminal externe.
+
+* **Import de profils depuis `~/.ssh/config` et JSON** :
+  - Nouvelle modale d'importation (`SSH` et `JSON`) permettant d'importer directement les entrées `Host` de `~/.ssh/config` (`HostName`, `User`, `Port`, `IdentityFile`, `IdentityAgent`, `ProxyJump`).
+  - Association automatique des directives `ProxyJump` aux bastions (profil existant ou bastion intégré).
+  - Export de profils sécurisé par liste blanche stricte et validation complète à l'import (anti-collision d'identifiants dans le trousseau, anti-SSRF S3, validation des hôtes et utilisateurs SSH).
+
+* **Mode multi-buckets S3 (« Tous les buckets »)** :
+  - Nouvelle option permettant de parcourir tous les buckets accessibles depuis un seul profil de connexion S3 (`/<bucket>/<clé>`).
+  - Découverte automatique et mise en cache de la région de chaque bucket sur AWS S3.
+  - Copie, déplacement et renommage pris en charge entre buckets d'une même connexion.
+
+* **Partage S3 via liens pré-signés** :
+  - Nouvelle action contextuelle « Partager un lien... » sur les fichiers S3 avec durée d'expiration configurable (minutes, heures ou jours, jusqu'à la limite SigV4 de 7 jours).
+  - Avertissement explicite lorsque l'endpoint S3 utilise du HTTP non chiffré vers un hôte non local.
+
+* **Thème clair & sélecteur d'apparence** :
+  - Prise en charge complète d'un thème clair en complément du thème sombre, avec sélecteur **Système / Clair / Sombre** persistant et suivi des préférences système.
+
+* **Opérations avancées dans l'explorateur** :
+  - **Copie et duplication** côté serveur sur S3 (`copy_object` et copie multipart au-delà de 5 Gio), en streaming sur SFTP (avec préservation des permissions et liens symboliques) et en local, avec raccourcis `Cmd/Ctrl + C/V/D`.
+  - **Création de nouveau fichier vide** sur tous les backends (SFTP, S3, local).
+  - **Calcul récursif de la taille des dossiers** dans l'explorateur (avec gestion des sous-dossiers inaccessibles et mise en cache invalidée lors des modifications).
+
+### 🛡️ Durcissement & Sécurité
+
+* **Protection contre l'injection d'options dans « Ouvrir dans un Terminal »** :
+  - Refus des noms d'hôtes et d'utilisateurs commençant par `-` (cible et bastion) à la connexion, à l'import et au lancement, ajout de `--` avant la destination `ssh`, et échappement des `;` pour Windows Terminal (`wt.exe`).
+* **Certificats d'hôtes SSH & `known_hosts`** :
+  - Validation stricte des certificats d'hôte (refus des certificats utilisateur), correspondance OpenSSH (`*`, `?`, négation `!`, `[hôte]:port`), respect de `@revoked` pour les clés et CA, et validation préalable des hôtes avant écriture dans `known_hosts`.
+* **Étanchéité des secrets IPC & Trousseau** :
+  - Remplacement de `get_secret` par `has_secret` : les secrets ne transitent plus vers la webview et sont résolus exclusivement côté Rust.
+  - Validation stricte des identifiants de trousseau (`validate_secret_id`).
+* **Protection SSRF S3 & plafonnement des prévisualisations** :
+  - Validation des endpoints S3 côté Rust à chaque connexion (blocage des adresses de métadonnées `169.254.0.0/16`, `fd00:ec2::254`, IPv4 mappées, notations décimales/hexadécimales, `metadata.google.internal`, `100.100.100.200`).
+  - Plafonnement des prévisualisations à 8 Mio côté Rust avec lecture en flux borné sur S3.
+* **SFTP, transferts & mises à jour** :
+  - Parcours récursif `chmod` / `chown` SFTP empêchant de descendre dans ou de modifier les liens symboliques.
+  - Sonde `sudo` SFTP bornée à 4 Kio avec correspondance stricte par ligne.
+  - Réécriture sécurisée des noms de fichiers invalides sous Windows lors des téléchargements.
+  - Restriction des liens de release dans l'updater aux URLs officielles `https://github.com/matryt/Orbit/releases/` et blocage des rétrogradations.
+* **Audit des dépendances** :
+  - Ajout d'un job CI bloquant `dependency-audit` (`cargo audit` et `npm audit --omit=dev --audit-level=high`), suppression de la feature legacy `rustls` sur `aws-sdk-s3` et mise à jour des crates vulnérables (`cookie`, `curve25519-dalek`, `url`).
+
+### ⚡ Améliorations de l'interface & Stabilité
+
+* **Affichage des dates de modification** : distinction stricte du jour calendaire pour l'affichage de l'heure seule et suppression des dates factices sur les dossiers virtuels S3.
+* **macOS Réseau local** : ajout des descriptions d'usage réseau local et services Bonjour dans `Info.plist` pour la découverte SSH.
+* **Menus & Modales** : correction du z-index du menu des éditions locales au-dessus des panneaux de fichiers, conservation de la multi-sélection au clic droit, et réinitialisation de la liste distante lors du changement de profil.
+
+---
+
 ## [0.5.0] - 2026-11-25
 
 ### 🚀 Nouveautés majeures
