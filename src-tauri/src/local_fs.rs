@@ -253,7 +253,7 @@ pub fn read_local_preview(path: &str, max_bytes: usize) -> Result<Vec<u8>, AppEr
 
     let file = File::open(p).map_err(AppError::from)?;
     let mut buffer = Vec::new();
-    file.take(max_bytes as u64)
+    file.take(crate::provider::clamp_preview_len(max_bytes) as u64)
         .read_to_end(&mut buffer)
         .map_err(AppError::from)?;
 
@@ -595,6 +595,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn test_read_local_preview_caps_huge_request() {
+        let dir = create_test_dir();
+        let file = dir.join("big.bin");
+        let len = crate::provider::MAX_PREVIEW_BYTES + 1024;
+        std::fs::write(&file, vec![b'a'; len]).unwrap();
+        let data = read_local_preview(file.to_str().unwrap(), usize::MAX).unwrap();
+        assert_eq!(data.len(), crate::provider::MAX_PREVIEW_BYTES);
+        let small = read_local_preview(file.to_str().unwrap(), 10).unwrap();
+        assert_eq!(small.len(), 10);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -128,6 +128,61 @@ pub fn find_os_asset_for(
     None
 }
 
+/// Every link shown by the update dialog must stay on the project's GitHub release pages.
+const RELEASES_PAGE_PREFIX: &str = "https://github.com/matryt/Orbit/releases/";
+
+/// True when `url` is an HTTPS link under the Orbit release pages on github.com.
+/// The URL is parsed (not just prefix-matched) so `https://github.com@evil.com/...`,
+/// `https://github.com.evil.com/...` or `..` segments cannot slip through.
+pub fn is_trusted_release_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.host_str() == Some("github.com")
+        && parsed.port().is_none()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.as_str().starts_with(RELEASES_PAGE_PREFIX)
+}
+
+/// Builds the update check result from a GitHub release, dropping any link outside the
+/// Orbit release pages (the UI opens them with the system browser).
+pub fn build_update_result(
+    release: GitHubRelease,
+    current_version: &str,
+) -> Result<UpdateCheckResult, AppError> {
+    if !is_trusted_release_url(&release.html_url) {
+        return Err(AppError::Io(format!(
+            "Réponse GitHub refusée : lien de release inattendu ({})",
+            release.html_url
+        )));
+    }
+    let trusted_assets: Vec<GitHubAsset> = release
+        .assets
+        .into_iter()
+        .filter(|a| is_trusted_release_url(&a.browser_download_url))
+        .collect();
+
+    let (download_url, asset_name) = match find_os_asset(&trusted_assets) {
+        Some((url, name)) => (Some(url), Some(name)),
+        None => (Some(release.html_url.clone()), None),
+    };
+
+    Ok(UpdateCheckResult {
+        current_version: current_version.to_string(),
+        latest_version: release.tag_name.clone(),
+        // An unparsable tag is never an update; neither is an older or equal version.
+        has_update: is_newer_version(current_version, &release.tag_name),
+        release_name: release.name.unwrap_or(release.tag_name),
+        release_notes: release.body.unwrap_or_default(),
+        published_at: release.published_at,
+        release_url: release.html_url,
+        download_url,
+        asset_name,
+    })
+}
+
 /// Checks GitHub for the latest release of Orbit.
 pub async fn check_for_updates() -> Result<UpdateCheckResult, AppError> {
     let client = reqwest::Client::builder()
@@ -156,25 +211,7 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, AppError> {
         .await
         .map_err(|e| AppError::Io(format!("Format réponse GitHub invalide: {e}")))?;
 
-    let current_version = env!("CARGO_PKG_VERSION").to_string();
-    let has_update = is_newer_version(&current_version, &release.tag_name);
-
-    let (download_url, asset_name) = match find_os_asset(&release.assets) {
-        Some((url, name)) => (Some(url), Some(name)),
-        None => (Some(release.html_url.clone()), None),
-    };
-
-    Ok(UpdateCheckResult {
-        current_version,
-        latest_version: release.tag_name.clone(),
-        has_update,
-        release_name: release.name.unwrap_or(release.tag_name),
-        release_notes: release.body.unwrap_or_default(),
-        published_at: release.published_at,
-        release_url: release.html_url,
-        download_url,
-        asset_name,
-    })
+    build_update_result(release, env!("CARGO_PKG_VERSION"))
 }
 
 #[cfg(test)]
@@ -308,5 +345,92 @@ mod tests {
         }];
         assert!(find_os_asset_for(&universal_assets, "macos", "x86_64").is_some());
         assert!(find_os_asset_for(&universal_assets, "macos", "aarch64").is_some());
+    }
+
+    fn release_json(tag: &str, html_url: &str, asset_url: &str) -> String {
+        format!(
+            r#"{{"tag_name":"{tag}","name":null,"html_url":"{html_url}","body":null,
+               "published_at":null,"assets":[{{"name":"Orbit_universal.dmg",
+               "browser_download_url":"{asset_url}","size":1}}]}}"#
+        )
+    }
+
+    const PAGE: &str = "https://github.com/matryt/Orbit/releases/tag/v9.0.0";
+    const ASSET: &str =
+        "https://github.com/matryt/Orbit/releases/download/v9.0.0/Orbit_universal.dmg";
+
+    #[test]
+    fn test_trusted_release_urls() {
+        assert!(is_trusted_release_url(PAGE));
+        assert!(is_trusted_release_url(ASSET));
+        for url in [
+            "http://github.com/matryt/Orbit/releases/tag/v1",
+            "https://github.com.evil.com/matryt/Orbit/releases/tag/v1",
+            "https://github.com@evil.com/matryt/Orbit/releases/tag/v1",
+            "https://user@github.com/matryt/Orbit/releases/tag/v1",
+            "https://github.com:8443/matryt/Orbit/releases/tag/v1",
+            "https://github.com/attacker/Orbit/releases/tag/v1",
+            "https://github.com/matryt/Orbit/releases/../../../attacker/x",
+            "https://evil.com/matryt/Orbit/releases/",
+            "file:///Applications/Calculator.app",
+            "javascript:alert(1)",
+            "",
+        ] {
+            assert!(!is_trusted_release_url(url), "{url:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn test_hostile_release_links_are_dropped() {
+        let release: GitHubRelease =
+            serde_json::from_str(&release_json("v9.0.0", PAGE, "https://evil.com/Orbit.dmg"))
+                .unwrap();
+        let res = build_update_result(release, "0.5.0").unwrap();
+        // The foreign asset is ignored: the user is sent to the release page instead.
+        assert_eq!(res.download_url.as_deref(), Some(PAGE));
+        assert!(res.asset_name.is_none());
+
+        let release: GitHubRelease =
+            serde_json::from_str(&release_json("v9.0.0", "https://evil.com/", ASSET)).unwrap();
+        assert!(build_update_result(release, "0.5.0").is_err());
+    }
+
+    #[test]
+    fn test_downgrade_and_malformed_tags_are_not_updates() {
+        for tag in [
+            "v0.4.9",
+            "0.5.0",
+            "v0.5.0-rc.1",
+            "latest",
+            "",
+            "v-1.0.0",
+            "1.x.0",
+        ] {
+            let release: GitHubRelease =
+                serde_json::from_str(&release_json(tag, PAGE, ASSET)).unwrap();
+            let res = build_update_result(release, "0.5.0").unwrap();
+            assert!(!res.has_update, "{tag:?} must not be offered as an update");
+        }
+        let release: GitHubRelease =
+            serde_json::from_str(&release_json("v0.5.1", PAGE, ASSET)).unwrap();
+        assert!(build_update_result(release, "0.5.0").unwrap().has_update);
+    }
+
+    #[test]
+    fn test_malformed_release_json_is_rejected() {
+        for body in [
+            "",
+            "null",
+            "[]",
+            "{}",
+            r#"{"tag_name":"v1.0.0"}"#,
+            r#"{"tag_name":1,"html_url":"x"}"#,
+            "<html>rate limited</html>",
+        ] {
+            assert!(
+                serde_json::from_str::<GitHubRelease>(body).is_err(),
+                "{body:?} must not parse"
+            );
+        }
     }
 }

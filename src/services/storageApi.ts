@@ -562,9 +562,10 @@ export const storageApi = {
     await invoke('save_secret', { profileId, secret });
   },
 
-  async getSecret(profileId: string): Promise<string | null> {
-    if (!isTauri()) return null;
-    return await invoke<string | null>('get_secret', { profileId });
+  /** Whether a secret is stored in the OS keyring. The secret itself never reaches the webview. */
+  async hasSecret(profileId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    return await invoke<boolean>('has_secret', { profileId });
   },
 
   async deleteSecret(profileId: string): Promise<void> {

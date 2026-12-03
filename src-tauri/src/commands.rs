@@ -46,7 +46,7 @@ async fn resolve_sftp_credentials(
         if let Ok(Ok(Some(secret))) =
             tokio::task::spawn_blocking(move || KeyringService::get_secret(&pid)).await
         {
-            if config.key_path.is_some() {
+            if config.auth_type.as_deref() == Some("key") || config.key_path.is_some() {
                 config.passphrase = Some(secret);
             } else {
                 config.password = Some(secret);
@@ -535,9 +535,14 @@ pub async fn save_secret(profile_id: String, secret: String) -> Result<(), AppEr
     KeyringService::save_secret(&profile_id, &secret)
 }
 
+/// Tells the UI whether a secret is stored, without ever handing the secret to the webview:
+/// connections resolve secrets from the keyring on the Rust side (`resolve_sftp_credentials`).
 #[tauri::command]
-pub async fn get_secret(profile_id: String) -> Result<Option<String>, AppError> {
-    KeyringService::get_secret(&profile_id)
+pub async fn has_secret(profile_id: String) -> Result<bool, AppError> {
+    tokio::task::spawn_blocking(move || KeyringService::get_secret(&profile_id))
+        .await
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map(|secret| secret.is_some())
 }
 
 #[tauri::command]

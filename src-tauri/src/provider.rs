@@ -5,6 +5,15 @@ use crate::walk::WalkEntry;
 use async_trait::async_trait;
 use std::path::PathBuf;
 
+/// Largest preview the webview may request (the UI asks for 2 MiB). The size comes from the
+/// IPC caller: unbounded, a huge value would allocate gigabytes or abort the app.
+pub const MAX_PREVIEW_BYTES: usize = 8 * 1024 * 1024;
+
+/// Bounds a preview size requested over IPC to `MAX_PREVIEW_BYTES`.
+pub fn clamp_preview_len(max_bytes: usize) -> usize {
+    max_bytes.min(MAX_PREVIEW_BYTES)
+}
+
 #[async_trait]
 pub trait StorageProvider: Send + Sync {
     async fn list_dir(&self, path: &str) -> Result<Vec<FileEntry>, AppError>;
@@ -17,6 +26,7 @@ pub trait StorageProvider: Send + Sync {
     /// Fails when `dst` already exists or lies inside `src`. S3 copies server-side; SFTP has
     /// no copy operation, so its implementation streams the data through the client.
     async fn copy(&self, src: &str, dst: &str, is_dir: bool) -> Result<(), AppError>;
+    /// Reads at most `max_bytes` (clamped to `MAX_PREVIEW_BYTES`) from the start of `path`.
     async fn read_preview(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, AppError>;
     async fn upload_file(
         &self,
@@ -105,5 +115,18 @@ pub trait StorageProvider: Send + Sync {
 
     fn sudo_capability(&self) -> SudoCapability {
         SudoCapability::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_clamp_preview_len() {
+        assert_eq!(clamp_preview_len(0), 0);
+        assert_eq!(clamp_preview_len(2 * 1024 * 1024), 2 * 1024 * 1024);
+        assert_eq!(clamp_preview_len(MAX_PREVIEW_BYTES + 1), MAX_PREVIEW_BYTES);
+        assert_eq!(clamp_preview_len(usize::MAX), MAX_PREVIEW_BYTES);
     }
 }

@@ -794,10 +794,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set({ isConnecting: true, connectionError: null });
 
     try {
-      let secretVal = secret;
-      if (!secretVal && profile.authType !== 'agent') {
-        secretVal = (await storageApi.getSecret(profileId)) || undefined;
-      }
+      // Without an explicit secret, the backend reads it from the OS keyring itself.
+      const secretVal = profile.authType === 'agent' ? undefined : secret || undefined;
 
       let sessionInfo;
       if (profile.type === 's3') {
@@ -833,24 +831,6 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
           if (secretVal) connectParams.passphrase = secretVal;
         } else if (secretVal) {
           connectParams.password = secretVal;
-        }
-
-        if (profile.bastion?.enabled && !profile.bastion.profileId && profile.bastion.authType !== 'agent') {
-          const bSecret = await storageApi.getSecret(`${profile.id}:bastion`);
-          if (bSecret) {
-            if (profile.bastion.authType === 'password') {
-              connectParams.bastion = { ...profile.bastion, password: bSecret };
-            } else {
-              connectParams.bastion = { ...profile.bastion, passphrase: bSecret };
-            }
-          }
-        }
-
-        if (profile.proxy?.enabled && profile.proxy.username) {
-          const pSecret = await storageApi.getSecret(`${profile.id}:proxy`);
-          if (pSecret) {
-            connectParams.proxy = { ...profile.proxy, password: pSecret };
-          }
         }
 
         sessionInfo = await storageApi.connectSftp(connectParams);
@@ -994,7 +974,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set({ isConnecting: true, remoteNavigationError: null });
 
     try {
-      const secret = profile.authType === 'agent' ? undefined : ((await storageApi.getSecret(initiatingProfileId)) || undefined);
+      // Secrets (target, bastion, proxy) are resolved from the OS keyring by the backend.
       const isAgentAuth = profile.authType === 'agent';
       const isKeyAuth = !isAgentAuth && (profile.authType === 'key' || Boolean(profile.keyPath));
 
@@ -1009,32 +989,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         bastion: profile.bastion,
         proxy: profile.proxy,
       };
-      if (isAgentAuth) {
-        if (profile.keyPath) elevateParams.key_path = profile.keyPath;
-      } else if (isKeyAuth) {
-        if (profile.keyPath) elevateParams.key_path = profile.keyPath;
-        if (secret) elevateParams.passphrase = secret;
-      } else if (secret) {
-        elevateParams.password = secret;
-      }
-
-      if (profile.bastion?.enabled && !profile.bastion.profileId && profile.bastion.authType !== 'agent') {
-        const bSecret = await storageApi.getSecret(`${profile.id}:bastion`);
-        if (bSecret) {
-          if (profile.bastion.authType === 'password') {
-            elevateParams.bastion = { ...profile.bastion, password: bSecret };
-          } else {
-            elevateParams.bastion = { ...profile.bastion, passphrase: bSecret };
-          }
-        }
-      }
-
-      if (profile.proxy?.enabled && profile.proxy.username) {
-        const pSecret = await storageApi.getSecret(`${profile.id}:proxy`);
-        if (pSecret) {
-          elevateParams.proxy = { ...profile.proxy, password: pSecret };
-        }
-      }
+      if (profile.keyPath && (isAgentAuth || isKeyAuth)) elevateParams.key_path = profile.keyPath;
 
       const sessionInfo = await storageApi.connectSftp(elevateParams);
 

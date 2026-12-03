@@ -82,7 +82,8 @@ pub async fn walk_remote<P: StorageProvider + ?Sized>(
             if !is_safe_relative_path(&relative_path) {
                 continue;
             }
-            if item.is_dir {
+            // Never descend through a link: its target may lie outside `root`.
+            if item.is_dir && !item.is_symlink {
                 pending.push_back(relative_path.clone());
             }
             entries.push(WalkEntry {
@@ -97,6 +98,22 @@ pub async fn walk_remote<P: StorageProvider + ?Sized>(
         }
     }
     Ok(entries)
+}
+
+/// Paths below `root` whose attributes a recursive chmod/chown changes, deepest first.
+///
+/// Symbolic links are skipped: SFTP `setstat` follows them, so a link to `/etc` inside the
+/// tree would change the permissions of the target outside it. Unsafe relative paths
+/// (`..`, absolute, backslashes) are dropped as well.
+pub fn recursive_attribute_targets(root: &str, entries: &[WalkEntry]) -> Vec<String> {
+    let mut kept: Vec<&WalkEntry> = entries
+        .iter()
+        .filter(|e| !e.is_symlink && is_safe_relative_path(&e.relative_path))
+        .collect();
+    kept.sort_by_key(|e| std::cmp::Reverse(e.relative_path.len()));
+    kept.iter()
+        .map(|e| join_remote(root, &e.relative_path))
+        .collect()
 }
 
 /// True when `dst` is `src` itself or lies below it (`/`-separated remote paths).
@@ -461,5 +478,117 @@ mod tests {
         assert_eq!(join_remote("/", "a"), "/a");
         assert_eq!(join_remote("/srv", "a/b"), "/srv/a/b");
         assert_eq!(join_remote("/srv", ""), "/srv");
+    }
+
+    fn entry(path: &str, is_dir: bool, is_symlink: bool) -> WalkEntry {
+        WalkEntry {
+            relative_path: path.to_string(),
+            is_dir,
+            is_symlink,
+            size: 0,
+        }
+    }
+
+    #[test]
+    fn recursive_attribute_targets_skip_symlinks_and_unsafe_paths() {
+        let entries = vec![
+            entry("a", true, false),
+            entry("a/file.txt", false, false),
+            entry("etc-link", true, true),
+            entry("a/shadow-link", false, true),
+            entry("../escape", false, false),
+            entry("/abs", false, false),
+            entry("a\\b", false, false),
+        ];
+        let targets = recursive_attribute_targets("/srv/www", &entries);
+        assert_eq!(targets, vec!["/srv/www/a/file.txt", "/srv/www/a"]);
+    }
+
+    /// Minimal remote tree: `root/` holds `dir/` and `link` (a symlink reported as a directory,
+    /// as a server resolving links would do); listing `root/link` would expose `/etc`.
+    struct LinkTree;
+
+    fn file_entry(name: &str, is_dir: bool, is_symlink: bool) -> crate::models::FileEntry {
+        crate::models::FileEntry {
+            name: name.into(),
+            path: name.into(),
+            is_dir,
+            is_symlink,
+            size: 1,
+            modified_at: String::new(),
+            permissions: None,
+            owner: None,
+            group: None,
+            etag: None,
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl StorageProvider for LinkTree {
+        async fn list_dir(&self, path: &str) -> Result<Vec<crate::models::FileEntry>, AppError> {
+            Ok(match path {
+                "/root" => vec![
+                    file_entry("dir", true, false),
+                    file_entry("link", true, true),
+                ],
+                "/root/dir" => vec![file_entry("f.txt", false, false)],
+                "/root/link" => vec![file_entry("shadow", false, false)],
+                other => panic!("unexpected listing of {other}"),
+            })
+        }
+        async fn create_dir(&self, _: &str) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn delete(&self, _: &str, _: bool) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn rename(&self, _: &str, _: &str) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn create_file(&self, _: &str) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn copy(&self, _: &str, _: &str, _: bool) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn read_preview(&self, _: &str, _: usize) -> Result<Vec<u8>, AppError> {
+            unreachable!()
+        }
+        async fn upload_file(
+            &self,
+            _: PathBuf,
+            _: String,
+            _: &mut crate::transfer::TransferHandle,
+        ) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn download_file(
+            &self,
+            _: String,
+            _: PathBuf,
+            _: &mut crate::transfer::TransferHandle,
+        ) -> Result<(), AppError> {
+            unreachable!()
+        }
+        async fn set_permissions(
+            &self,
+            _: &str,
+            _: Option<u32>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: bool,
+        ) -> Result<(), AppError> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn walk_remote_never_descends_through_symlinks() {
+        let entries = walk_remote(&LinkTree, "/root").await.unwrap();
+        let paths: Vec<&str> = entries.iter().map(|e| e.relative_path.as_str()).collect();
+        assert_eq!(paths, vec!["dir", "link", "dir/f.txt"]);
+        // The link itself is reported but excluded from a recursive chmod/chown.
+        let targets = recursive_attribute_targets("/root", &entries);
+        assert_eq!(targets, vec!["/root/dir/f.txt", "/root/dir"]);
     }
 }

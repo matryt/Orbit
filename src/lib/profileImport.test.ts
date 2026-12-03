@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   validateSshHostString,
   validateS3EndpointUrl,
+  validateSshUsername,
   isSafeProfileId,
   sanitizeImportedProfile,
   parseAndValidateProfilesJson,
@@ -42,6 +43,54 @@ describe('profileImport security & validation', () => {
     // Non-HTTP protocol
     const file = validateS3EndpointUrl('file:///etc/passwd');
     assert.equal(file.valid, false);
+  });
+
+  it('rejects metadata endpoints hidden behind alternative address forms', () => {
+    for (const endpoint of [
+      'http://[fd00:ec2::254]/',
+      'http://[::ffff:169.254.169.254]/',
+      'http://2852039166/',
+      'http://0xA9FEA9FE/',
+      'http://169.254.170.2/v2/credentials',
+      'http://METADATA.GOOGLE.INTERNAL./',
+      'http://100.100.100.200/latest/meta-data/',
+    ]) {
+      assert.equal(validateS3EndpointUrl(endpoint).valid, false, endpoint);
+    }
+    for (const endpoint of ['http://127.0.0.1:9000', 'http://[::1]:9000', 'http://10.0.0.5:9000', 'https://169.254.example.com']) {
+      assert.equal(validateS3EndpointUrl(endpoint).valid, true, endpoint);
+    }
+  });
+
+  it('rejects host and user names that ssh would parse as options', () => {
+    assert.equal(validateSshHostString('-oProxyCommand=calc').valid, false);
+    assert.equal(validateSshUsername('-oProxyCommand=sh -c id').valid, false);
+    assert.equal(validateSshUsername(' -l').valid, false);
+    assert.equal(validateSshUsername('bob\nx').valid, false);
+    assert.equal(validateSshUsername('deploy').valid, true);
+    assert.equal(validateSshUsername('DOMAIN\\john doe').valid, true);
+    assert.equal(validateSshUsername(undefined).valid, true);
+
+    const { profile, warnings } = sanitizeImportedProfile(
+      { id: 'p1', name: 'evil', type: 'sftp', host: 'srv.corp', username: '-oProxyCommand=calc' },
+      new Set(),
+    );
+    assert.equal(profile, null);
+    assert.ok(warnings[0].includes("'-'"));
+
+    const withBastion = sanitizeImportedProfile(
+      {
+        id: 'p2',
+        name: 'jump',
+        type: 'sftp',
+        host: 'srv.corp',
+        username: 'deploy',
+        bastion: { enabled: true, host: 'jump.corp', username: '-oProxyCommand=calc' },
+      },
+      new Set(),
+    );
+    assert.ok(withBastion.profile);
+    assert.equal(withBastion.profile.bastion, undefined);
   });
 
   it('prevents keyring key collision by checking for colons in profile IDs', () => {

@@ -40,6 +40,40 @@ pub fn validate_ssh_host(host: &str) -> Result<(), crate::error::AppError> {
             "Adresse d'hôte invalide : caractère interdit {c:?}."
         )));
     }
+    // `ssh` / PuTTY would parse a leading dash as an option (`-oProxyCommand=...` runs a command).
+    if host.starts_with('-') {
+        return Err(crate::error::AppError::Config(
+            "Adresse d'hôte invalide : elle ne peut pas commencer par '-'.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Longest user name accepted (well above any real POSIX or Windows account name).
+const MAX_USERNAME_LEN: usize = 256;
+
+/// Checks an SSH user name before it reaches `ssh` / PuTTY command lines or the SSH handshake.
+///
+/// The user name ends up in the `user@host` argument of the external terminal: a leading dash
+/// would turn it into an option (`-oProxyCommand=...` executes a local command), and control
+/// characters could split the command line. Spaces, `@` and `\` stay allowed (Windows domain
+/// and e-mail style accounts).
+pub fn validate_ssh_username(user: &str) -> Result<(), crate::error::AppError> {
+    if user.len() > MAX_USERNAME_LEN {
+        return Err(crate::error::AppError::Config(format!(
+            "Le nom d'utilisateur dépasse {MAX_USERNAME_LEN} caractères."
+        )));
+    }
+    if user.chars().any(char::is_control) {
+        return Err(crate::error::AppError::Config(
+            "Nom d'utilisateur invalide : caractère de contrôle interdit.".into(),
+        ));
+    }
+    if user.trim_start().starts_with('-') {
+        return Err(crate::error::AppError::Config(
+            "Nom d'utilisateur invalide : il ne peut pas commencer par '-'.".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -436,6 +470,155 @@ impl HostKeyPromptHandler for TauriHostKeyPromptHandler {
     }
 }
 
+// ---------------------------------------------------------------------------
+// known_hosts markers: @cert-authority and @revoked (OpenSSH semantics)
+// ---------------------------------------------------------------------------
+
+use russh::keys::ssh_key::{Certificate, public::KeyData};
+
+/// Matches `text` against an OpenSSH glob (`*` any run, `?` one character), case-insensitively.
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut pi, mut ti) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(sp) = star {
+            pi = sp + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|&c| c == '*')
+}
+
+/// Matches a known_hosts host-pattern list (`a,*.b,!c`) like OpenSSH's `match_hostname`:
+/// the name is `host` on port 22 and `[host]:port` otherwise, any matching negated pattern
+/// rejects the entry, otherwise one positive match is needed. Hashed (`|1|`) patterns never
+/// match: OpenSSH does not hash marker lines.
+pub fn known_hosts_patterns_match(patterns: &str, host: &str, port: u16) -> bool {
+    let name = if port == 22 {
+        host.to_string()
+    } else {
+        format!("[{host}]:{port}")
+    };
+    let mut positive = false;
+    for pattern in patterns.split(',').filter(|p| !p.is_empty()) {
+        if let Some(negated) = pattern.strip_prefix('!') {
+            if glob_match(negated, &name) {
+                return false;
+            }
+        } else if glob_match(pattern, &name) {
+            positive = true;
+        }
+    }
+    positive
+}
+
+/// Yields `(patterns, key)` for every `marker` line (`@cert-authority` / `@revoked`).
+fn marker_entries<'a>(
+    known_hosts: &'a str,
+    marker: &'a str,
+) -> impl Iterator<Item = (&'a str, KeyData)> + 'a {
+    known_hosts.lines().filter_map(move |line| {
+        let mut parts = line.split_whitespace();
+        if parts.next()? != marker {
+            return None;
+        }
+        let patterns = parts.next()?;
+        let _key_type = parts.next()?;
+        let key = russh::keys::parse_public_key_base64(parts.next()?).ok()?;
+        Some((patterns, key.key_data().clone()))
+    })
+}
+
+/// True when `key` is listed in a `@revoked` line applying to `host:port`.
+pub fn is_key_revoked(known_hosts: &str, host: &str, port: u16, key: &KeyData) -> bool {
+    marker_entries(known_hosts, "@revoked")
+        .any(|(patterns, k)| &k == key && known_hosts_patterns_match(patterns, host, port))
+}
+
+/// True when `ca_key` is declared as `@cert-authority` for `host:port`.
+pub fn is_trusted_cert_authority(
+    known_hosts: &str,
+    host: &str,
+    port: u16,
+    ca_key: &KeyData,
+) -> bool {
+    marker_entries(known_hosts, "@cert-authority")
+        .any(|(patterns, k)| &k == ca_key && known_hosts_patterns_match(patterns, host, port))
+}
+
+/// Result of checking a host certificate presented by the server.
+#[derive(Debug, PartialEq, Eq)]
+pub enum HostCertCheck {
+    /// Signed by a trusted, non-revoked CA and valid for this host now.
+    Trusted,
+    /// Well-formed but no `@cert-authority` trusts its CA: fall back to the plain key.
+    UnknownAuthority,
+    /// Must be refused (bad signature, user certificate, expired, wrong host, revoked...).
+    Invalid(String),
+}
+
+/// Validates a host certificate the way OpenSSH does before trusting it.
+pub fn check_host_certificate(
+    cert: &Certificate,
+    host: &str,
+    port: u16,
+    known_hosts: &str,
+    now_ts: u64,
+) -> HostCertCheck {
+    if let Err(e) = cert.verify_signature() {
+        return HostCertCheck::Invalid(format!("Signature du certificat d'hôte invalide : {e}"));
+    }
+    // A *user* certificate signed by the same CA must never authenticate a server.
+    if !cert.cert_type().is_host() {
+        return HostCertCheck::Invalid(
+            "Le serveur présente un certificat utilisateur au lieu d'un certificat d'hôte.".into(),
+        );
+    }
+    if now_ts < cert.valid_after() || now_ts >= cert.valid_before() {
+        return HostCertCheck::Invalid(format!(
+            "Certificat d'hôte SSH expiré ou pas encore valide (validité: {} - {})",
+            cert.valid_after(),
+            cert.valid_before()
+        ));
+    }
+    let principals = cert.valid_principals();
+    if !principals.is_empty()
+        && !principals
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(host) || (p.starts_with("*.") && glob_match(p, host)))
+    {
+        return HostCertCheck::Invalid(format!(
+            "Le certificat d'hôte n'est pas valide pour {host} (principaux autorisés: {principals:?})"
+        ));
+    }
+    let ca_key = cert.signature_key();
+    if is_key_revoked(known_hosts, host, port, ca_key)
+        || is_key_revoked(known_hosts, host, port, cert.public_key())
+    {
+        return HostCertCheck::Invalid(
+            "L'autorité de certification ou la clé de ce certificat est révoquée (@revoked)."
+                .into(),
+        );
+    }
+    if is_trusted_cert_authority(known_hosts, host, port, ca_key) {
+        HostCertCheck::Trusted
+    } else {
+        HostCertCheck::UnknownAuthority
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,11 +799,46 @@ server.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOLD_ED old_ed_key
             "a/b",
             "a\\b",
             "nbsp\u{a0}host",
+            "-oProxyCommand=calc",
+            "-J",
             too_long.as_str(),
         ] {
             assert!(
                 validate_ssh_host(host).is_err(),
                 "{host:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_ssh_username() {
+        for user in [
+            "root",
+            "deploy-bot",
+            "john.doe",
+            "DOMAIN\\user",
+            "a@b.com",
+            "John Doe",
+            "",
+        ] {
+            assert!(
+                validate_ssh_username(user).is_ok(),
+                "{user:?} should be accepted"
+            );
+        }
+        let too_long = "u".repeat(MAX_USERNAME_LEN + 1);
+        for user in [
+            "-oProxyCommand=sh -c 'id'",
+            " -oProxyCommand=calc",
+            "-l",
+            "user\nother",
+            "user\0",
+            "user\r",
+            too_long.as_str(),
+        ] {
+            assert!(
+                validate_ssh_username(user).is_err(),
+                "{user:?} should be rejected"
             );
         }
     }
@@ -689,5 +907,145 @@ server.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOLD_ED old_ed_key
         assert!(updated.contains("srv.example ssh-ed25519 PORT22"));
         assert!(!updated.contains("OLD"));
         assert!(updated.contains(&format!("[srv.example]:2222 {}", key.to_openssh().unwrap())));
+    }
+
+    // Test material generated with `ssh-keygen` (throwaway keys, never used elsewhere):
+    // a CA, a host certificate and a *user* certificate for the same key, both for
+    // principal `srv.example.com`, valid forever.
+    const TEST_CA: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICcq4pNkHGGlWTGm4q9pCQx51dpSWFICap2itLK2UA0B";
+    const TEST_HOST_CERT: &str = "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAII4Je/KSJqLpre1kr9FwBzyO736tt2DW7TkHrHqBfK05AAAAIDS+mfZEq/oEBsCAeLD6Bo4WvlAWjQET6UiGbgyFX6xNAAAAAAAAAAAAAAACAAAAAWgAAAATAAAAD3Nydi5leGFtcGxlLmNvbQAAAAAAAAAA//////////8AAAAAAAAAAAAAAAAAAAAzAAAAC3NzaC1lZDI1NTE5AAAAICcq4pNkHGGlWTGm4q9pCQx51dpSWFICap2itLK2UA0BAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEAqp21dp5TnGPENBD3113xiBayGGd/vjooReoVeFM0knN8+H/o8NHKwXYS3Sy3JHl1nDjiA4/W3pgj8mY/NLcUE";
+    const TEST_USER_CERT: &str = "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAID4Sf+Kunqy/R0qiXl9IYwBEqa2gqcnu1UzTnRDN1SgFAAAAIDS+mfZEq/oEBsCAeLD6Bo4WvlAWjQET6UiGbgyFX6xNAAAAAAAAAAAAAAABAAAAAXUAAAATAAAAD3Nydi5leGFtcGxlLmNvbQAAAAAAAAAA//////////8AAAAAAAAAZQAAABdwZXJtaXQtYWdlbnQtZm9yd2FyZGluZwAAAAAAAAAWcGVybWl0LXBvcnQtZm9yd2FyZGluZwAAAAAAAAAKcGVybWl0LXB0eQAAAAAAAAAOcGVybWl0LXVzZXItcmMAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAgJyrik2QcYaVZMabir2kJDHnV2lJYUgJqnaK0srZQDQEAAABTAAAAC3NzaC1lZDI1NTE5AAAAQJzMk7dFKsiBYJDESroIDC1tTJIhcGm02wDnNb8FP61rCks9d07gUvrDd9QnP1ZGVMQteWoOx/SxMZZ/wJkK3Qg=";
+    const NOW: u64 = 1_800_000_000;
+
+    fn cert(raw: &str) -> Certificate {
+        Certificate::from_openssh(raw).unwrap()
+    }
+
+    fn ca_line(patterns: &str) -> String {
+        format!("@cert-authority {patterns} {TEST_CA}\n")
+    }
+
+    #[test]
+    fn test_known_hosts_patterns_match() {
+        assert!(known_hosts_patterns_match(
+            "*.example.com",
+            "srv.example.com",
+            22
+        ));
+        // The dot is part of the pattern: no suffix confusion.
+        assert!(!known_hosts_patterns_match(
+            "*.example.com",
+            "evilexample.com",
+            22
+        ));
+        assert!(!known_hosts_patterns_match(
+            "*.example.com",
+            "example.com",
+            22
+        ));
+        assert!(known_hosts_patterns_match(
+            "SRV.Example.com",
+            "srv.example.com",
+            22
+        ));
+        assert!(known_hosts_patterns_match("srv?.corp", "srv1.corp", 22));
+        // Negation wins over any positive match.
+        assert!(!known_hosts_patterns_match("*,!bad.corp", "bad.corp", 22));
+        assert!(known_hosts_patterns_match("*,!bad.corp", "good.corp", 22));
+        // Non-standard ports need the bracketed form, as in OpenSSH.
+        assert!(!known_hosts_patterns_match("srv.corp", "srv.corp", 2222));
+        assert!(known_hosts_patterns_match(
+            "[srv.corp]:2222",
+            "srv.corp",
+            2222
+        ));
+        assert!(known_hosts_patterns_match(
+            "[*.corp]:2222",
+            "srv.corp",
+            2222
+        ));
+        assert!(!known_hosts_patterns_match("*.corp", "srv.corp", 2222));
+        assert!(known_hosts_patterns_match("*", "srv.corp", 2222));
+        assert!(!known_hosts_patterns_match("|1|abc=|def=", "srv.corp", 22));
+        assert!(!known_hosts_patterns_match("", "srv.corp", 22));
+    }
+
+    #[test]
+    fn test_host_certificate_trusted_by_matching_ca() {
+        let kh = ca_line("*.example.com");
+        assert_eq!(
+            check_host_certificate(&cert(TEST_HOST_CERT), "srv.example.com", 22, &kh, NOW),
+            HostCertCheck::Trusted
+        );
+    }
+
+    #[test]
+    fn test_host_certificate_ca_scope_is_enforced() {
+        let c = cert(TEST_HOST_CERT);
+        // CA only trusted for another domain, or excluded by negation, or no CA at all.
+        for kh in [
+            ca_line("*.other.com"),
+            ca_line("*,!srv.example.com"),
+            ca_line("[srv.example.com]:2222"),
+            String::new(),
+        ] {
+            assert_eq!(
+                check_host_certificate(&c, "srv.example.com", 22, &kh, NOW),
+                HostCertCheck::UnknownAuthority,
+                "{kh}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_user_certificate_is_refused_as_host_certificate() {
+        let kh = ca_line("*");
+        assert!(matches!(
+            check_host_certificate(&cert(TEST_USER_CERT), "srv.example.com", 22, &kh, NOW),
+            HostCertCheck::Invalid(_)
+        ));
+    }
+
+    #[test]
+    fn test_host_certificate_principal_mismatch_is_refused() {
+        let kh = ca_line("*");
+        assert!(matches!(
+            check_host_certificate(&cert(TEST_HOST_CERT), "evil.example.org", 22, &kh, NOW),
+            HostCertCheck::Invalid(_)
+        ));
+    }
+
+    #[test]
+    fn test_revoked_ca_or_key_is_refused() {
+        let c = cert(TEST_HOST_CERT);
+        let revoked_ca = format!("{}@revoked * {TEST_CA}\n", ca_line("*"));
+        assert!(matches!(
+            check_host_certificate(&c, "srv.example.com", 22, &revoked_ca, NOW),
+            HostCertCheck::Invalid(_)
+        ));
+
+        let host_key = russh::keys::ssh_key::PublicKey::from(c.public_key().clone());
+        let revoked_key = format!(
+            "{}@revoked srv.example.com {}\n",
+            ca_line("*"),
+            host_key.to_openssh().unwrap()
+        );
+        assert!(matches!(
+            check_host_certificate(&c, "srv.example.com", 22, &revoked_key, NOW),
+            HostCertCheck::Invalid(_)
+        ));
+        assert!(is_key_revoked(
+            &revoked_key,
+            "srv.example.com",
+            22,
+            c.public_key()
+        ));
+        assert!(!is_key_revoked(
+            &revoked_key,
+            "other.example.com",
+            22,
+            c.public_key()
+        ));
     }
 }

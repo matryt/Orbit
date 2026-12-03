@@ -30,6 +30,62 @@ const MULTIPART_COPY_PART_BYTES: u64 = 512 * 1024 * 1024;
 /// Longest validity accepted by SigV4 presigned URLs (7 days).
 pub const MAX_PRESIGN_EXPIRY_SECS: u64 = 7 * 24 * 60 * 60;
 
+/// Host names of cloud instance metadata services. Requests signed with the user's keys must
+/// never reach them (SSRF), whatever the origin of the endpoint (typed, imported, synced).
+const METADATA_HOSTNAMES: &[&str] = &[
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata",
+    "instance-data",
+    "instance-data.ec2.internal",
+];
+
+/// True when `host` (a URL host, IPv6 in brackets or not) points at a metadata service:
+/// the IPv4 link-local range (AWS, Azure, GCP, ECS...), Alibaba's `100.100.100.200`, AWS IMDS
+/// over IPv6 and their IPv4-mapped IPv6 forms.
+pub fn is_metadata_host(host: &str) -> bool {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if METADATA_HOSTNAMES.contains(&host.as_str()) {
+        return true;
+    }
+    let is_bad_v4 = |v4: Ipv4Addr| v4.is_link_local() || v4 == Ipv4Addr::new(100, 100, 100, 200);
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => is_bad_v4(v4),
+        Ok(IpAddr::V6(v6)) => {
+            v6 == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)
+                || v6.to_ipv4_mapped().is_some_and(is_bad_v4)
+        }
+        Err(_) => false,
+    }
+}
+
+/// Checks a custom S3 endpoint (already prefixed with a scheme) before any signed request.
+pub fn validate_s3_endpoint(endpoint_url: &str) -> Result<(), AppError> {
+    let url = reqwest::Url::parse(endpoint_url)
+        .map_err(|e| AppError::Config(format!("Endpoint S3 invalide ({endpoint_url}) : {e}")))?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err(AppError::Config(
+            "Le protocole de l'endpoint S3 doit être http ou https.".into(),
+        ));
+    }
+    // The URL parser normalises numeric hosts (`http://2852039166/` -> `169.254.169.254`).
+    let host = url
+        .host_str()
+        .ok_or_else(|| AppError::Config("L'endpoint S3 n'a pas d'hôte.".into()))?;
+    if is_metadata_host(host) {
+        return Err(AppError::Config(format!(
+            "L'endpoint S3 cible un service de métadonnées d'instance ({host}) : refusé (SSRF)."
+        )));
+    }
+    Ok(())
+}
+
 pub struct S3Provider {
     /// Client bound to the configured region.
     client: Client,
@@ -121,6 +177,9 @@ impl S3Provider {
             "orbit",
         );
         let endpoint_url = normalize_endpoint(config.endpoint.as_deref());
+        if let Some(ref ep) = endpoint_url {
+            validate_s3_endpoint(ep)?;
+        }
         let client = build_client(&credentials, &region_str, endpoint_url.as_deref());
 
         let bucket = if config.all_buckets {
@@ -1101,9 +1160,13 @@ impl StorageProvider for S3Provider {
     }
 
     async fn read_preview(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, AppError> {
+        let max_bytes = crate::provider::clamp_preview_len(max_bytes);
+        if max_bytes == 0 {
+            return Ok(Vec::new());
+        }
         let loc = self.locate(path).await?;
         let key = Self::normalize_key(&loc.path);
-        let range = format!("bytes=0-{}", max_bytes.saturating_sub(1));
+        let range = format!("bytes=0-{}", max_bytes - 1);
 
         let resp = loc
             .client
@@ -1115,13 +1178,19 @@ impl StorageProvider for S3Provider {
             .await
             .map_err(|e| AppError::S3(format!("Impossible de lire la prévisualisation : {}", e)))?;
 
-        let data = resp
-            .body
-            .collect()
-            .await
-            .map_err(|e| AppError::S3(format!("Erreur de lecture du flux : {}", e)))?;
-
-        Ok(data.into_bytes().to_vec())
+        // Stream with a hard cap: a server ignoring `Range` must not make us buffer the object.
+        let mut body = resp.body;
+        let mut data = Vec::new();
+        while let Some(chunk) = body.next().await {
+            let chunk =
+                chunk.map_err(|e| AppError::S3(format!("Erreur de lecture du flux : {}", e)))?;
+            let remaining = max_bytes - data.len();
+            data.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+            if data.len() >= max_bytes {
+                break;
+            }
+        }
+        Ok(data)
     }
 
     async fn presigned_url(&self, path: &str, expires_in_secs: u64) -> Result<String, AppError> {
@@ -1552,6 +1621,48 @@ mod tests {
 
         let err_empty = provider.fingerprint("").await.unwrap_err();
         assert!(matches!(err_empty, AppError::InvalidPath(_)));
+    }
+
+    #[test]
+    fn test_metadata_endpoints_are_rejected() {
+        for ep in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://169.254.170.2/v2/credentials",
+            "http://2852039166/",
+            "http://0xA9FEA9FE/",
+            "http://[fd00:ec2::254]/",
+            "http://[::ffff:169.254.169.254]/",
+            "http://METADATA.GOOGLE.INTERNAL./",
+            "http://100.100.100.200/",
+            "ftp://s3.example.com",
+        ] {
+            assert!(validate_s3_endpoint(ep).is_err(), "{ep} must be rejected");
+        }
+        for ep in [
+            "https://s3.eu-west-1.amazonaws.com",
+            "http://127.0.0.1:9000",
+            "http://[::1]:9000",
+            "http://minio.local:9000",
+            "https://169.254.example.com",
+        ] {
+            assert!(validate_s3_endpoint(ep).is_ok(), "{ep} must be accepted");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_provider_refuses_metadata_endpoint() {
+        let res = S3Provider::new(S3ConnectConfig {
+            profile_id: "p".into(),
+            endpoint: Some("169.254.169.254".into()),
+            bucket: "b".into(),
+            all_buckets: false,
+            region: None,
+            access_key: "AK".into(),
+            secret_key: Some("SK".into()),
+            force_path_style: None,
+        })
+        .await;
+        assert!(res.is_err());
     }
 
     async fn test_provider(endpoint: Option<&str>) -> S3Provider {

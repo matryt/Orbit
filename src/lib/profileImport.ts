@@ -18,7 +18,73 @@ export function validateSshHostString(host: string): { valid: boolean; error?: s
   if (FORBIDDEN_HOST_CHARS.test(trimmed)) {
     return { valid: false, error: "L'adresse de l'hôte contient un caractère interdit ou de contrôle." };
   }
+  // `ssh` would read a leading dash as an option (`-oProxyCommand=...` runs a local command).
+  if (trimmed.startsWith('-')) {
+    return { valid: false, error: "L'adresse de l'hôte ne peut pas commencer par '-'." };
+  }
   return { valid: true };
+}
+
+const MAX_USERNAME_LEN = 256;
+
+/**
+ * Validates an SSH user name (mirrors `validate_ssh_username` in Rust): no control characters
+ * and no leading dash, which `ssh` would parse as an option in the external terminal.
+ */
+export function validateSshUsername(user: string | undefined): { valid: boolean; error?: string } {
+  if (user === undefined) return { valid: true };
+  if (user.length > MAX_USERNAME_LEN) {
+    return { valid: false, error: `Le nom d'utilisateur dépasse ${MAX_USERNAME_LEN} caractères.` };
+  }
+  if (/[\x00-\x1f\x7f-\x9f]/.test(user)) {
+    return { valid: false, error: "Le nom d'utilisateur contient un caractère de contrôle." };
+  }
+  if (user.trimStart().startsWith('-')) {
+    return { valid: false, error: "Le nom d'utilisateur ne peut pas commencer par '-'." };
+  }
+  return { valid: true };
+}
+
+const METADATA_HOSTNAMES = new Set([
+  'metadata.google.internal',
+  'metadata.goog',
+  'metadata',
+  'instance-data',
+  'instance-data.ec2.internal',
+  // Alibaba Cloud instance metadata.
+  '100.100.100.200',
+  // AWS IMDS over IPv6.
+  'fd00:ec2::254',
+]);
+
+/** Parses a dotted IPv4 address; `null` when `host` is not one. */
+function parseIpv4(host: string): number[] | null {
+  const parts = host.split('.');
+  if (parts.length !== 4) return null;
+  const bytes = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : NaN));
+  return bytes.every((b) => b >= 0 && b <= 255) ? bytes : null;
+}
+
+/**
+ * True when `hostname` (as returned by `URL.hostname`, already normalised by the URL parser:
+ * decimal/hex IPv4 forms are rewritten to dotted form) targets a cloud metadata service.
+ * Exported for tests.
+ */
+export function isMetadataHost(hostname: string): boolean {
+  // IPv6 literals keep their brackets in `URL.hostname`; a trailing dot is a valid FQDN form.
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (METADATA_HOSTNAMES.has(host)) return true;
+
+  // IPv4-mapped IPv6 (`::ffff:169.254.169.254` is normalised to `::ffff:a9fe:a9fe`).
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (mapped) {
+    const hi = parseInt(mapped[1], 16);
+    return hi >> 8 === 169 && (hi & 0xff) === 254;
+  }
+
+  const v4 = parseIpv4(host);
+  // The whole IPv4 link-local range: every cloud exposes its metadata service there.
+  return v4 !== null && v4[0] === 169 && v4[1] === 254;
 }
 
 /**
@@ -34,13 +100,7 @@ export function validateS3EndpointUrl(endpoint: string | undefined): { valid: bo
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return { valid: false, error: "Le protocole de l'endpoint S3 doit être http ou https." };
     }
-    const hostname = parsed.hostname.toLowerCase();
-    if (
-      hostname === '169.254.169.254' ||
-      hostname === 'fd00:ec2::254' ||
-      hostname === 'instance-data' ||
-      hostname === 'metadata.google.internal'
-    ) {
+    if (isMetadataHost(parsed.hostname)) {
       return { valid: false, error: "L'endpoint cible une adresse de métadonnées d'instance interdite (SSRF)." };
     }
     return { valid: true };
@@ -107,6 +167,11 @@ export function sanitizeImportedProfile(
 
     const port = isValidPort(raw.port) ? raw.port : 22;
     const username = typeof raw.username === 'string' ? raw.username.trim() : undefined;
+    const userCheck = validateSshUsername(username);
+    if (!userCheck.valid) {
+      warnings.push(`Profil '${name}' ignoré : ${userCheck.error}`);
+      return { profile: null, warnings, originalId: rawId };
+    }
     const authType: SshAuthType | undefined =
       raw.authType === 'agent' || raw.authType === 'key' || raw.authType === 'password'
         ? raw.authType
@@ -125,7 +190,12 @@ export function sanitizeImportedProfile(
           ? raw.bastion.authType
           : undefined;
 
-      if (bHost) {
+      const bUsername = typeof raw.bastion.username === 'string' ? raw.bastion.username.trim() : undefined;
+      const bUserCheck = validateSshUsername(bUsername);
+
+      if (!bUserCheck.valid) {
+        warnings.push(`Bastion du profil '${name}' ignoré : ${bUserCheck.error}`);
+      } else if (bHost) {
         const bHostCheck = validateSshHostString(bHost);
         if (!bHostCheck.valid) {
           warnings.push(`Bastion du profil '${name}' ignoré : ${bHostCheck.error}`);
@@ -135,7 +205,7 @@ export function sanitizeImportedProfile(
             profileId: bPid || undefined,
             host: bHost,
             port: isValidPort(raw.bastion.port) ? raw.bastion.port : 22,
-            username: typeof raw.bastion.username === 'string' ? raw.bastion.username.trim() : undefined,
+            username: bUsername,
             authType: bAuthType,
             keyPath: typeof raw.bastion.keyPath === 'string' ? raw.bastion.keyPath.trim() : undefined,
             agentSocket: typeof raw.bastion.agentSocket === 'string' ? raw.bastion.agentSocket.trim() : undefined,
