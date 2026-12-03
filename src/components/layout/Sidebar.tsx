@@ -179,7 +179,7 @@ export const Sidebar: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <div className="truncate leading-tight">{profile.name}</div>
                       <div className="text-[10px] text-zinc-500 truncate mt-0.5 font-mono">
-                        {profile.bucket || profile.host || 'orbit-storage'}
+                        {profile.allBuckets ? 'Tous les buckets' : profile.bucket || profile.host || 'orbit-storage'}
                       </div>
                     </div>
                   </div>

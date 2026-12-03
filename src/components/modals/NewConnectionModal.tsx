@@ -6,6 +6,7 @@ import { parsePortInput, resolvePort } from '../../lib/portUtils';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import {
   X,
+  Layers,
   Cloud,
   Server,
   Lock,
@@ -45,6 +46,7 @@ export const NewConnectionModal: React.FC = () => {
   // S3 state
   const [endpoint, setEndpoint] = useState('');
   const [bucket, setBucket] = useState('');
+  const [allBuckets, setAllBuckets] = useState(false);
   const [region, setRegion] = useState('eu-west-3');
   const [accessKey, setAccessKey] = useState('');
   const [secretKey, setSecretKey] = useState('');
@@ -112,6 +114,7 @@ export const NewConnectionModal: React.FC = () => {
       setName(editingProfile.name);
       setEndpoint(editingProfile.endpoint || '');
       setBucket(editingProfile.bucket || '');
+      setAllBuckets(Boolean(editingProfile.allBuckets));
       setRegion(editingProfile.region || 'eu-west-3');
       setAccessKey(editingProfile.accessKey || '');
       setHost(editingProfile.host || '');
@@ -194,6 +197,7 @@ export const NewConnectionModal: React.FC = () => {
       setName('');
       setEndpoint('');
       setBucket('');
+      setAllBuckets(false);
       setRegion('eu-west-3');
       setAccessKey('');
       setSecretKey('');
@@ -313,11 +317,11 @@ export const NewConnectionModal: React.FC = () => {
     setShowLogs(false);
 
     if (type === 's3') {
-      if (!bucket.trim()) {
+      if (!allBuckets && !bucket.trim()) {
         setTestResult({
           type: 'error',
-          message: 'Veuillez saisir un nom de bucket S3.',
-          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Bucket est obligatoire.`],
+          message: 'Veuillez saisir un nom de bucket S3, ou activer « Tous les buckets ».',
+          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Bucket est obligatoire sauf en mode « Tous les buckets ».`],
         });
         return;
       }
@@ -335,7 +339,8 @@ export const NewConnectionModal: React.FC = () => {
         const res = await storageApi.testS3Connection({
           profile_id: editingProfile?.id || `test-${Date.now()}`,
           endpoint: endpoint.trim() || undefined,
-          bucket: bucket.trim(),
+          bucket: allBuckets ? '' : bucket.trim(),
+          allBuckets,
           region: region.trim() || undefined,
           accessKey: accessKey.trim(),
           secretKey: secretKey.trim() || undefined,
@@ -494,6 +499,14 @@ export const NewConnectionModal: React.FC = () => {
     e.preventDefault();
     if (!name.trim()) return;
 
+    if (type === 's3' && !allBuckets && !bucket.trim()) {
+      setTestResult({
+        type: 'error',
+        message: 'Veuillez saisir un nom de bucket S3, ou activer « Tous les buckets ».',
+      });
+      return;
+    }
+
     if (type === 'sftp') {
       if (bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
         setShowNetworkSettings(true);
@@ -582,7 +595,8 @@ export const NewConnectionModal: React.FC = () => {
         ...(type === 's3'
           ? {
             endpoint: endpoint.trim() || undefined,
-            bucket: bucket.trim() || undefined,
+            bucket: allBuckets ? undefined : bucket.trim() || undefined,
+            allBuckets: allBuckets || undefined,
             region: region.trim() || undefined,
             accessKey: accessKey.trim() || undefined,
             host: undefined,
@@ -606,6 +620,7 @@ export const NewConnectionModal: React.FC = () => {
             proxy: proxyConfig,
             endpoint: undefined,
             bucket: undefined,
+            allBuckets: undefined,
             region: undefined,
             accessKey: undefined,
           }),
@@ -631,7 +646,8 @@ export const NewConnectionModal: React.FC = () => {
         ...(type === 's3'
           ? {
             endpoint: endpoint.trim() || undefined,
-            bucket: bucket.trim() || undefined,
+            bucket: allBuckets ? undefined : bucket.trim() || undefined,
+            allBuckets: allBuckets || undefined,
             region: region.trim() || undefined,
             accessKey: accessKey.trim() || undefined,
           }
@@ -753,6 +769,33 @@ export const NewConnectionModal: React.FC = () => {
                   )}
               </div>
 
+              <div className="flex items-start justify-between gap-3 rounded-md border border-border-subtle bg-surface-muted/50 px-3 py-2">
+                <div className="flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                    <span id="all-buckets-label">Tous les buckets</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    Affiche à la racine tous les buckets accessibles avec ces identifiants (droit <code className="font-mono">s3:ListAllMyBuckets</code> requis).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={allBuckets}
+                  aria-labelledby="all-buckets-label"
+                  onClick={() => {
+                    setAllBuckets((v) => !v);
+                    setTestResult(null);
+                  }}
+                  className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${allBuckets ? 'bg-indigo-600' : 'bg-zinc-700'}`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${allBuckets ? 'translate-x-4' : 'translate-x-0.5'}`}
+                  />
+                </button>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-zinc-300 mb-1.5">
@@ -763,10 +806,11 @@ export const NewConnectionModal: React.FC = () => {
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
-                    value={bucket}
+                    value={allBuckets ? '' : bucket}
                     onChange={(e) => setBucket(e.target.value)}
-                    placeholder="my-bucket"
-                    className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500/50 font-mono"
+                    disabled={allBuckets}
+                    placeholder={allBuckets ? 'Tous les buckets' : 'my-bucket'}
+                    className="w-full bg-surface-muted border border-border-subtle rounded-md px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500/50 font-mono disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>

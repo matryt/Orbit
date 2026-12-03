@@ -1,6 +1,13 @@
 import test, { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeS3Endpoint, isValidBucketName, formatS3Uri, isInsecureRemoteEndpoint } from './s3Utils.ts';
+import {
+  normalizeS3Endpoint,
+  isValidBucketName,
+  formatS3Uri,
+  isInsecureRemoteEndpoint,
+  isAllBucketsRoot,
+  storageNamespaceKey,
+} from './s3Utils.ts';
 
 describe('normalizeS3Endpoint', () => {
   it('returns undefined for empty or undefined input', () => {
@@ -88,5 +95,31 @@ describe('isInsecureRemoteEndpoint', () => {
     assert.equal(isInsecureRemoteEndpoint('http://localhost:9000'), false);
     assert.equal(isInsecureRemoteEndpoint('http://127.0.0.1:9000'), false);
     assert.equal(isInsecureRemoteEndpoint('http://[::1]:9000'), false);
+  });
+});
+
+describe('isAllBucketsRoot', () => {
+  it('is true only at the root of an all-buckets S3 profile', () => {
+    assert.equal(isAllBucketsRoot({ type: 's3', allBuckets: true }, '/'), true);
+    assert.equal(isAllBucketsRoot({ type: 's3', allBuckets: true }, ''), true);
+    assert.equal(isAllBucketsRoot({ type: 's3', allBuckets: true }, '/bucket-a'), false);
+    assert.equal(isAllBucketsRoot({ type: 's3', allBuckets: false }, '/'), false);
+    assert.equal(isAllBucketsRoot({ type: 'sftp', allBuckets: true }, '/'), false);
+    assert.equal(isAllBucketsRoot(undefined, '/'), false);
+  });
+});
+
+describe('storageNamespaceKey', () => {
+  it('distinguishes pinned-bucket, other-bucket, and all-buckets S3 modes', () => {
+    const pinnedA = { type: 's3' as const, endpoint: 'http://localhost:3900/', bucket: 'archive', allBuckets: false };
+    const pinnedB = { type: 's3' as const, endpoint: 'http://localhost:3900', bucket: 'media', allBuckets: false };
+    const allBuckets = { type: 's3' as const, endpoint: 'http://localhost:3900', bucket: '', allBuckets: true };
+
+    assert.equal(
+      storageNamespaceKey(pinnedA),
+      storageNamespaceKey({ ...pinnedA, endpoint: 'http://localhost:3900' })
+    );
+    assert.notEqual(storageNamespaceKey(pinnedA), storageNamespaceKey(pinnedB));
+    assert.notEqual(storageNamespaceKey(pinnedA), storageNamespaceKey(allBuckets));
   });
 });

@@ -405,6 +405,7 @@ pub fn parse_ssh_config(
         let safe_id = format!("prof-ssh-{}", fastrand::u64(100_000_000..999_999_999));
 
         let profile = ConnectionProfile {
+            all_buckets: false,
             id: safe_id,
             name: alias.clone(),
             storage_type: "sftp".to_string(),

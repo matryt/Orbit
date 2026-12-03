@@ -1,3 +1,5 @@
+import type { ConnectionProfile } from '../types/index.ts';
+
 /**
  * S3 utility functions for bucket validation and endpoint normalization.
  */
@@ -71,4 +73,37 @@ export function isInsecureRemoteEndpoint(endpoint?: string): boolean {
     host === '::1' ||
     /^127\.\d+\.\d+\.\d+$/.test(host);
   return !isLoopback;
+}
+
+/**
+ * True when browsing the root of an all-buckets S3 connection: entries there are buckets,
+ * not objects or folders, so mutations and un-targeted drops must be blocked.
+ */
+export function isAllBucketsRoot(
+  profile?: Pick<ConnectionProfile, 'type' | 'allBuckets'>,
+  currentPath?: string
+): boolean {
+  return (
+    profile?.type === 's3' &&
+    Boolean(profile.allBuckets) &&
+    (currentPath === '/' || currentPath === '')
+  );
+}
+
+/**
+ * Identifies the path namespace of a connection profile so clipboard entries copied in one
+ * namespace (e.g. a pinned S3 bucket) cannot be pasted into a different one (e.g. all-buckets).
+ */
+export function storageNamespaceKey(
+  profile?: Pick<
+    ConnectionProfile,
+    'type' | 'endpoint' | 'bucket' | 'allBuckets' | 'host' | 'port' | 'username'
+  >
+): string | null {
+  if (!profile) return null;
+  if (profile.type === 's3') {
+    const scope = profile.allBuckets ? '*' : `bucket:${(profile.bucket || '').trim()}`;
+    return `s3:${normalizeS3Endpoint(profile.endpoint) ?? ''}:${scope}`;
+  }
+  return `sftp:${(profile.host || '').trim()}:${profile.port || 22}:${(profile.username || '').trim()}`;
 }

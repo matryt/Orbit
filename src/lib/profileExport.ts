@@ -16,6 +16,7 @@ export function sanitizeProfileForExport(profile: ConnectionProfile): Partial<Co
   if (profile.type === 's3') {
     if (profile.endpoint) exported.endpoint = profile.endpoint;
     if (profile.bucket) exported.bucket = profile.bucket;
+    if (profile.allBuckets) exported.allBuckets = true;
     if (profile.region) exported.region = profile.region;
     if (profile.accessKey) exported.accessKey = profile.accessKey;
   } else if (profile.type === 'sftp') {
