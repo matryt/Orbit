@@ -15,6 +15,7 @@ import {
   saveSnooze,
 } from '../lib/updateSnooze';
 import { buildCopyName, buildNewFolderPath, joinChildPath, buildRenamePath, canOpenTerminal, parentPath, resolveTerminalTargetPath } from '../lib/pathUtils';
+import { storageNamespaceKey } from '../lib/s3Utils';
 import {
   findFileDirCollisions,
   folderDestination,
@@ -62,6 +63,8 @@ export interface ExplorerClipboard {
   pane: Pane;
   /** Remote session the entries belong to; null for the local filesystem. */
   profileId: string | null;
+  /** Namespace signature at copy time so mode/bucket changes invalidate stale paths. */
+  namespace: string | null;
   entries: Pick<FileEntry, 'name' | 'path' | 'is_dir'>[];
 }
 
@@ -650,8 +653,12 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     }
 
+    const nextNamespace = storageNamespaceKey(profile);
     set((state) => ({
       profiles: state.profiles.map((p) => (p.id === profile.id ? profile : p)),
+      ...(state.clipboard?.profileId === profile.id && state.clipboard.namespace !== nextNamespace
+        ? { clipboard: null }
+        : {}),
     }));
 
     if (get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
@@ -1188,18 +1195,24 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   clipboard: null,
   copyToClipboard: (pane, entries) => {
     if (entries.length === 0) return;
+    const { activeProfileId, profiles } = get();
+    const activeProfile = profiles.find((p) => p.id === activeProfileId);
     set({
       clipboard: {
         pane,
-        profileId: pane === 'remote' ? get().activeProfileId ?? null : null,
+        profileId: pane === 'remote' ? activeProfileId ?? null : null,
+        namespace: pane === 'remote' ? storageNamespaceKey(activeProfile) : null,
         entries: entries.map(({ name, path, is_dir }) => ({ name, path, is_dir })),
       },
     });
   },
   canPaste: (pane) => {
-    const { clipboard, activeProfileId } = get();
+    const { clipboard, activeProfileId, profiles } = get();
     if (!clipboard || clipboard.pane !== pane) return false;
-    return pane === 'local' || clipboard.profileId === (activeProfileId ?? null);
+    if (pane === 'local') return true;
+    if (clipboard.profileId !== (activeProfileId ?? null)) return false;
+    const activeProfile = profiles.find((p) => p.id === activeProfileId);
+    return clipboard.namespace === storageNamespaceKey(activeProfile);
   },
   pasteClipboard: async (pane, destDir) => {
     const { clipboard, canPaste, currentPath, localPath } = get();

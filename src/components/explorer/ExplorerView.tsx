@@ -45,6 +45,7 @@ import {
   getDefaultDirection,
 } from '../../lib/fileSort';
 import { localDownloadTarget } from '../../lib/transferGroups';
+import { isAllBucketsRoot } from '../../lib/s3Utils';
 
 interface ExplorerViewProps {
   files: FileEntry[];
@@ -128,8 +129,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const isS3 = activeProfile?.type === 's3';
   // Root of an all-buckets S3 connection: its entries are buckets, which Orbit neither creates,
   // renames nor deletes, and nothing can be stored next to them.
-  const isBucketList =
-    !isLocal && isS3 && Boolean(activeProfile?.allBuckets) && (currentPath === '/' || currentPath === '');
+  const isBucketList = !isLocal && isAllBucketsRoot(activeProfile, currentPath);
 
   const selectedPaths = isLocal ? selectedLocalPaths : selectedRemotePaths;
 
@@ -303,7 +303,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget || shareTarget) return;
 
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === 'v' && pasteAvailable) {
+    if (mod && e.key.toLowerCase() === 'v' && pasteAvailable && !isBucketList) {
       e.preventDefault();
       handlePaste();
       return;
@@ -327,16 +327,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       if (selectedFile) {
         handleRowDoubleClick(selectedFile);
       }
-    } else if (mod && e.key.toLowerCase() === 'c' && selectedFile) {
+    } else if (mod && e.key.toLowerCase() === 'c' && selectedFile && !isBucketList) {
       e.preventDefault();
       handleCopy(selectedFile);
-    } else if (mod && e.key.toLowerCase() === 'd' && selectedFile) {
+    } else if (mod && e.key.toLowerCase() === 'd' && selectedFile && !isBucketList) {
       e.preventDefault();
       handleDuplicate(selectedFile);
-    } else if (e.key === 'F2' && selectedFile) {
+    } else if (e.key === 'F2' && selectedFile && !isBucketList) {
       e.preventDefault();
       setRenameTarget(selectedFile);
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedFile) {
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedFile && !isBucketList) {
       e.preventDefault();
       setDeleteTarget(selectedFile);
     }
@@ -444,7 +444,15 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   // Dual pane quick send from local to remote
   const handleSendToRemote = async (file: FileEntry) => {
     setContextMenu(null);
-    const { currentPath: remoteCurrentPath } = useOrbitStore.getState();
+    const { currentPath: remoteCurrentPath, profiles: storeProfiles, activeProfileId: storeProfileId } = useOrbitStore.getState();
+    const remoteProfile = storeProfiles.find((p) => p.id === storeProfileId);
+    if (isAllBucketsRoot(remoteProfile, remoteCurrentPath)) {
+      setActionStatus({
+        kind: 'error',
+        message: "Ouvrez d'abord un bucket avant d'envoyer un élément vers le serveur.",
+      });
+      return;
+    }
     if (file.is_dir) {
       await enqueueFolder({ direction: 'upload', sourcePath: file.path, destDir: remoteCurrentPath, name: file.name });
       return;
@@ -758,6 +766,15 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         // Pin the profile for the whole drop: the loop awaits folder scans, during which the
         // user may switch profiles.
         const profileId = store.activeProfileId;
+        const remoteProfile = store.profiles.find((p) => p.id === profileId);
+        // Check the store's remote state: during a local -> remote drag, this component's `isBucketList` is false.
+        if (targetPane === 'remote' && !targetFolder && isAllBucketsRoot(remoteProfile, store.currentPath)) {
+          setActionStatus({
+            kind: 'error',
+            message: "Ouvrez d'abord un bucket (ou déposez sur l'un d'eux) : rien ne peut être envoyé à la racine.",
+          });
+          return;
+        }
         const targetBaseDir =
           targetFolder ||
           (targetPane === 'remote' ? store.currentPath : store.localPath);

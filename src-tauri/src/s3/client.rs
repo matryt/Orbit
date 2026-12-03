@@ -290,6 +290,7 @@ impl S3Provider {
             let resp = self
                 .client
                 .list_buckets()
+                .max_buckets(1000)
                 .set_continuation_token(continuation_token.take())
                 .send()
                 .await
@@ -815,8 +816,8 @@ impl StorageProvider for S3Provider {
             return Err(AppError::InvalidPath("Chemin de renommage invalide".into()));
         }
 
-        let is_dir = if old_path.ends_with('/') || new_path.ends_with('/') {
-            true
+        let file_size = if old_path.ends_with('/') || new_path.ends_with('/') {
+            None
         } else {
             src.client
                 .head_object()
@@ -824,21 +825,13 @@ impl StorageProvider for S3Provider {
                 .key(&old_key)
                 .send()
                 .await
-                .is_err()
+                .ok()
+                .map(|head| head.content_length().unwrap_or(0).max(0) as u64)
         };
 
-        if !is_dir {
+        if let Some(size) = file_size {
             // S3 rename = copy + delete
-            dst.client
-                .copy_object()
-                .bucket(&dst.bucket)
-                .copy_source(src.copy_source(&old_key))
-                .key(&new_key)
-                .send()
-                .await
-                .map_err(|e| {
-                    AppError::S3(format!("Erreur lors de la copie pour renommage : {}", e))
-                })?;
+            Self::copy_object_key(&src, &old_key, &dst, &new_key, size).await?;
 
             src.client
                 .delete_object()
@@ -886,17 +879,9 @@ impl StorageProvider for S3Provider {
                 if let Some(key) = obj.key() {
                     let relative = key.strip_prefix(&old_prefix).unwrap_or(key);
                     let target_key = format!("{}{}", new_prefix, relative);
+                    let size = obj.size().unwrap_or(0).max(0) as u64;
 
-                    dst.client
-                        .copy_object()
-                        .bucket(&dst.bucket)
-                        .copy_source(src.copy_source(key))
-                        .key(&target_key)
-                        .send()
-                        .await
-                        .map_err(|e| {
-                            AppError::S3(format!("Erreur de copie de '{}': {}", key, e))
-                        })?;
+                    Self::copy_object_key(&src, key, &dst, &target_key, size).await?;
 
                     src.client
                         .delete_object()
