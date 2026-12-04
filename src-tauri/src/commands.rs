@@ -695,7 +695,10 @@ pub async fn open_in_external_terminal(
         ));
     }
 
-    let passphrase_for = |secret_id: &str| KeyringService::get_secret(secret_id).ok().flatten();
+    let passphrase_for = |secret_id: &str| {
+        KeyringService::get_secret(secret_id)
+            .map_err(|e| format!("Impossible de lire la passphrase dans le trousseau : {e}"))
+    };
     crate::terminal::launch_terminal(profile, &profiles, remote_path.as_deref(), &passphrase_for)
         .map_err(AppError::Io)
 }
