@@ -1,5 +1,9 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use russh::keys::PrivateKey;
+use russh::keys::ssh_key::LineEnding;
+use russh::keys::ssh_key::sha2::{Digest, Sha256};
 
 use crate::models::{BastionConfig, ConnectionProfile};
 use crate::sftp::host_key::{validate_ssh_host, validate_ssh_username};
@@ -274,13 +278,164 @@ pub fn find_in_path(cmd: &str) -> Option<PathBuf> {
     None
 }
 
+// ---------------------------------------------------------------------------
+// Clés PuTTY (.ppk)
+// ---------------------------------------------------------------------------
+// L'interface charge les clés via russh, qui lit le format PuTTY. Le binaire OpenSSH `ssh`
+// (lancé par le terminal externe) ne le lit pas : `ssh -i cle.ppk` échoue avec
+// « invalid format ». On fournit donc à `ssh` une copie de la clé au format OpenSSH.
+
+/// Indique si le contenu d'une clé privée est au format PuTTY (`.ppk`).
+pub fn is_ppk_contents(contents: &str) -> bool {
+    contents.trim_start().starts_with("PuTTY-User-Key-File-")
+}
+
+/// Convertit une clé PuTTY au format OpenSSH.
+///
+/// Une clé chiffrée est déchiffrée avec `passphrase`, puis rechiffrée avec la même passphrase :
+/// la copie écrite sur disque n'est jamais moins protégée que l'original.
+/// `passphrase` n'est appelé que si la clé est chiffrée (évite une lecture inutile du trousseau).
+pub fn ppk_to_openssh(
+    contents: &str,
+    passphrase: impl FnOnce() -> Option<String>,
+) -> Result<impl std::ops::Deref<Target = String>, String> {
+    let key = match PrivateKey::from_ppk(contents, None) {
+        Ok(key) => key,
+        Err(_) => {
+            let pass = passphrase().filter(|p| !p.is_empty()).ok_or_else(|| {
+                "La clé PuTTY (.ppk) est protégée par une passphrase : enregistrez-la dans le profil pour ouvrir un terminal.".to_string()
+            })?;
+            let key = PrivateKey::from_ppk(contents, Some(pass.clone()))
+                .map_err(|e| format!("Impossible de lire la clé PuTTY (.ppk) : {e}"))?;
+            key.encrypt(&mut getrandom::SysRng, &pass)
+                .map_err(|e| format!("Impossible de chiffrer la clé convertie : {e}"))?
+        }
+    };
+    // `to_openssh` renvoie un tampon effacé de la mémoire à sa libération.
+    key.to_openssh(LineEnding::LF)
+        .map_err(|e| format!("Impossible de convertir la clé PuTTY au format OpenSSH : {e}"))
+}
+
+/// Écrit une clé privée lisible uniquement par l'utilisateur courant.
+///
+/// Sous Windows, le fichier hérite des ACL du profil utilisateur (`%LOCALAPPDATA%`), ce
+/// qu'OpenSSH accepte.
+fn write_private_key_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        // `mode` ne s'applique qu'à la création : on corrige un fichier préexistant.
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(contents.as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, contents)
+    }
+}
+
+/// Si `key_path` désigne une clé PuTTY, écrit sa version OpenSSH dans `out_dir` et renvoie
+/// son chemin. Renvoie `None` pour toute autre clé (ou une clé illisible, que `ssh` signalera).
+pub fn openssh_key_for(
+    key_path: &str,
+    out_dir: &Path,
+    passphrase: impl FnOnce() -> Option<String>,
+) -> Result<Option<PathBuf>, String> {
+    let resolved = resolve_home_path(key_path.trim());
+    let Ok(contents) = std::fs::read_to_string(&resolved) else {
+        return Ok(None);
+    };
+    if !is_ppk_contents(&contents) {
+        return Ok(None);
+    }
+
+    let converted = ppk_to_openssh(&contents, passphrase)?;
+
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("Impossible de créer le dossier des clés converties : {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(out_dir, std::fs::Permissions::from_mode(0o700));
+    }
+
+    // Nom stable par clé source : chaque ouverture réécrit le même fichier au lieu d'en accumuler.
+    let digest = Sha256::digest(resolved.as_bytes());
+    let name: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let out_path = out_dir.join(format!("orbit-ppk-{name}"));
+    write_private_key_file(&out_path, &converted)
+        .map_err(|e| format!("Impossible d'écrire la clé convertie : {e}"))?;
+    Ok(Some(out_path))
+}
+
+/// Dossier où sont écrites les copies OpenSSH des clés PuTTY.
+fn converted_keys_dir() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("orbit")
+        .join("terminal-keys")
+}
+
+/// Renvoie une copie du profil où les clés PuTTY (cible et bastion) sont remplacées par leur
+/// version OpenSSH. `passphrase_for` reçoit l'identifiant de trousseau du secret à lire ; il
+/// n'est appelé que pour une clé PuTTY chiffrée.
+pub fn prepare_profile_for_openssh(
+    profile: &ConnectionProfile,
+    all_profiles: &[ConnectionProfile],
+    out_dir: &Path,
+    passphrase_for: &dyn Fn(&str) -> Option<String>,
+) -> Result<ConnectionProfile, String> {
+    let mut prepared = profile.clone();
+
+    if let Some(kp) = profile.key_path.as_deref().filter(|k| !k.trim().is_empty()) {
+        if let Some(converted) = openssh_key_for(kp, out_dir, || passphrase_for(&profile.id))? {
+            prepared.key_path = Some(converted.to_string_lossy().into_owned());
+        }
+    }
+
+    if let Some(bastion) = prepared.bastion.as_mut().filter(|b| b.enabled) {
+        let b_prof = bastion
+            .profile_id
+            .as_ref()
+            .and_then(|id| all_profiles.iter().find(|p| p.id == *id));
+        let key = bastion
+            .key_path
+            .clone()
+            .or_else(|| b_prof.and_then(|p| p.key_path.clone()))
+            .filter(|k| !k.trim().is_empty());
+        if let Some(kp) = key {
+            let secret_id = match &bastion.profile_id {
+                Some(id) => id.clone(),
+                None => format!("{}:bastion", profile.id),
+            };
+            if let Some(converted) = openssh_key_for(&kp, out_dir, || passphrase_for(&secret_id))? {
+                bastion.key_path = Some(converted.to_string_lossy().into_owned());
+            }
+        }
+    }
+
+    Ok(prepared)
+}
+
 /// Lance le terminal externe selon le système d'exploitation de l'hôte.
+///
+/// `passphrase_for` lit un secret du trousseau (voir [`prepare_profile_for_openssh`]).
 pub fn launch_terminal(
     profile: &ConnectionProfile,
     all_profiles: &[ConnectionProfile],
     remote_path: Option<&str>,
+    passphrase_for: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
-    let ssh_args = build_ssh_args(profile, all_profiles, remote_path)?;
+    let openssh_profile =
+        prepare_profile_for_openssh(profile, all_profiles, &converted_keys_dir(), passphrase_for)?;
+    let ssh_args = build_ssh_args(&openssh_profile, all_profiles, remote_path)?;
 
     #[cfg(target_os = "macos")]
     {
@@ -289,6 +444,7 @@ pub fn launch_terminal(
 
     #[cfg(target_os = "windows")]
     {
+        // PuTTY lit le .ppk d'origine : il reçoit le profil non converti.
         launch_windows(profile, &ssh_args, remote_path.is_some())
     }
 
@@ -594,6 +750,152 @@ mod tests {
             bastion: None,
             proxy: None,
         }
+    }
+
+    // Fixtures PuTTY (même clé Ed25519 en clair et chiffrée avec la passphrase « 123 »),
+    // issues des exemples de test de la crate `ssh-key`.
+    const PPK_ED25519: &str = "PuTTY-User-Key-File-3: ssh-ed25519
+Encryption: none
+Comment: user@example.com
+Public-Lines: 2
+AAAAC3NzaC1lZDI1NTE5AAAAILM+rvN+ot98qgEN796jTiQfZfG1KaT0PtFDJ/XF
+Sqti
+Private-Lines: 1
+AAAAILYGwiLRDBba4WxwpNRRc0cuxhfgXGVpINJuVsCPtZHt
+Private-MAC: 94140d0344fad6aa1bf7b71e9c93db11ccac8a232f8a51e11c024869d608c82d
+";
+    const PPK_ED25519_ENC: &str = "PuTTY-User-Key-File-3: ssh-ed25519
+Encryption: aes256-cbc
+Comment: user@example.com
+Public-Lines: 2
+AAAAC3NzaC1lZDI1NTE5AAAAILM+rvN+ot98qgEN796jTiQfZfG1KaT0PtFDJ/XF
+Sqti
+Key-Derivation: Argon2id
+Argon2-Memory: 8192
+Argon2-Passes: 34
+Argon2-Parallelism: 1
+Argon2-Salt: 63d1d43f7bf7700720496646a2f5ec17
+Private-Lines: 1
+DyWtExZ3dxFutnb12tIwXBC6kWdozrvP+r6faHKBGDb4+qEar9XBiC0BmGySMHUi
+Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
+";
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "orbit-ppk-test-{tag}-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_ppk_to_openssh_unencrypted() {
+        let out = ppk_to_openssh(PPK_ED25519, || panic!("clé non chiffrée")).unwrap();
+        let key = PrivateKey::from_openssh(out.as_str()).unwrap();
+        assert!(!key.is_encrypted());
+        let original = PrivateKey::from_ppk(PPK_ED25519, None).unwrap();
+        assert_eq!(
+            key.public_key().key_data(),
+            original.public_key().key_data()
+        );
+    }
+
+    #[test]
+    fn test_ppk_to_openssh_encrypted_keeps_passphrase() {
+        let out = ppk_to_openssh(PPK_ED25519_ENC, || Some("123".into())).unwrap();
+        let key = PrivateKey::from_openssh(out.as_str()).unwrap();
+        assert!(key.is_encrypted(), "la copie doit rester chiffrée");
+        let decrypted = key.decrypt("123").unwrap();
+        let original = PrivateKey::from_ppk(PPK_ED25519, None).unwrap();
+        assert_eq!(decrypted.key_data(), original.key_data());
+    }
+
+    #[test]
+    fn test_ppk_to_openssh_encrypted_without_passphrase() {
+        let Err(err) = ppk_to_openssh(PPK_ED25519_ENC, || None) else {
+            panic!("une clé chiffrée sans passphrase doit échouer");
+        };
+        assert!(err.contains("passphrase"));
+        assert!(ppk_to_openssh(PPK_ED25519_ENC, || Some("faux".into())).is_err());
+    }
+
+    #[test]
+    fn test_openssh_key_for_ignores_non_ppk() {
+        let dir = temp_dir("nonppk");
+        let key = dir.join("id_ed25519");
+        std::fs::write(&key, "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
+        let out = dir.join("out");
+        let res = openssh_key_for(key.to_str().unwrap(), &out, || panic!("pas de trousseau"));
+        assert_eq!(res.unwrap(), None);
+        assert_eq!(
+            openssh_key_for(dir.join("absente").to_str().unwrap(), &out, || None).unwrap(),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_prepare_profile_converts_target_and_bastion_ppk() {
+        let dir = temp_dir("prepare");
+        let target_key = dir.join("target.ppk");
+        let bastion_key = dir.join("bastion.ppk");
+        std::fs::write(&target_key, PPK_ED25519).unwrap();
+        std::fs::write(&bastion_key, PPK_ED25519_ENC).unwrap();
+        let out = dir.join("out");
+
+        let mut profile = create_dummy_profile(
+            "p1",
+            "sftp",
+            Some("srv"),
+            None,
+            Some("bob"),
+            Some(target_key.to_str().unwrap()),
+        );
+        profile.bastion = Some(BastionConfig {
+            enabled: true,
+            host: Some("jump".into()),
+            key_path: Some(bastion_key.to_str().unwrap().into()),
+            ..Default::default()
+        });
+
+        let asked = std::cell::RefCell::new(Vec::new());
+        let lookup = |id: &str| {
+            asked.borrow_mut().push(id.to_string());
+            Some("123".to_string())
+        };
+        let prepared = prepare_profile_for_openssh(&profile, &[], &out, &lookup).unwrap();
+
+        // Seule la clé chiffrée (bastion) a nécessité le trousseau, avec l'identifiant du bastion.
+        assert_eq!(*asked.borrow(), vec!["p1:bastion".to_string()]);
+
+        let target = PathBuf::from(prepared.key_path.as_deref().unwrap());
+        assert!(target.starts_with(&out));
+        PrivateKey::from_openssh(std::fs::read_to_string(&target).unwrap()).unwrap();
+
+        let b_key = prepared
+            .bastion
+            .as_ref()
+            .unwrap()
+            .key_path
+            .as_deref()
+            .unwrap();
+        assert!(Path::new(b_key).starts_with(&out));
+        assert_ne!(target, PathBuf::from(b_key));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        // Les arguments `ssh` pointent vers les copies OpenSSH, plus vers les .ppk.
+        let args = build_ssh_args(&prepared, &[], None).unwrap();
+        assert!(!args.iter().any(|a| a.contains(".ppk")));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
