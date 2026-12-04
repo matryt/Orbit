@@ -11,6 +11,7 @@ pub mod provider;
 pub mod s3;
 pub mod session;
 pub mod sftp;
+pub mod shared_config;
 pub mod terminal;
 pub mod transfer;
 pub mod updater;
@@ -95,6 +96,9 @@ pub fn run() {
             commands::save_profile,
             commands::import_profiles,
             commands::read_ssh_config,
+            commands::get_shared_sources,
+            commands::set_shared_sources,
+            commands::reset_profile_override,
             commands::delete_profile,
             commands::local_list_dir,
             commands::local_read_preview,

@@ -9,6 +9,7 @@ import { QuickLookModal } from './components/modals/QuickLookModal';
 import { TransferDrawer } from './components/transfers/TransferDrawer';
 import { NewConnectionModal } from './components/modals/NewConnectionModal';
 import { ExportProfilesModal } from './components/modals/ExportProfilesModal';
+import { SharedSourcesModal } from './components/modals/SharedSourcesModal';
 import { ImportProfilesModal } from './components/modals/ImportProfilesModal';
 import { HostKeyVerificationModal } from './components/modals/HostKeyVerificationModal';
 import { UpdateModal } from './components/modals/UpdateModal';
@@ -30,6 +31,7 @@ export function App() {
     checkForUpdates,
     isNewConnectionModalOpen,
     isExportModalOpen,
+    isSharedSourcesModalOpen,
     isImportModalOpen,
     loadLocalEdits,
     applyLocalEditStatus,
@@ -245,6 +247,7 @@ export function App() {
       <QuickLookModal />
       {isNewConnectionModalOpen && <NewConnectionModal />}
       {isExportModalOpen && <ExportProfilesModal />}
+      {isSharedSourcesModalOpen && <SharedSourcesModal />}
       {isImportModalOpen && <ImportProfilesModal />}
       <HostKeyVerificationModal />
       <UpdateModal />

@@ -1,0 +1,35 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { isOrphanProfile, isSharedProfile, profileActions } from './profileSharing.ts';
+import type { ConnectionProfile } from '../types/index.ts';
+
+const base: ConnectionProfile = {
+  id: 'p1',
+  name: 'Prod',
+  type: 'sftp',
+  host: 'prod.example',
+  status: 'idle',
+  isFavorite: false,
+};
+
+describe('profileSharing', () => {
+  it('treats profiles without source as local', () => {
+    assert.equal(isSharedProfile(base), false);
+    assert.equal(isOrphanProfile(base), false);
+    assert.deepEqual(profileActions(base), { canConnect: true, canEdit: true, canDelete: true, canReset: false });
+  });
+
+  it('shared profiles can be customised but not deleted', () => {
+    const shared = { ...base, sharedSource: '/repo/orbit.json' };
+    assert.equal(isSharedProfile(shared), true);
+    assert.deepEqual(profileActions(shared), { canConnect: true, canEdit: true, canDelete: false, canReset: false });
+    assert.equal(profileActions({ ...shared, overriddenFields: ['keyPath'] }).canReset, true);
+  });
+
+  it('orphans are blocked: only deletion is allowed', () => {
+    const orphan = { ...base, sharedSource: '/repo/orbit.json', orphan: true };
+    assert.equal(isSharedProfile(orphan), false);
+    assert.equal(isOrphanProfile(orphan), true);
+    assert.deepEqual(profileActions(orphan), { canConnect: false, canEdit: false, canDelete: true, canReset: false });
+  });
+});

@@ -4,6 +4,7 @@ import { StorageType, ConnectionProfile, SshAuthType } from '../../types';
 import { storageApi } from '../../services/storageApi';
 import { parsePortInput, resolvePort } from '../../lib/portUtils';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
+import { isSharedProfile } from '../../lib/profileSharing';
 import {
   X,
   Layers,
@@ -27,6 +28,7 @@ import {
   ShieldAlert,
   Globe,
   Network,
+  GitBranch,
 } from 'lucide-react';
 
 export const NewConnectionModal: React.FC = () => {
@@ -99,6 +101,9 @@ export const NewConnectionModal: React.FC = () => {
   const [storedProxySecret, setStoredProxySecret] = useState(false);
   const STORED_SECRET_PLACEHOLDER = 'Enregistré dans le trousseau (laisser vide pour conserver)';
 
+  // Shared profiles only accept local customisations (credentials, key, user...): the rest is
+  // owned by the shared file and locked in the form.
+  const isShared = Boolean(editingProfile && isSharedProfile(editingProfile));
   const otherSftpProfiles = profiles.filter((p) => p.type === 'sftp' && p.id !== editingProfile?.id);
   const effectiveBastionMode = otherSftpProfiles.length > 0 ? bastionMode : 'custom';
 
@@ -708,7 +713,7 @@ export const NewConnectionModal: React.FC = () => {
         {/* Header */}
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <h2 className="text-sm font-semibold text-fg">
-            {editingProfile ? 'Modifier la connexion' : 'Nouvelle connexion'}
+            {isShared ? 'Personnaliser la connexion partagée' : editingProfile ? 'Modifier la connexion' : 'Nouvelle connexion'}
           </h2>
           <button
             onClick={handleClose}
@@ -720,7 +725,19 @@ export const NewConnectionModal: React.FC = () => {
 
         {/* Form Body with scroll if needed */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
+          {isShared && (
+            <div className="flex items-start gap-2 p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-[11px] text-indigo-800 dark:text-indigo-200">
+              <GitBranch className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+              <p className="leading-relaxed">
+                Profil défini dans <span className="font-mono break-all">{editingProfile?.sharedSource}</span>. Seuls le nom,
+                l'utilisateur, l'authentification (clé, agent), sudo et les identifiants sont personnalisables ; ils sont
+                enregistrés localement sans modifier le fichier partagé.
+              </p>
+            </div>
+          )}
+
           {/* Protocol Switcher */}
+          <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
           <div className="grid grid-cols-2 gap-2 p-1 bg-surface-muted rounded-lg border border-border-subtle">
             <button
               type="button"
@@ -752,6 +769,8 @@ export const NewConnectionModal: React.FC = () => {
             </button>
           </div>
 
+          </fieldset>
+
           {/* Profile Name */}
           <div>
             <label className="block text-xs font-medium text-fg-secondary mb-1.5">
@@ -772,6 +791,7 @@ export const NewConnectionModal: React.FC = () => {
 
           {type === 's3' ? (
             <>
+              <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
               <div>
                 <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                   Endpoint URL (Optionnel pour AWS standard)
@@ -856,6 +876,7 @@ export const NewConnectionModal: React.FC = () => {
                   />
                 </div>
               </div>
+              </fieldset>
 
               <div>
                 <label className="block text-xs font-medium text-fg-secondary mb-1.5">
@@ -897,7 +918,7 @@ export const NewConnectionModal: React.FC = () => {
           ) : (
             <>
               {/* Host & Port */}
-              <div className="grid grid-cols-4 gap-3">
+              <fieldset disabled={isShared} className="grid grid-cols-4 gap-3 min-w-0 disabled:opacity-60">
                 <div className="col-span-3">
                   <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                     Hôte ou adresse IP
@@ -939,7 +960,7 @@ export const NewConnectionModal: React.FC = () => {
                     className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                   />
                 </div>
-              </div>
+              </fieldset>
 
               {/* Username */}
               <div>
@@ -1246,6 +1267,7 @@ export const NewConnectionModal: React.FC = () => {
                 </button>
 
                 {showNetworkSettings && (
+                  <fieldset disabled={isShared} className="min-w-0 disabled:opacity-60">
                   <div className="space-y-4 p-3 bg-surface-muted/40 rounded-lg border border-border-subtle text-xs animate-in fade-in duration-150">
                     {/* --- Bastion Section --- */}
                     <div className="space-y-3">
@@ -1615,6 +1637,7 @@ export const NewConnectionModal: React.FC = () => {
                       )}
                     </div>
                   </div>
+                  </fieldset>
                 )}
               </div>
             </>
