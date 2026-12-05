@@ -183,6 +183,15 @@ pub struct SftpConnectConfig {
     pub bastion: Option<BastionConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyConfig>,
+    /// Optional profile ID override for resolving the target secret (`Some("")` skips keyring).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_profile_id: Option<String>,
+    /// Optional profile ID override for resolving the custom bastion secret (`Some("")` skips keyring).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bastion_secret_profile_id: Option<String>,
+    /// Optional profile ID override for resolving the proxy secret (`Some("")` skips keyring).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_secret_profile_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -325,5 +334,36 @@ mod tests {
         assert_eq!(parsed["bastion"]["enabled"], true);
         assert_eq!(parsed["proxy"]["proxyType"], "socks5");
         assert_eq!(parsed["proxy"]["port"], 1080);
+    }
+
+    #[test]
+    fn test_sftp_connect_config_secret_source_overrides_default_to_none() {
+        let json = r#"{
+            "profile_id": "test-1",
+            "host": "example.com",
+            "port": 22,
+            "username": "deploy"
+        }"#;
+        let cfg: SftpConnectConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.secret_profile_id, None);
+        assert_eq!(cfg.bastion_secret_profile_id, None);
+        assert_eq!(cfg.proxy_secret_profile_id, None);
+
+        let with_overrides = r#"{
+            "profile_id": "test-1",
+            "host": "example.com",
+            "port": 22,
+            "username": "deploy",
+            "secret_profile_id": "",
+            "bastion_secret_profile_id": "prof-source",
+            "proxy_secret_profile_id": "prof-source"
+        }"#;
+        let cfg2: SftpConnectConfig = serde_json::from_str(with_overrides).unwrap();
+        assert_eq!(cfg2.secret_profile_id.as_deref(), Some(""));
+        assert_eq!(
+            cfg2.bastion_secret_profile_id.as_deref(),
+            Some("prof-source")
+        );
+        assert_eq!(cfg2.proxy_secret_profile_id.as_deref(), Some("prof-source"));
     }
 }

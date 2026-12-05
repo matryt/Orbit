@@ -17,6 +17,9 @@ export interface SftpConnectParams {
   sudo_password?: string;
   bastion?: BastionConfig;
   proxy?: ProxyConfig;
+  secret_profile_id?: string;
+  bastion_secret_profile_id?: string;
+  proxy_secret_profile_id?: string;
 }
 
 export interface SystemIdentities {
@@ -566,6 +569,12 @@ export const storageApi = {
   async hasSecret(profileId: string): Promise<boolean> {
     if (!isTauri()) return false;
     return await invoke<boolean>('has_secret', { profileId });
+  },
+
+  /** Copies a stored secret inside the OS keyring without exposing it to the webview. */
+  async copySecret(fromProfileId: string, toProfileId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    return await invoke<boolean>('copy_secret', { fromProfileId, toProfileId });
   },
 
   async deleteSecret(profileId: string): Promise<void> {

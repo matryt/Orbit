@@ -79,13 +79,25 @@ export interface ExplorerClipboard {
   entries: Pick<FileEntry, 'name' | 'path' | 'is_dir'>[];
 }
 
+export interface CopySecretsFrom {
+  main?: string;
+  bastion?: string;
+  proxy?: string;
+}
+
 interface OrbitState {
   // Profiles
   profiles: ConnectionProfile[];
   activeProfileId: string;
   loadPersistedProfiles: () => Promise<void>;
   setActiveProfile: (id: string) => Promise<void>;
-  addProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
+  addProfile: (
+    profile: ConnectionProfile,
+    secret?: string,
+    bastionSecret?: string,
+    proxySecret?: string,
+    copySecretsFrom?: CopySecretsFrom
+  ) => Promise<void>;
   importProfiles: (profiles: ConnectionProfile[]) => Promise<number>;
   updateProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
   deleteProfile: (id: string) => Promise<void>;
@@ -98,9 +110,11 @@ interface OrbitState {
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
   disconnectProfile: (id: string) => Promise<void>;
 
-  // Editing profile modal state
+  // Editing / duplicating profile modal state
   editingProfile: ConnectionProfile | null;
   setEditingProfile: (profile: ConnectionProfile | null) => void;
+  duplicatingProfile: ConnectionProfile | null;
+  setDuplicatingProfile: (profile: ConnectionProfile | null) => void;
 
   // Connection state & error
   isConnecting: boolean;
@@ -615,22 +629,35 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
   },
 
-  addProfile: async (profile, secret, bastionSecret, proxySecret) => {
+  addProfile: async (profile, secret, bastionSecret, proxySecret, copySecretsFrom) => {
+    const writtenSecretIds: string[] = [];
+    const writeOrCopySecret = async (
+      targetId: string,
+      explicitSecret: string | undefined,
+      sourceId: string | undefined,
+      label: string
+    ) => {
+      if (explicitSecret) {
+        await storageApi.saveSecret(targetId, explicitSecret);
+        writtenSecretIds.push(targetId);
+      } else if (sourceId) {
+        const copied = await storageApi.copySecret(sourceId, targetId);
+        if (!copied) {
+          throw new Error(`Le secret ${label} de la connexion source est introuvable dans le trousseau.`);
+        }
+        writtenSecretIds.push(targetId);
+      }
+    };
+
     try {
+      await writeOrCopySecret(profile.id, secret, copySecretsFrom?.main, 'principal');
+      await writeOrCopySecret(`${profile.id}:bastion`, bastionSecret, copySecretsFrom?.bastion, 'du bastion');
+      await writeOrCopySecret(`${profile.id}:proxy`, proxySecret, copySecretsFrom?.proxy, 'du proxy');
       await storageApi.saveProfile(profile);
     } catch (err) {
-      console.error('Failed to persist profile to connections.json:', err);
+      await Promise.allSettled(writtenSecretIds.map((id) => storageApi.deleteSecret(id)));
+      console.error('Failed to persist profile or secrets:', err);
       throw err;
-    }
-
-    if (secret) {
-      await storageApi.saveSecret(profile.id, secret);
-    }
-    if (bastionSecret) {
-      await storageApi.saveSecret(`${profile.id}:bastion`, bastionSecret);
-    }
-    if (proxySecret) {
-      await storageApi.saveSecret(`${profile.id}:proxy`, proxySecret);
     }
 
     set((state) => {
@@ -671,7 +698,11 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
 
   editingProfile: null,
-  setEditingProfile: (profile) => set({ editingProfile: profile, isNewConnectionModalOpen: profile !== null }),
+  setEditingProfile: (profile) =>
+    set({ editingProfile: profile, duplicatingProfile: null, isNewConnectionModalOpen: profile !== null }),
+  duplicatingProfile: null,
+  setDuplicatingProfile: (profile) =>
+    set({ duplicatingProfile: profile, editingProfile: null, isNewConnectionModalOpen: profile !== null }),
 
   updateProfile: async (profile, secret, bastionSecret, proxySecret) => {
     // Compare with the definition the live session was opened with, before it is replaced.
@@ -1575,7 +1606,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   setActiveDrag: (drag) => set({ activeDrag: drag }),
 
   isNewConnectionModalOpen: false,
-  setNewConnectionModalOpen: (open) => set({ isNewConnectionModalOpen: open }),
+  setNewConnectionModalOpen: (open) =>
+    set({ isNewConnectionModalOpen: open, editingProfile: null, duplicatingProfile: null }),
 
   isSharedSourcesModalOpen: false,
   setSharedSourcesModalOpen: (open) => set({ isSharedSourcesModalOpen: open }),

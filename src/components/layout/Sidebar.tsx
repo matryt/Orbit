@@ -23,6 +23,7 @@ import {
   AlertTriangle,
   GitBranch,
   RotateCcw,
+  Copy,
 } from 'lucide-react';
 import type { ThemePreference } from '../../lib/theme';
 import { ORPHAN_PROFILE_MESSAGE, isOrphanProfile, isSharedProfile, profileActions } from '../../lib/profileSharing';
@@ -45,6 +46,7 @@ export const Sidebar: React.FC = () => {
     confirmCloseLocalEdits,
     connectProfile,
     setEditingProfile,
+    setDuplicatingProfile,
     setNewConnectionModalOpen,
     setExportModalOpen,
     setImportModalOpen,
@@ -321,6 +323,20 @@ export const Sidebar: React.FC = () => {
                       >
                         <Pencil className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                         <span>{isShared ? 'Personnaliser...' : 'Modifier...'}</span>
+                      </button>
+                    )}
+
+                    {actions.canDuplicate && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpenProfileId(null);
+                          setDuplicatingProfile(profile);
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                      >
+                        <Copy className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
+                        <span>Dupliquer...</span>
                       </button>
                     )}
 

@@ -60,6 +60,23 @@ impl KeyringService {
             Err(e) => Err(AppError::Keyring(e.to_string())),
         }
     }
+
+    /// Copies a secret from `from_id` to `to_id` inside the OS keyring without exposing it to the
+    /// webview. Returns `true` if a secret existed and was copied.
+    pub fn copy_secret(from_id: &str, to_id: &str) -> Result<bool, AppError> {
+        validate_secret_id(from_id)?;
+        validate_secret_id(to_id)?;
+        if from_id == to_id {
+            return Ok(Self::get_secret(from_id)?.is_some());
+        }
+        match Self::get_secret(from_id)? {
+            Some(secret) => {
+                Self::save_secret(to_id, &secret)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -110,5 +127,7 @@ mod tests {
         ));
         assert!(KeyringService::save_secret("", "secret").is_err());
         assert!(KeyringService::delete_secret("x:y").is_err());
+        assert!(KeyringService::copy_secret("a:b:bastion", "prof-2").is_err());
+        assert!(KeyringService::copy_secret("prof-1", "a:b:proxy").is_err());
     }
 }

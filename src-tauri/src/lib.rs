@@ -91,6 +91,7 @@ pub fn run() {
             commands::transfer_cancel,
             commands::save_secret,
             commands::has_secret,
+            commands::copy_secret,
             commands::delete_secret,
             commands::load_profiles,
             commands::save_profile,
