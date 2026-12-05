@@ -17,6 +17,9 @@ export interface SftpConnectParams {
   sudo_password?: string;
   bastion?: BastionConfig;
   proxy?: ProxyConfig;
+  secret_profile_id?: string;
+  bastion_secret_profile_id?: string;
+  proxy_secret_profile_id?: string;
 }
 
 export interface SystemIdentities {

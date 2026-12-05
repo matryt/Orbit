@@ -630,27 +630,34 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
 
   addProfile: async (profile, secret, bastionSecret, proxySecret, copySecretsFrom) => {
+    const writtenSecretIds: string[] = [];
+    const writeOrCopySecret = async (
+      targetId: string,
+      explicitSecret: string | undefined,
+      sourceId: string | undefined,
+      label: string
+    ) => {
+      if (explicitSecret) {
+        await storageApi.saveSecret(targetId, explicitSecret);
+        writtenSecretIds.push(targetId);
+      } else if (sourceId) {
+        const copied = await storageApi.copySecret(sourceId, targetId);
+        if (!copied) {
+          throw new Error(`Le secret ${label} de la connexion source est introuvable dans le trousseau.`);
+        }
+        writtenSecretIds.push(targetId);
+      }
+    };
+
     try {
+      await writeOrCopySecret(profile.id, secret, copySecretsFrom?.main, 'principal');
+      await writeOrCopySecret(`${profile.id}:bastion`, bastionSecret, copySecretsFrom?.bastion, 'du bastion');
+      await writeOrCopySecret(`${profile.id}:proxy`, proxySecret, copySecretsFrom?.proxy, 'du proxy');
       await storageApi.saveProfile(profile);
     } catch (err) {
-      console.error('Failed to persist profile to connections.json:', err);
+      await Promise.allSettled(writtenSecretIds.map((id) => storageApi.deleteSecret(id)));
+      console.error('Failed to persist profile or secrets:', err);
       throw err;
-    }
-
-    if (secret) {
-      await storageApi.saveSecret(profile.id, secret);
-    } else if (copySecretsFrom?.main) {
-      await storageApi.copySecret(copySecretsFrom.main, profile.id);
-    }
-    if (bastionSecret) {
-      await storageApi.saveSecret(`${profile.id}:bastion`, bastionSecret);
-    } else if (copySecretsFrom?.bastion) {
-      await storageApi.copySecret(copySecretsFrom.bastion, `${profile.id}:bastion`);
-    }
-    if (proxySecret) {
-      await storageApi.saveSecret(`${profile.id}:proxy`, proxySecret);
-    } else if (copySecretsFrom?.proxy) {
-      await storageApi.copySecret(copySecretsFrom.proxy, `${profile.id}:proxy`);
     }
 
     set((state) => {

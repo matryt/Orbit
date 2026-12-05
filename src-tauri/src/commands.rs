@@ -35,6 +35,14 @@ pub async fn get_pending_host_key_prompts(
     Ok(host_key_mgr.get_pending_requests().await)
 }
 
+fn resolve_secret_source<'a>(override_id: Option<&'a str>, default_id: &'a str) -> Option<&'a str> {
+    match override_id {
+        Some("") => None,
+        Some(id) => Some(id),
+        None => Some(default_id),
+    }
+}
+
 async fn resolve_sftp_credentials(
     app: &tauri::AppHandle,
     config: &mut SftpConnectConfig,
@@ -45,14 +53,21 @@ async fn resolve_sftp_credentials(
     // Agent authentication needs no stored secret: skip the keyring lookup entirely.
     let target_uses_agent = config.auth_type.as_deref() == Some("agent");
     if !target_uses_agent && config.password.is_none() && config.passphrase.is_none() {
-        let pid = config.profile_id.clone();
-        if let Ok(Ok(Some(secret))) =
-            tokio::task::spawn_blocking(move || KeyringService::get_secret(&pid)).await
+        if let Some(pid) =
+            resolve_secret_source(config.secret_profile_id.as_deref(), &config.profile_id)
         {
-            if config.auth_type.as_deref() == Some("key") || config.key_path.is_some() {
-                config.passphrase = Some(secret);
-            } else {
-                config.password = Some(secret);
+            if pid != config.profile_id {
+                ConfigService::ensure_not_orphan(app, pid)?;
+            }
+            let pid = pid.to_string();
+            if let Ok(Ok(Some(secret))) =
+                tokio::task::spawn_blocking(move || KeyringService::get_secret(&pid)).await
+            {
+                if config.auth_type.as_deref() == Some("key") || config.key_path.is_some() {
+                    config.passphrase = Some(secret);
+                } else {
+                    config.password = Some(secret);
+                }
             }
         }
     }
@@ -106,16 +121,24 @@ async fn resolve_sftp_credentials(
                 && bastion.password.is_none()
                 && bastion.passphrase.is_none()
             {
-                let key = format!("{}:bastion", config.profile_id);
-                if let Ok(Ok(Some(sec))) =
-                    tokio::task::spawn_blocking(move || KeyringService::get_secret(&key)).await
-                {
-                    if bastion.auth_type.as_deref() == Some("password")
-                        || (bastion.auth_type.is_none() && bastion.key_path.is_none())
+                if let Some(pid) = resolve_secret_source(
+                    config.bastion_secret_profile_id.as_deref(),
+                    &config.profile_id,
+                ) {
+                    if pid != config.profile_id {
+                        ConfigService::ensure_not_orphan(app, pid)?;
+                    }
+                    let key = format!("{pid}:bastion");
+                    if let Ok(Ok(Some(sec))) =
+                        tokio::task::spawn_blocking(move || KeyringService::get_secret(&key)).await
                     {
-                        bastion.password = Some(sec);
-                    } else {
-                        bastion.passphrase = Some(sec);
+                        if bastion.auth_type.as_deref() == Some("password")
+                            || (bastion.auth_type.is_none() && bastion.key_path.is_none())
+                        {
+                            bastion.password = Some(sec);
+                        } else {
+                            bastion.passphrase = Some(sec);
+                        }
                     }
                 }
             }
@@ -124,11 +147,19 @@ async fn resolve_sftp_credentials(
 
     if let Some(ref mut proxy) = config.proxy {
         if proxy.enabled && proxy.password.is_none() && proxy.username.is_some() {
-            let key = format!("{}:proxy", config.profile_id);
-            if let Ok(Ok(Some(sec))) =
-                tokio::task::spawn_blocking(move || KeyringService::get_secret(&key)).await
-            {
-                proxy.password = Some(sec);
+            if let Some(pid) = resolve_secret_source(
+                config.proxy_secret_profile_id.as_deref(),
+                &config.profile_id,
+            ) {
+                if pid != config.profile_id {
+                    ConfigService::ensure_not_orphan(app, pid)?;
+                }
+                let key = format!("{pid}:proxy");
+                if let Ok(Ok(Some(sec))) =
+                    tokio::task::spawn_blocking(move || KeyringService::get_secret(&key)).await
+                {
+                    proxy.password = Some(sec);
+                }
             }
         }
     }
@@ -848,4 +879,16 @@ pub async fn local_edit_close(
 ) -> Result<(), AppError> {
     local_edits.close(&app, &id).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_secret_source;
+
+    #[test]
+    fn resolve_secret_source_handles_default_skip_and_override() {
+        assert_eq!(resolve_secret_source(None, "p1"), Some("p1"));
+        assert_eq!(resolve_secret_source(Some(""), "p1"), None);
+        assert_eq!(resolve_secret_source(Some("src"), "p1"), Some("src"));
+    }
 }

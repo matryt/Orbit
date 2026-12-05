@@ -4,7 +4,7 @@ import { StorageType, ConnectionProfile, SshAuthType } from '../../types';
 import { storageApi } from '../../services/storageApi';
 import { parsePortInput, resolvePort } from '../../lib/portUtils';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
-import { isSharedProfile, suggestDuplicateName } from '../../lib/profileSharing';
+import { computeSecretReuse, isSharedProfile, suggestDuplicateName } from '../../lib/profileSharing';
 import {
   X,
   Layers,
@@ -112,27 +112,37 @@ export const NewConnectionModal: React.FC = () => {
   // Orphan entries cannot be used to connect, hence not as a bastion either.
   const otherSftpProfiles = profiles.filter((p) => p.type === 'sftp' && !p.orphan && p.id !== editingProfile?.id);
   const effectiveBastionMode = otherSftpProfiles.length > 0 ? bastionMode : 'custom';
-  // Stored keyring secrets only remain valid while the protocol and auth method still match the
-  // source profile they came from.
-  const canReuseMainSecret = Boolean(
-    sourceProfile &&
-      storedSecret &&
-      type === sourceProfile.type &&
-      (type === 's3' || (authType !== 'agent' && authType === (sourceProfile.authType || 'key')))
-  );
-  const canReuseBastionSecret = Boolean(
-    sourceProfile &&
-      storedBastionSecret &&
-      type === 'sftp' &&
-      sourceProfile.type === 'sftp' &&
-      bastionEnabled &&
-      effectiveBastionMode === 'custom' &&
-      bastionAuthType !== 'agent' &&
-      bastionAuthType === (sourceProfile.bastion?.authType || 'key')
-  );
-  const canReuseProxySecret = Boolean(
-    sourceProfile && storedProxySecret && type === 'sftp' && sourceProfile.type === 'sftp' && proxyEnabled
-  );
+  const {
+    main: canReuseMainSecret,
+    bastion: canReuseBastionSecret,
+    proxy: canReuseProxySecret,
+  } = computeSecretReuse({
+    source: sourceProfile,
+    isEdit: Boolean(editingProfile),
+    storedMain: storedSecret,
+    storedBastion: storedBastionSecret,
+    storedProxy: storedProxySecret,
+    type,
+    endpoint,
+    accessKey,
+    host,
+    port: resolvePort(port, 22),
+    username,
+    authType,
+    keyPath,
+    bastionEnabled,
+    bastionMode: effectiveBastionMode,
+    bastionHost,
+    bastionPort: resolvePort(bastionPort, 22),
+    bastionUsername,
+    bastionAuthType,
+    bastionKeyPath,
+    proxyEnabled,
+    proxyType,
+    proxyHost,
+    proxyPort: resolvePort(proxyPort, proxyType === 'http' ? 8080 : 1080),
+    proxyUsername,
+  });
   // A saved bastion that became orphan (or was deleted) must be replaced explicitly: never switch
   // silently to another server.
   const bastionProfileUnavailable =
@@ -515,39 +525,14 @@ export const NewConnectionModal: React.FC = () => {
         };
       }
 
-      const needsReusedSftpSecret =
-        Boolean(duplicatingProfile) &&
-        ((canReuseMainSecret && !password.trim() && !passphrase.trim()) ||
-          (canReuseBastionSecret && !bastionPassword.trim() && !bastionPassphrase.trim()) ||
-          (canReuseProxySecret && !proxyPassword.trim()));
-      const mainWouldMisread = Boolean(
-        duplicatingProfile && storedSecret && !canReuseMainSecret && authType !== 'agent' && !password.trim() && !passphrase.trim()
-      );
-      const bastionWouldMisread = Boolean(
-        duplicatingProfile &&
-          storedBastionSecret &&
-          bastionEnabled &&
-          effectiveBastionMode === 'custom' &&
-          !canReuseBastionSecret &&
-          bastionAuthType !== 'agent' &&
-          !bastionPassword.trim() &&
-          !bastionPassphrase.trim()
-      );
-      const testProfileId =
-        editingProfile?.id ||
-        (duplicatingProfile && needsReusedSftpSecret && !mainWouldMisread && !bastionWouldMisread
-          ? duplicatingProfile.id
-          : undefined) ||
-        `test-${Date.now()}`;
-
       const res = await Promise.race([
         storageApi.testSftp({
-          profile_id: testProfileId,
+          profile_id: editingProfile?.id || `test-${Date.now()}`,
           host: host.trim(),
           port: resolvePort(port, 22),
           username: username.trim(),
           auth_type: authType,
-          // Empty: the backend falls back to the secret stored for this profile.
+          // Empty: the backend falls back to the secret stored for the compatible source profile.
           password: authType === 'password' ? password.trim() || undefined : undefined,
           key_path: effectiveKeyPath(),
           passphrase: authType === 'key' ? passphrase.trim() || undefined : undefined,
@@ -555,6 +540,13 @@ export const NewConnectionModal: React.FC = () => {
           use_sudo: useSudo,
           bastion: bastionParam,
           proxy: proxyParam,
+          ...(sourceProfile
+            ? {
+                secret_profile_id: canReuseMainSecret ? sourceProfile.id : '',
+                bastion_secret_profile_id: canReuseBastionSecret ? sourceProfile.id : '',
+                proxy_secret_profile_id: canReuseProxySecret ? sourceProfile.id : '',
+              }
+            : {}),
         }),
         timeoutPromise,
       ]);
