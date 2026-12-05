@@ -568,6 +568,12 @@ export const storageApi = {
     return await invoke<boolean>('has_secret', { profileId });
   },
 
+  /** Copies a stored secret inside the OS keyring without exposing it to the webview. */
+  async copySecret(fromProfileId: string, toProfileId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    return await invoke<boolean>('copy_secret', { fromProfileId, toProfileId });
+  },
+
   async deleteSecret(profileId: string): Promise<void> {
     if (!isTauri()) return;
     await invoke('delete_secret', { profileId });

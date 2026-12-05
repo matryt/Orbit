@@ -79,13 +79,25 @@ export interface ExplorerClipboard {
   entries: Pick<FileEntry, 'name' | 'path' | 'is_dir'>[];
 }
 
+export interface CopySecretsFrom {
+  main?: string;
+  bastion?: string;
+  proxy?: string;
+}
+
 interface OrbitState {
   // Profiles
   profiles: ConnectionProfile[];
   activeProfileId: string;
   loadPersistedProfiles: () => Promise<void>;
   setActiveProfile: (id: string) => Promise<void>;
-  addProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
+  addProfile: (
+    profile: ConnectionProfile,
+    secret?: string,
+    bastionSecret?: string,
+    proxySecret?: string,
+    copySecretsFrom?: CopySecretsFrom
+  ) => Promise<void>;
   importProfiles: (profiles: ConnectionProfile[]) => Promise<number>;
   updateProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
   deleteProfile: (id: string) => Promise<void>;
@@ -98,9 +110,11 @@ interface OrbitState {
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
   disconnectProfile: (id: string) => Promise<void>;
 
-  // Editing profile modal state
+  // Editing / duplicating profile modal state
   editingProfile: ConnectionProfile | null;
   setEditingProfile: (profile: ConnectionProfile | null) => void;
+  duplicatingProfile: ConnectionProfile | null;
+  setDuplicatingProfile: (profile: ConnectionProfile | null) => void;
 
   // Connection state & error
   isConnecting: boolean;
@@ -615,7 +629,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
   },
 
-  addProfile: async (profile, secret, bastionSecret, proxySecret) => {
+  addProfile: async (profile, secret, bastionSecret, proxySecret, copySecretsFrom) => {
     try {
       await storageApi.saveProfile(profile);
     } catch (err) {
@@ -625,12 +639,18 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
     if (secret) {
       await storageApi.saveSecret(profile.id, secret);
+    } else if (copySecretsFrom?.main) {
+      await storageApi.copySecret(copySecretsFrom.main, profile.id);
     }
     if (bastionSecret) {
       await storageApi.saveSecret(`${profile.id}:bastion`, bastionSecret);
+    } else if (copySecretsFrom?.bastion) {
+      await storageApi.copySecret(copySecretsFrom.bastion, `${profile.id}:bastion`);
     }
     if (proxySecret) {
       await storageApi.saveSecret(`${profile.id}:proxy`, proxySecret);
+    } else if (copySecretsFrom?.proxy) {
+      await storageApi.copySecret(copySecretsFrom.proxy, `${profile.id}:proxy`);
     }
 
     set((state) => {
@@ -671,7 +691,11 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
 
   editingProfile: null,
-  setEditingProfile: (profile) => set({ editingProfile: profile, isNewConnectionModalOpen: profile !== null }),
+  setEditingProfile: (profile) =>
+    set({ editingProfile: profile, duplicatingProfile: null, isNewConnectionModalOpen: profile !== null }),
+  duplicatingProfile: null,
+  setDuplicatingProfile: (profile) =>
+    set({ duplicatingProfile: profile, editingProfile: null, isNewConnectionModalOpen: profile !== null }),
 
   updateProfile: async (profile, secret, bastionSecret, proxySecret) => {
     // Compare with the definition the live session was opened with, before it is replaced.
@@ -1575,7 +1599,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   setActiveDrag: (drag) => set({ activeDrag: drag }),
 
   isNewConnectionModalOpen: false,
-  setNewConnectionModalOpen: (open) => set({ isNewConnectionModalOpen: open }),
+  setNewConnectionModalOpen: (open) =>
+    set({ isNewConnectionModalOpen: open, editingProfile: null, duplicatingProfile: null }),
 
   isSharedSourcesModalOpen: false,
   setSharedSourcesModalOpen: (open) => set({ isSharedSourcesModalOpen: open }),

@@ -13,6 +13,7 @@ export function isOrphanProfile(profile: Pick<ConnectionProfile, 'orphan'>): boo
 export interface ProfileActions {
   canConnect: boolean;
   canEdit: boolean;
+  canDuplicate: boolean;
   canDelete: boolean;
   /** Drop local customisations of a shared profile. */
   canReset: boolean;
@@ -20,17 +21,40 @@ export interface ProfileActions {
 
 export function profileActions(profile: ConnectionProfile): ProfileActions {
   if (isOrphanProfile(profile)) {
-    return { canConnect: false, canEdit: false, canDelete: true, canReset: false };
+    return { canConnect: false, canEdit: false, canDuplicate: false, canDelete: true, canReset: false };
   }
   if (isSharedProfile(profile)) {
     return {
       canConnect: true,
       canEdit: true,
+      canDuplicate: true,
       canDelete: false,
       canReset: (profile.overriddenFields?.length ?? 0) > 0,
     };
   }
-  return { canConnect: true, canEdit: true, canDelete: true, canReset: false };
+  return { canConnect: true, canEdit: true, canDuplicate: true, canDelete: true, canReset: false };
+}
+
+/**
+ * Suggests a non-colliding name when duplicating an existing profile:
+ * `"Prod"` -> `"Prod (copie)"`, `"Prod (copie 2)"`, etc.
+ */
+export function suggestDuplicateName(
+  sourceName: string,
+  existingProfiles: Pick<ConnectionProfile, 'name'>[]
+): string {
+  const existing = new Set(existingProfiles.map((p) => p.name.trim().toLowerCase()));
+  const trimmed = sourceName.trim() || 'Connexion';
+  const base = trimmed.replace(/\s+\(copie(?:\s+\d+)?\)$/i, '').trim() || trimmed;
+
+  const first = `${base} (copie)`;
+  if (!existing.has(first.toLowerCase())) return first;
+
+  let n = 2;
+  while (existing.has(`${base} (copie ${n})`.toLowerCase())) {
+    n += 1;
+  }
+  return `${base} (copie ${n})`;
 }
 
 export const ORPHAN_PROFILE_MESSAGE =

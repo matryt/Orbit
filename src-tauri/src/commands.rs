@@ -555,6 +555,17 @@ pub async fn delete_secret(profile_id: String) -> Result<(), AppError> {
     KeyringService::delete_secret(&profile_id)
 }
 
+/// Copies a stored secret from `from_profile_id` to `to_profile_id` inside the OS keyring
+/// without exposing the secret value to the webview.
+#[tauri::command]
+pub async fn copy_secret(from_profile_id: String, to_profile_id: String) -> Result<bool, AppError> {
+    tokio::task::spawn_blocking(move || {
+        KeyringService::copy_secret(&from_profile_id, &to_profile_id)
+    })
+    .await
+    .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+}
+
 #[tauri::command]
 pub async fn load_profiles(app: tauri::AppHandle) -> Result<Vec<ConnectionProfile>, AppError> {
     ConfigService::load_profiles(&app)
