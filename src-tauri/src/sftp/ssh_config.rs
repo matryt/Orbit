@@ -433,6 +433,9 @@ pub fn parse_ssh_config(
             use_sudo: false,
             bastion: None,
             proxy: None,
+            shared_source: None,
+            overridden_fields: Vec::new(),
+            orphan: false,
         };
 
         let idx = intermediate_profiles.len();

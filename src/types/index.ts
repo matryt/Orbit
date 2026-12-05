@@ -51,6 +51,23 @@ export interface ConnectionProfile {
   useSudo?: boolean;
   bastion?: BastionConfig;
   proxy?: ProxyConfig;
+  /** Set by the backend: shared file this profile comes from (absent for local profiles). */
+  sharedSource?: string;
+  /** Set by the backend: fields of a shared profile customised locally. */
+  overriddenFields?: string[];
+  /** Set by the backend: local override whose shared profile no longer exists. Unusable. */
+  orphan?: boolean;
+}
+
+export interface SharedSourceStatus {
+  path: string;
+  profileCount: number;
+  error: string | null;
+}
+
+export interface SharedSourcesStatus {
+  sources: SharedSourceStatus[];
+  warnings: string[];
 }
 
 export interface SshConfigImportResult {

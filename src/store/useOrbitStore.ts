@@ -12,6 +12,7 @@ import {
   saveThemePreference,
 } from '../lib/theme';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
+import { ORPHAN_PROFILE_MESSAGE, editInvalidatesSession, sessionsToDrop } from '../lib/profileSharing';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
 import {
@@ -88,6 +89,12 @@ interface OrbitState {
   importProfiles: (profiles: ConnectionProfile[]) => Promise<number>;
   updateProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
   deleteProfile: (id: string) => Promise<void>;
+  /** Drops the local customisations of a shared profile, then reloads profiles. */
+  resetProfileOverride: (id: string) => Promise<void>;
+  /** Reloads profile definitions (e.g. after changing shared sources), keeping connection status. */
+  refreshProfiles: () => Promise<void>;
+  isSharedSourcesModalOpen: boolean;
+  setSharedSourcesModalOpen: (open: boolean) => void;
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
   disconnectProfile: (id: string) => Promise<void>;
 
@@ -667,6 +674,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   setEditingProfile: (profile) => set({ editingProfile: profile, isNewConnectionModalOpen: profile !== null }),
 
   updateProfile: async (profile, secret, bastionSecret, proxySecret) => {
+    // Compare with the definition the live session was opened with, before it is replaced.
+    const staleSession = editInvalidatesSession(get().profiles.find((p) => p.id === profile.id), profile);
     try {
       await storageApi.saveProfile(profile);
     } catch (err) {
@@ -704,8 +713,17 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         : {}),
     }));
 
+    // Shared profiles: reload the merged view so overridden fields reflect what was stored.
+    if (profile.sharedSource) {
+      await get().refreshProfiles();
+    }
+
     if (get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
       await get().connectProfile(profile.id, secret);
+    } else if (staleSession) {
+      // Connected in the background (e.g. transfers): close the session opened with the old
+      // definition instead of letting it keep targeting the previous server.
+      await get().disconnectProfile(profile.id);
     }
   },
 
@@ -790,6 +808,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   connectProfile: async (profileId, secret) => {
     const profile = get().profiles.find((p) => p.id === profileId);
     if (!profile) return;
+    if (profile.orphan) {
+      if (get().activeProfileId === profileId) set({ connectionError: ORPHAN_PROFILE_MESSAGE });
+      return;
+    }
 
     set({ isConnecting: true, connectionError: null });
 
@@ -1552,6 +1574,42 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   isNewConnectionModalOpen: false,
   setNewConnectionModalOpen: (open) => set({ isNewConnectionModalOpen: open }),
 
+  isSharedSourcesModalOpen: false,
+  setSharedSourcesModalOpen: (open) => set({ isSharedSourcesModalOpen: open }),
+  resetProfileOverride: async (id: string) => {
+    await storageApi.resetProfileOverride(id);
+    await get().refreshProfiles();
+  },
+  refreshProfiles: async () => {
+    const persisted = await storageApi.loadProfiles();
+    // Close sessions that no longer match their definition (removed, orphaned or redefined)
+    // before exposing the new definitions, so no operation reaches a stale server.
+    for (const id of sessionsToDrop(get().profiles, persisted)) {
+      await get().disconnectProfile(id);
+    }
+    const activeProfileRemoved = !persisted.some((p) => p.id === get().activeProfileId);
+    // Discard directory reads started for the removed active profile.
+    if (activeProfileRemoved) remoteNavGen++;
+    // Keep live connection status of the sessions that are still valid.
+    set((state) => ({
+      profiles: persisted.map((p) => ({
+        ...p,
+        status: state.profiles.find((old) => old.id === p.id)?.status ?? 'idle',
+      })),
+      // The active profile may have vanished from a removed source: fall back without connecting.
+      ...(activeProfileRemoved
+        ? {
+          activeProfileId: persisted[0]?.id ?? '',
+          remoteFiles: [],
+          currentPath: '/',
+          selectedRemotePath: null,
+          selectedRemotePaths: [],
+          isLoadingFiles: false,
+          remoteNavigationError: null,
+        }
+        : {}),
+    }));
+  },
   isExportModalOpen: false,
   setExportModalOpen: (open) => set({ isExportModalOpen: open }),
 
