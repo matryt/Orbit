@@ -20,8 +20,12 @@ import {
   Sun,
   Moon,
   Monitor,
+  AlertTriangle,
+  GitBranch,
+  RotateCcw,
 } from 'lucide-react';
 import type { ThemePreference } from '../../lib/theme';
+import { ORPHAN_PROFILE_MESSAGE, isOrphanProfile, isSharedProfile, profileActions } from '../../lib/profileSharing';
 
 const THEME_OPTIONS: { value: ThemePreference; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { value: 'light', label: 'Thème clair', Icon: Sun },
@@ -35,6 +39,8 @@ export const Sidebar: React.FC = () => {
     activeProfileId,
     setActiveProfile,
     deleteProfile,
+    resetProfileOverride,
+    setSharedSourcesModalOpen,
     disconnectProfile,
     confirmCloseLocalEdits,
     connectProfile,
@@ -158,18 +164,34 @@ export const Sidebar: React.FC = () => {
             const isActive = profile.id === activeProfileId;
             const isThisConnecting = isActive && isConnecting;
             const isMenuOpen = menuOpenProfileId === profile.id;
+            const actions = profileActions(profile);
+            const isOrphan = isOrphanProfile(profile);
+            const isShared = isSharedProfile(profile);
 
             return (
               <div key={profile.id} className="relative">
                 <div
-                  onClick={() => setActiveProfile(profile.id)}
+                  onClick={() => {
+                    // Orphan entries are blocked: they can only be deleted.
+                    if (actions.canConnect) setActiveProfile(profile.id);
+                    else setMenuOpenProfileId(isMenuOpen ? null : profile.id);
+                  }}
+                  title={
+                    isOrphan
+                      ? ORPHAN_PROFILE_MESSAGE
+                      : isShared
+                        ? `Profil partagé : ${profile.sharedSource}${profile.overriddenFields?.length ? `\nPersonnalisé : ${profile.overriddenFields.join(', ')}` : ''}`
+                        : undefined
+                  }
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
                     setMenuOpenProfileId(isMenuOpen ? null : profile.id);
                   }}
                   className={`w-full group px-2.5 py-2 rounded-md flex items-center justify-between text-xs cursor-pointer transition-all ${
-                    isActive
+                    isOrphan
+                      ? 'opacity-60 text-fg-subtle hover:bg-surface-hover'
+                      : isActive
                       ? 'bg-surface-active text-fg font-medium shadow-sm border border-border-light'
                       : 'text-fg-muted hover:bg-surface-hover hover:text-fg'
                   }`}
@@ -189,9 +211,19 @@ export const Sidebar: React.FC = () => {
                       />
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="truncate leading-tight">{profile.name}</div>
-                      <div className="text-[10px] text-fg-subtle truncate mt-0.5 font-mono">
-                        {profile.allBuckets ? 'Tous les buckets' : profile.bucket || profile.host || 'orbit-storage'}
+                      <div className={`truncate leading-tight flex items-center gap-1 ${isOrphan ? 'line-through' : ''}`}>
+                        {isShared && (
+                          <GitBranch
+                            aria-label="Profil partagé"
+                            className={`w-3 h-3 flex-shrink-0 ${profile.overriddenFields?.length ? 'text-indigo-500 dark:text-indigo-400' : 'text-fg-subtle'}`}
+                          />
+                        )}
+                        <span className="truncate">{profile.name}</span>
+                      </div>
+                      <div className={`text-[10px] truncate mt-0.5 font-mono ${isOrphan ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>
+                        {isOrphan
+                          ? 'Orphelin : absent de la source'
+                          : profile.allBuckets ? 'Tous les buckets' : profile.bucket || profile.host || 'orbit-storage'}
                       </div>
                     </div>
                   </div>
@@ -207,6 +239,10 @@ export const Sidebar: React.FC = () => {
                     >
                       {profile.type}
                     </span>
+
+                    {isOrphan && (
+                      <AlertTriangle aria-label="Profil orphelin" className="w-3 h-3 text-red-500 dark:text-red-400" />
+                    )}
 
                     {isThisConnecting ? (
                       <Loader2 className="w-2.5 h-2.5 animate-spin text-sky-500 dark:text-sky-400" />
@@ -260,7 +296,7 @@ export const Sidebar: React.FC = () => {
                         <Power className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
                         <span>Déconnecter</span>
                       </button>
-                    ) : (
+                    ) : actions.canConnect && (
                       <button
                         type="button"
                         onClick={() => {
@@ -274,32 +310,62 @@ export const Sidebar: React.FC = () => {
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpenProfileId(null);
-                        setEditingProfile(profile);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
-                    >
-                      <Pencil className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                      <span>Modifier...</span>
-                    </button>
+                    {actions.canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpenProfileId(null);
+                          setEditingProfile(profile);
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
+                        <span>{isShared ? 'Personnaliser...' : 'Modifier...'}</span>
+                      </button>
+                    )}
 
-                    <div className="my-1 border-t border-border-subtle" />
+                    {actions.canReset && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setMenuOpenProfileId(null);
+                          try {
+                            await resetProfileOverride(profile.id);
+                          } catch (err) {
+                            console.error('Failed to reset profile override:', err);
+                          }
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
+                        <span>Réinitialiser</span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerButtonRef.current = optionsButtonsRef.current.get(profile.id) || null;
-                        setMenuOpenProfileId(null);
-                        setProfileToDelete(profile);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-red-500/10 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
-                      <span>Supprimer...</span>
-                    </button>
+                    {isOrphan && (
+                      <p className="px-3 py-1.5 text-[11px] text-red-600 dark:text-red-400 leading-snug">
+                        {ORPHAN_PROFILE_MESSAGE}
+                      </p>
+                    )}
+
+                    {actions.canDelete && (
+                      <>
+                        {!isOrphan && <div className="my-1 border-t border-border-subtle" />}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerButtonRef.current = optionsButtonsRef.current.get(profile.id) || null;
+                            setMenuOpenProfileId(null);
+                            setProfileToDelete(profile);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-red-500/10 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
+                          <span>Supprimer...</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -327,6 +393,14 @@ export const Sidebar: React.FC = () => {
           >
             <Download className="w-3 h-3" />
             <span>Exporter</span>
+          </button>
+          <button
+            onClick={() => setSharedSourcesModalOpen(true)}
+            className="flex-1 flex items-center justify-center gap-1 py-1 px-1.5 rounded text-[11px] text-fg-muted hover:text-fg hover:bg-fill-subtle transition-colors"
+            title="Profils partagés (fichier d'un dépôt git...)"
+          >
+            <GitBranch className="w-3 h-3" />
+            <span>Sources</span>
           </button>
           <button
             onClick={() => setImportModalOpen(true)}
@@ -424,7 +498,9 @@ export const Sidebar: React.FC = () => {
             </div>
 
             <p className="text-xs text-fg-muted mb-4 bg-fill-subtle p-2.5 rounded-lg border border-border-subtle">
-              Êtes-vous sûr de vouloir supprimer ce profil ? Les identifiants associés stockés dans le trousseau système seront également effacés.
+              {profileToDelete.orphan
+                ? "Ce profil n'existe plus dans sa source partagée. Vos personnalisations locales et les identifiants associés stockés dans le trousseau système seront effacés."
+                : 'Êtes-vous sûr de vouloir supprimer ce profil ? Les identifiants associés stockés dans le trousseau système seront également effacés.'}
             </p>
 
             <div className="flex items-center justify-end gap-2">

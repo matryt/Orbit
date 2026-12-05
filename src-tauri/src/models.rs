@@ -40,6 +40,33 @@ pub struct ConnectionProfile {
     pub bastion: Option<BastionConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyConfig>,
+    /// Runtime only: path of the shared file this profile comes from (`None` for local profiles).
+    /// Never persisted in `connections.json`.
+    #[serde(
+        rename = "sharedSource",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub shared_source: Option<String>,
+    /// Runtime only: fields of a shared profile customised by a local override.
+    #[serde(
+        rename = "overriddenFields",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub overridden_fields: Vec<String>,
+    /// Runtime only: local override whose shared profile no longer exists. Unusable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub orphan: bool,
+}
+
+impl ConnectionProfile {
+    /// Clears the runtime-only metadata so the profile can be persisted locally.
+    pub fn strip_shared_metadata(&mut self) {
+        self.shared_source = None;
+        self.overridden_fields.clear();
+        self.orphan = false;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

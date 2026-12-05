@@ -39,6 +39,9 @@ async fn resolve_sftp_credentials(
     app: &tauri::AppHandle,
     config: &mut SftpConnectConfig,
 ) -> Result<(), AppError> {
+    // Orphan shared-profile overrides must not be used to connect.
+    ConfigService::ensure_not_orphan(app, &config.profile_id)?;
+
     // Agent authentication needs no stored secret: skip the keyring lookup entirely.
     let target_uses_agent = config.auth_type.as_deref() == Some("agent");
     if !target_uses_agent && config.password.is_none() && config.passphrase.is_none() {
@@ -58,10 +61,8 @@ async fn resolve_sftp_credentials(
         if bastion.enabled {
             if let Some(ref b_pid) = bastion.profile_id {
                 let profiles = ConfigService::load_profiles(app)?;
-                let b_prof = profiles
-                    .into_iter()
-                    .find(|p| p.id == *b_pid)
-                    .ok_or_else(|| {
+                let b_prof =
+                    ConfigService::find_usable_profile(&profiles, b_pid)?.ok_or_else(|| {
                         AppError::Config(format!("Profil de bastion '{b_pid}' introuvable"))
                     })?;
 
@@ -236,8 +237,10 @@ pub async fn connect_sftp(
 
 #[tauri::command]
 pub async fn test_s3_connection(
+    app: tauri::AppHandle,
     mut config: S3ConnectConfig,
 ) -> Result<ConnectionTestResult, AppError> {
+    ConfigService::ensure_not_orphan(&app, &config.profile_id)?;
     if config.secret_key.is_none() || config.secret_key.as_deref() == Some("") {
         let pid = config.profile_id.clone();
         if let Ok(Ok(Some(secret))) =
@@ -263,6 +266,7 @@ pub async fn test_s3_connection(
 
 #[tauri::command]
 pub async fn connect_s3(
+    app: tauri::AppHandle,
     mut config: S3ConnectConfig,
     state: State<'_, SessionManager>,
 ) -> Result<crate::models::SftpSessionInfo, AppError> {
@@ -270,6 +274,7 @@ pub async fn connect_s3(
     let (generation, mut cancel_rx) = state.start_connecting(&profile_id).await;
 
     let connect_task = async move {
+        ConfigService::ensure_not_orphan(&app, &config.profile_id)?;
         if config.secret_key.is_none() || config.secret_key.as_deref() == Some("") {
             let pid = config.profile_id.clone();
             if let Ok(Ok(Some(secret))) =
@@ -572,6 +577,30 @@ pub async fn import_profiles(
 }
 
 #[tauri::command]
+pub async fn get_shared_sources(
+    app: tauri::AppHandle,
+) -> Result<crate::shared_config::SharedSourcesStatus, AppError> {
+    ConfigService::shared_sources_status(&app)
+}
+
+#[tauri::command]
+pub async fn set_shared_sources(
+    sources: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<crate::shared_config::SharedSourcesStatus, AppError> {
+    ConfigService::set_shared_sources(&app, sources)?;
+    ConfigService::shared_sources_status(&app)
+}
+
+#[tauri::command]
+pub async fn reset_profile_override(
+    profile_id: String,
+    app: tauri::AppHandle,
+) -> Result<(), AppError> {
+    ConfigService::reset_profile_override(&app, &profile_id)
+}
+
+#[tauri::command]
 pub async fn read_ssh_config(
     path: Option<String>,
     app: tauri::AppHandle,
@@ -683,10 +712,18 @@ pub async fn open_in_external_terminal(
     remote_path: Option<String>,
 ) -> Result<(), AppError> {
     let profiles = ConfigService::load_profiles(&app)?;
-    let profile = profiles
-        .iter()
-        .find(|p| p.id == profile_id)
+    let profile = ConfigService::find_usable_profile(&profiles, &profile_id)?
         .ok_or_else(|| AppError::Config(format!("Profil introuvable: {profile_id}")))?;
+    let profile = &profile;
+    // The external terminal resolves bastions itself: refuse orphan ones here.
+    if let Some(b_pid) = profile
+        .bastion
+        .as_ref()
+        .filter(|b| b.enabled)
+        .and_then(|b| b.profile_id.as_deref())
+    {
+        ConfigService::find_usable_profile(&profiles, b_pid)?;
+    }
 
     if profile.storage_type != "sftp" {
         return Err(AppError::Config(

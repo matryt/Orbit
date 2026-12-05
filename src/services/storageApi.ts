@@ -1,5 +1,5 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
-import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
+import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
 
@@ -610,6 +610,21 @@ export const storageApi = {
       return profiles.length;
     }
     return await invoke<number>('import_profiles', { profiles });
+  },
+
+  async getSharedSources(): Promise<SharedSourcesStatus> {
+    if (!isTauri()) return { sources: [], warnings: [] };
+    return await invoke<SharedSourcesStatus>('get_shared_sources');
+  },
+
+  async setSharedSources(sources: string[]): Promise<SharedSourcesStatus> {
+    if (!isTauri()) return { sources: [], warnings: [] };
+    return await invoke<SharedSourcesStatus>('set_shared_sources', { sources });
+  },
+
+  async resetProfileOverride(profileId: string): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('reset_profile_override', { profileId });
   },
 
   async readSshConfig(path?: string): Promise<SshConfigImportResult> {

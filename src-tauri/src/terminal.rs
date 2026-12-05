@@ -807,6 +807,9 @@ mod tests {
             use_sudo: false,
             bastion: None,
             proxy: None,
+            shared_source: None,
+            overridden_fields: Vec::new(),
+            orphan: false,
         }
     }
 
