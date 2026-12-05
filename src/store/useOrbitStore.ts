@@ -705,9 +705,16 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     }
 
+    // Close a session opened with the old definition *before* publishing the new one, so it can
+    // never be used under the edited definition (even if the reload below fails).
+    if (staleSession) {
+      await get().disconnectProfile(profile.id);
+    }
+
+    const published: ConnectionProfile = staleSession ? { ...profile, status: 'idle' } : profile;
     const nextNamespace = storageNamespaceKey(profile);
     set((state) => ({
-      profiles: state.profiles.map((p) => (p.id === profile.id ? profile : p)),
+      profiles: state.profiles.map((p) => (p.id === profile.id ? published : p)),
       ...(state.clipboard?.profileId === profile.id && state.clipboard.namespace !== nextNamespace
         ? { clipboard: null }
         : {}),
@@ -720,10 +727,6 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
     if (get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
       await get().connectProfile(profile.id, secret);
-    } else if (staleSession) {
-      // Connected in the background (e.g. transfers): close the session opened with the old
-      // definition instead of letting it keep targeting the previous server.
-      await get().disconnectProfile(profile.id);
     }
   },
 

@@ -111,6 +111,8 @@ export const NewConnectionModal: React.FC = () => {
   // silently to another server.
   const bastionProfileUnavailable =
     effectiveBastionMode === 'profile' && Boolean(bastionProfileId) && !otherSftpProfiles.some((p) => p.id === bastionProfileId);
+  // Shared profiles skip bastion validation: the bastion comes from the shared file and is locked
+  // here; an unusable one is refused at connection time with an explicit error.
   const BASTION_UNAVAILABLE_MESSAGE = "Le bastion sélectionné n'est plus disponible (orphelin ou supprimé) : choisissez-en un autre.";
 
   // Test state & logs
@@ -412,12 +414,12 @@ export const NewConnectionModal: React.FC = () => {
       return;
     }
 
-    if (bastionEnabled && bastionProfileUnavailable) {
+    if (!isShared && bastionEnabled && bastionProfileUnavailable) {
       setTestResult({ type: 'error', message: BASTION_UNAVAILABLE_MESSAGE });
       return;
     }
 
-    if (bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
+    if (!isShared && bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
       setTestResult({
         type: 'error',
         message: 'Veuillez renseigner l\'hôte du Bastion SSH.',
@@ -541,12 +543,12 @@ export const NewConnectionModal: React.FC = () => {
     }
 
     if (type === 'sftp') {
-      if (bastionEnabled && bastionProfileUnavailable) {
+      if (!isShared && bastionEnabled && bastionProfileUnavailable) {
         setShowNetworkSettings(true);
         setTestResult({ type: 'error', message: BASTION_UNAVAILABLE_MESSAGE });
         return;
       }
-      if (bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
+      if (!isShared && bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
         setShowNetworkSettings(true);
         setTestResult({
           type: 'error',
