@@ -240,6 +240,19 @@ pub fn expand_vars(
     out
 }
 
+/// Prepares a raw shared profile: clears runtime metadata and drops any secret a shared file
+/// should never carry (bastion / proxy passwords). Secrets always come from the local keyring.
+fn sanitize_shared(p: &mut ConnectionProfile) {
+    p.strip_shared_metadata();
+    if let Some(b) = p.bastion.as_mut() {
+        b.password = None;
+        b.passphrase = None;
+    }
+    if let Some(px) = p.proxy.as_mut() {
+        px.password = None;
+    }
+}
+
 fn expand_profile(p: &mut ConnectionProfile, env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     let mut unresolved = Vec::new();
     let mut exp = |v: &mut Option<String>| {
@@ -254,6 +267,7 @@ fn expand_profile(p: &mut ConnectionProfile, env: &dyn Fn(&str) -> Option<String
     exp(&mut p.endpoint);
     exp(&mut p.bucket);
     exp(&mut p.access_key);
+    exp(&mut p.region);
     if let Some(b) = p.bastion.as_mut() {
         exp(&mut b.host);
         exp(&mut b.username);
@@ -278,7 +292,7 @@ pub fn shared_base_profiles(
         if let Ok(profiles) = &src.result {
             for p in profiles {
                 let mut p = p.clone();
-                p.strip_shared_metadata();
+                sanitize_shared(&mut p);
                 expand_profile(&mut p, env);
                 p.shared_source = Some(src.path.clone());
                 out.push(p);
@@ -329,7 +343,7 @@ pub fn merge_profiles(
                 continue;
             }
             let mut p = p.clone();
-            p.strip_shared_metadata();
+            sanitize_shared(&mut p);
             for var in expand_profile(&mut p, env) {
                 warnings.push(format!(
                     "Profil '{}': variable '${{{var}}}' non résolue",
@@ -367,6 +381,34 @@ pub fn merge_profiles(
     }
 
     MergeOutcome { profiles, warnings }
+}
+
+/// For a profile with no current shared definition, returns why saving it must be refused when
+/// it is known as shared (by the form metadata or by an existing override): its source is
+/// unreadable, or its definition is gone. `None` means it is a genuinely new local profile.
+pub fn stale_shared_save_error(
+    profile: &ConnectionProfile,
+    overrides: &OverridesFile,
+    sources: &[SharedSourceLoad],
+) -> Option<String> {
+    let source = profile.shared_source.clone().or_else(|| {
+        overrides
+            .get(&profile.id)
+            .map(|ov| ov.source.clone().unwrap_or_default())
+    })?;
+    if let Some(err) = sources
+        .iter()
+        .find(|s| s.path == source)
+        .and_then(|s| s.result.as_ref().err())
+    {
+        return Some(format!(
+            "La source partagée '{source}' est illisible ({err}) : modification impossible pour le moment."
+        ));
+    }
+    Some(format!(
+        "Le profil '{}' n'existe plus dans sa source partagée et ne peut plus être modifié.",
+        profile.name
+    ))
 }
 
 fn orphan_profile(id: &str, ov: &ProfileOverride) -> ConnectionProfile {
@@ -635,6 +677,76 @@ mod tests {
         assert_eq!(applied.key_path, None);
         assert_eq!(applied.auth_type.as_deref(), Some("agent"));
         assert_eq!(applied.host, base.host);
+    }
+
+    #[test]
+    fn shared_profiles_drop_embedded_secrets_and_expand_region() {
+        let mut shared = profile("s3");
+        shared.region = Some("${env:ORBIT_KEY}".into());
+        shared.bastion = Some(BastionConfig {
+            enabled: true,
+            profile_id: None,
+            host: Some("bastion".into()),
+            port: None,
+            username: None,
+            auth_type: Some("password".into()),
+            key_path: None,
+            agent_socket: None,
+            password: Some("leaked".into()),
+            passphrase: Some("leaked".into()),
+        });
+        shared.proxy = Some(crate::models::ProxyConfig {
+            enabled: true,
+            proxy_type: None,
+            host: Some("proxy".into()),
+            port: None,
+            username: Some("u".into()),
+            password: Some("leaked".into()),
+        });
+        let sources = [source("s", vec![shared])];
+        for p in [
+            merge_profiles(vec![], &sources, &OverridesFile::new(), &env).profiles[0].clone(),
+            shared_base_profiles(&sources, &env)[0].clone(),
+        ] {
+            assert_eq!(p.region.as_deref(), Some("id_work"));
+            let b = p.bastion.unwrap();
+            assert_eq!((b.password, b.passphrase), (None, None));
+            assert_eq!(p.proxy.unwrap().password, None);
+        }
+    }
+
+    #[test]
+    fn stale_shared_saves_are_refused_with_the_right_reason() {
+        let ok = [source("s", vec![])];
+        let broken = [SharedSourceLoad {
+            path: "s".into(),
+            result: Err("introuvable".into()),
+        }];
+        let none = OverridesFile::new();
+
+        // Brand new local profile: allowed.
+        assert_eq!(stale_shared_save_error(&profile("new"), &none, &ok), None);
+
+        // Form still carries shared metadata, definition gone from a readable source.
+        let mut stale = profile("web");
+        stale.shared_source = Some("s".into());
+        let msg = stale_shared_save_error(&stale, &none, &ok).unwrap();
+        assert!(msg.contains("n'existe plus"), "{msg}");
+
+        // Same but the source is unreadable: report the read error, not an orphan.
+        let msg = stale_shared_save_error(&stale, &none, &broken).unwrap();
+        assert!(msg.contains("illisible"), "{msg}");
+
+        // No metadata but an existing override (orphan): refused too.
+        let mut overrides = OverridesFile::new();
+        overrides.insert(
+            "web".into(),
+            ProfileOverride {
+                source: Some("s".into()),
+                ..Default::default()
+            },
+        );
+        assert!(stale_shared_save_error(&profile("web"), &overrides, &ok).is_some());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isOrphanProfile, isSharedProfile, profileActions } from './profileSharing.ts';
+import { isOrphanProfile, isSharedProfile, profileActions, sessionsToDrop } from './profileSharing.ts';
 import type { ConnectionProfile } from '../types/index.ts';
 
 const base: ConnectionProfile = {
@@ -31,5 +31,27 @@ describe('profileSharing', () => {
     assert.equal(isSharedProfile(orphan), false);
     assert.equal(isOrphanProfile(orphan), true);
     assert.deepEqual(profileActions(orphan), { canConnect: false, canEdit: false, canDelete: true, canReset: false });
+  });
+
+  it('drops sessions whose profile was removed, orphaned or redefined', () => {
+    const connected = (id: string, extra: Partial<ConnectionProfile> = {}): ConnectionProfile =>
+      ({ ...base, id, status: 'connected', ...extra });
+    const previous = [
+      connected('same'),
+      connected('renamed'),
+      connected('moved'),
+      connected('gone'),
+      connected('orphaned'),
+      { ...base, id: 'idle', host: 'old' },
+    ];
+    // Refreshed definitions come from the backend without status.
+    const next = [
+      { ...base, id: 'same' },
+      { ...base, id: 'renamed', name: 'Nouveau nom', overriddenFields: ['name'] },
+      { ...base, id: 'moved', host: 'other.example' },
+      { ...base, id: 'orphaned', orphan: true },
+      { ...base, id: 'idle', host: 'new' },
+    ];
+    assert.deepEqual(sessionsToDrop(previous, next), ['moved', 'gone', 'orphaned']);
   });
 });

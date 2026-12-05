@@ -36,3 +36,27 @@ export function profileActions(profile: ConnectionProfile): ProfileActions {
 export const ORPHAN_PROFILE_MESSAGE =
   "Ce profil n'existe plus dans sa source partagée. Supprimez-le pour nettoyer vos personnalisations.";
 
+
+/** Fields that determine where and how a session connects. */
+function connectionSignature(p: ConnectionProfile): string {
+  return JSON.stringify([
+    p.type, p.host, p.port, p.username, p.authType, p.keyPath, p.agentSocket, p.useSudo,
+    p.endpoint, p.bucket, p.allBuckets, p.region, p.accessKey, p.bastion ?? null, p.proxy ?? null,
+  ]);
+}
+
+/**
+ * Connected profiles whose live session no longer matches the refreshed definitions: removed,
+ * now orphan, or with a changed connection definition. Those sessions must be closed so file
+ * operations never target a server the sidebar no longer shows.
+ */
+export function sessionsToDrop(previous: ConnectionProfile[], next: ConnectionProfile[]): string[] {
+  const nextById = new Map(next.map((p) => [p.id, p]));
+  return previous
+    .filter((old) => old.status === 'connected')
+    .filter((old) => {
+      const fresh = nextById.get(old.id);
+      return !fresh || Boolean(fresh.orphan) || connectionSignature(fresh) !== connectionSignature(old);
+    })
+    .map((old) => old.id);
+}

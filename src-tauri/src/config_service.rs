@@ -158,9 +158,20 @@ impl ConfigService {
 
     fn merged(app: &AppHandle) -> Result<(MergeOutcome, Vec<SharedSourceLoad>), AppError> {
         let local = Self::load_local_profiles(app)?;
-        let sources = Self::read_shared_sources(app)?;
-        let overrides = Self::load_overrides(app)?;
-        let outcome = shared_config::merge_profiles(local, &sources, &overrides, &read_env);
+        // A broken shared configuration must never hide local profiles: degrade to "no shared
+        // profiles" and report it. Writes stay strict so a corrupt file is not overwritten.
+        let mut config_warnings = Vec::new();
+        let sources = Self::read_shared_sources(app).unwrap_or_else(|e| {
+            config_warnings.push(format!("shared_sources.json ignoré: {e}"));
+            Vec::new()
+        });
+        let overrides = Self::load_overrides(app).unwrap_or_else(|e| {
+            config_warnings.push(format!("overrides.json ignoré: {e}"));
+            OverridesFile::new()
+        });
+        let mut outcome = shared_config::merge_profiles(local, &sources, &overrides, &read_env);
+        config_warnings.append(&mut outcome.warnings);
+        outcome.warnings = config_warnings;
         Ok((outcome, sources))
     }
 
@@ -239,11 +250,12 @@ impl ConfigService {
                 }
                 return Self::save_overrides(app, &overrides);
             }
-            if overrides.contains_key(&profile.id) {
-                return Err(AppError::Config(format!(
-                    "Le profil '{}' est orphelin et ne peut plus être modifié. Supprimez-le.",
-                    profile.name
-                )));
+            // Profile known as shared but without a current definition: never fall back to
+            // saving it as a local profile.
+            if let Some(msg) =
+                shared_config::stale_shared_save_error(&profile, &overrides, &sources)
+            {
+                return Err(AppError::Config(msg));
             }
         }
 

@@ -12,7 +12,7 @@ import {
   saveThemePreference,
 } from '../lib/theme';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
-import { ORPHAN_PROFILE_MESSAGE } from '../lib/profileSharing';
+import { ORPHAN_PROFILE_MESSAGE, sessionsToDrop } from '../lib/profileSharing';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
 import {
@@ -1576,16 +1576,32 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
   refreshProfiles: async () => {
     const persisted = await storageApi.loadProfiles();
-    // Keep live connection status while refreshing definitions.
+    // Close sessions that no longer match their definition (removed, orphaned or redefined)
+    // before exposing the new definitions, so no operation reaches a stale server.
+    for (const id of sessionsToDrop(get().profiles, persisted)) {
+      await get().disconnectProfile(id);
+    }
+    const activeProfileRemoved = !persisted.some((p) => p.id === get().activeProfileId);
+    // Discard directory reads started for the removed active profile.
+    if (activeProfileRemoved) remoteNavGen++;
+    // Keep live connection status of the sessions that are still valid.
     set((state) => ({
       profiles: persisted.map((p) => ({
         ...p,
         status: state.profiles.find((old) => old.id === p.id)?.status ?? 'idle',
       })),
       // The active profile may have vanished from a removed source: fall back without connecting.
-      ...(persisted.some((p) => p.id === state.activeProfileId)
-        ? {}
-        : { activeProfileId: persisted[0]?.id ?? '', remoteFiles: [], currentPath: '/' }),
+      ...(activeProfileRemoved
+        ? {
+          activeProfileId: persisted[0]?.id ?? '',
+          remoteFiles: [],
+          currentPath: '/',
+          selectedRemotePath: null,
+          selectedRemotePaths: [],
+          isLoadingFiles: false,
+          remoteNavigationError: null,
+        }
+        : {}),
     }));
   },
   isExportModalOpen: false,

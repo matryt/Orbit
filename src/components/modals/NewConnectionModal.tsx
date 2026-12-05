@@ -104,7 +104,8 @@ export const NewConnectionModal: React.FC = () => {
   // Shared profiles only accept local customisations (credentials, key, user...): the rest is
   // owned by the shared file and locked in the form.
   const isShared = Boolean(editingProfile && isSharedProfile(editingProfile));
-  const otherSftpProfiles = profiles.filter((p) => p.type === 'sftp' && p.id !== editingProfile?.id);
+  // Orphan entries cannot be used to connect, hence not as a bastion either.
+  const otherSftpProfiles = profiles.filter((p) => p.type === 'sftp' && !p.orphan && p.id !== editingProfile?.id);
   const effectiveBastionMode = otherSftpProfiles.length > 0 ? bastionMode : 'custom';
 
   // Test state & logs
@@ -1465,15 +1466,15 @@ export const NewConnectionModal: React.FC = () => {
                                         Parcourir...
                                       </button>
                                     </div>
-                                    <input
+                                    {!isShared && <input
                                       type="password"
                                       value={bastionPassphrase}
                                       onChange={(e) => setBastionPassphrase(e.target.value)}
                                       placeholder={storedBastionSecret ? STORED_SECRET_PLACEHOLDER : 'Passphrase Bastion (si chiffrée)'}
                                       className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
-                                    />
+                                    />}
                                   </div>
-                                ) : (
+                                ) : isShared ? null : (
                                   <div className="relative flex items-center">
                                     <input
                                       type={showBastionPassword ? 'text' : 'password'}
@@ -1608,7 +1609,7 @@ export const NewConnectionModal: React.FC = () => {
                                 className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
                               />
                             </div>
-                            <div>
+                            {!isShared && <div>
                               <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                 Mot de passe (optionnel)
                               </label>
@@ -1631,13 +1632,54 @@ export const NewConnectionModal: React.FC = () => {
                                   {showProxyPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                 </button>
                               </div>
-                            </div>
+                            </div>}
                           </div>
                         </div>
                       )}
                     </div>
                   </div>
                   </fieldset>
+                )}
+
+                {/* Shared profile: network settings are locked, but their secrets are personal
+                    and stored in the local keyring, so they stay editable here. */}
+                {isShared && ((bastionEnabled && effectiveBastionMode === 'custom' && bastionAuthType !== 'agent') ||
+                  (proxyEnabled && proxyUsername.trim() !== '')) && (
+                  <div className="space-y-2 p-3 bg-surface-muted/40 rounded-lg border border-border-subtle text-xs">
+                    <div className="text-[11px] font-medium text-fg-secondary flex items-center gap-1.5">
+                      <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      Secrets réseau (trousseau local)
+                    </div>
+                    {bastionEnabled && effectiveBastionMode === 'custom' && bastionAuthType !== 'agent' && (
+                      <input
+                        type="password"
+                        aria-label={bastionAuthType === 'key' ? 'Passphrase Bastion' : 'Mot de passe Bastion'}
+                        value={bastionAuthType === 'key' ? bastionPassphrase : bastionPassword}
+                        onChange={(e) =>
+                          bastionAuthType === 'key' ? setBastionPassphrase(e.target.value) : setBastionPassword(e.target.value)
+                        }
+                        placeholder={
+                          storedBastionSecret
+                            ? STORED_SECRET_PLACEHOLDER
+                            : bastionAuthType === 'key' ? 'Passphrase Bastion (si chiffrée)' : 'Mot de passe Bastion'
+                        }
+                        className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
+                      />
+                    )}
+                    {proxyEnabled && proxyUsername.trim() !== '' && (
+                      <input
+                        type="password"
+                        aria-label="Mot de passe du proxy"
+                        value={proxyPassword}
+                        onChange={(e) => {
+                          setProxyPassword(e.target.value);
+                          setTestResult(null);
+                        }}
+                        placeholder={storedProxySecret ? STORED_SECRET_PLACEHOLDER : 'Mot de passe du proxy'}
+                        className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
+                      />
+                    )}
+                  </div>
                 )}
               </div>
             </>

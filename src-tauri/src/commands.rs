@@ -237,8 +237,10 @@ pub async fn connect_sftp(
 
 #[tauri::command]
 pub async fn test_s3_connection(
+    app: tauri::AppHandle,
     mut config: S3ConnectConfig,
 ) -> Result<ConnectionTestResult, AppError> {
+    ConfigService::ensure_not_orphan(&app, &config.profile_id)?;
     if config.secret_key.is_none() || config.secret_key.as_deref() == Some("") {
         let pid = config.profile_id.clone();
         if let Ok(Ok(Some(secret))) =
@@ -713,6 +715,15 @@ pub async fn open_in_external_terminal(
     let profile = ConfigService::find_usable_profile(&profiles, &profile_id)?
         .ok_or_else(|| AppError::Config(format!("Profil introuvable: {profile_id}")))?;
     let profile = &profile;
+    // The external terminal resolves bastions itself: refuse orphan ones here.
+    if let Some(b_pid) = profile
+        .bastion
+        .as_ref()
+        .filter(|b| b.enabled)
+        .and_then(|b| b.profile_id.as_deref())
+    {
+        ConfigService::find_usable_profile(&profiles, b_pid)?;
+    }
 
     if profile.storage_type != "sftp" {
         return Err(AppError::Config(

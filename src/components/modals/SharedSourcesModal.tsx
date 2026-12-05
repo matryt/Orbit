@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { X, FolderOpen, Plus, Trash2, RefreshCw, AlertTriangle, CheckCircle2, Loader2, GitBranch } from 'lucide-react';
 import { useOrbitStore } from '../../store/useOrbitStore';
@@ -15,6 +15,7 @@ export const SharedSourcesModal: React.FC = () => {
   const [newPath, setNewPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   const run = async (action: () => Promise<SharedSourcesStatus>) => {
     setBusy(true);
@@ -33,11 +34,50 @@ export const SharedSourcesModal: React.FC = () => {
     run(() => storageApi.getSharedSources());
   }, []);
 
+  // Focus management: move focus inside on open, trap Tab, close on Escape from anywhere, and
+  // give focus back to the element that opened the dialog.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const focusables = () =>
+      Array.from(
+        dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      );
+    focusables()[0]?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSharedSourcesModalOpen(false);
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const inside = dialogRef.current?.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === first || !inside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (opener && document.contains(opener)) opener.focus();
+    };
+  }, [setSharedSourcesModalOpen]);
+
   const paths = status?.sources.map((s) => s.path) ?? [];
 
   const addPath = (path: string) => {
     const trimmed = path.trim();
-    if (!trimmed) return;
+    // Without a successful read, the saved list is unknown: writing would overwrite it.
+    if (!status || !trimmed) return;
     setNewPath('');
     run(() => storageApi.setSharedSources([...paths, trimmed]));
   };
@@ -64,9 +104,8 @@ export const SharedSourcesModal: React.FC = () => {
       aria-modal="true"
       aria-labelledby="shared-sources-title"
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
-      onKeyDown={(e) => e.key === 'Escape' && close()}
     >
-      <div className="w-full max-w-lg bg-surface-elevated border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div ref={dialogRef} className="w-full max-w-lg bg-surface-elevated border border-border-light rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <h2 id="shared-sources-title" className="text-sm font-semibold text-fg flex items-center gap-2">
             <GitBranch className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
@@ -143,7 +182,7 @@ export const SharedSourcesModal: React.FC = () => {
             <button
               type="button"
               onClick={handleBrowse}
-              disabled={busy}
+              disabled={busy || !status}
               title="Parcourir"
               className="p-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-subtle text-fg-muted hover:text-fg disabled:opacity-50"
             >
@@ -151,7 +190,7 @@ export const SharedSourcesModal: React.FC = () => {
             </button>
             <button
               type="submit"
-              disabled={busy || !newPath.trim()}
+              disabled={busy || !status || !newPath.trim()}
               className="px-2.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1 disabled:opacity-50"
             >
               <Plus className="w-3.5 h-3.5" />
