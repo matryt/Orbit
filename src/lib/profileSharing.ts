@@ -60,3 +60,12 @@ export function sessionsToDrop(previous: ConnectionProfile[], next: ConnectionPr
     })
     .map((old) => old.id);
 }
+
+/**
+ * Whether editing `previous` into `edited` invalidates its live session. Must be evaluated
+ * before the store replaces the old definition, otherwise the comparison sees no change.
+ */
+export function editInvalidatesSession(previous: ConnectionProfile | undefined, edited: ConnectionProfile): boolean {
+  if (!previous) return false;
+  return sessionsToDrop([previous], [edited]).length > 0;
+}

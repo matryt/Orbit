@@ -12,7 +12,7 @@ import {
   saveThemePreference,
 } from '../lib/theme';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
-import { ORPHAN_PROFILE_MESSAGE, sessionsToDrop } from '../lib/profileSharing';
+import { ORPHAN_PROFILE_MESSAGE, editInvalidatesSession, sessionsToDrop } from '../lib/profileSharing';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
 import {
@@ -674,6 +674,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   setEditingProfile: (profile) => set({ editingProfile: profile, isNewConnectionModalOpen: profile !== null }),
 
   updateProfile: async (profile, secret, bastionSecret, proxySecret) => {
+    // Compare with the definition the live session was opened with, before it is replaced.
+    const staleSession = editInvalidatesSession(get().profiles.find((p) => p.id === profile.id), profile);
     try {
       await storageApi.saveProfile(profile);
     } catch (err) {
@@ -718,6 +720,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
     if (get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
       await get().connectProfile(profile.id, secret);
+    } else if (staleSession) {
+      // Connected in the background (e.g. transfers): close the session opened with the old
+      // definition instead of letting it keep targeting the previous server.
+      await get().disconnectProfile(profile.id);
     }
   },
 

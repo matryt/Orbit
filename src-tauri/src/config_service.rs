@@ -119,6 +119,13 @@ impl ConfigService {
         let _guard = CONFIG_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Reads are lenient (a corrupt file shows as "no source"), so the UI may hold an empty
+        // list: never overwrite a file we cannot parse, the user may want to repair it.
+        Self::load_shared_sources_config(app).map_err(|e| {
+            AppError::Config(format!(
+                "shared_sources.json est illisible, corrigez-le ou supprimez-le avant de modifier les sources ({e})"
+            ))
+        })?;
         let mut cleaned: Vec<String> = Vec::new();
         for s in sources {
             let s = s.trim().to_string();
@@ -336,6 +343,31 @@ mod tests {
         p.orphan = true;
         p.shared_source = Some("/repo/orbit.json".into());
         p
+    }
+
+    #[test]
+    fn strict_read_rejects_corrupt_sources_file_but_accepts_missing_or_empty() {
+        // `set_shared_sources` relies on this strict read to never overwrite a corrupt file.
+        let dir = std::env::temp_dir().join(format!("orbit-cfg-test-{}", fastrand::u64(..)));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shared_sources.json");
+
+        let missing: Result<SharedSourcesConfig, _> = read_json_or_default(&path);
+        assert_eq!(missing.unwrap(), SharedSourcesConfig::default());
+
+        fs::write(&path, "  ").unwrap();
+        let empty: Result<SharedSourcesConfig, _> = read_json_or_default(&path);
+        assert_eq!(empty.unwrap(), SharedSourcesConfig::default());
+
+        fs::write(&path, r#"{"sources": ["/a.json""#).unwrap();
+        let corrupt: Result<SharedSourcesConfig, _> = read_json_or_default(&path);
+        assert!(corrupt.is_err());
+
+        fs::write(&path, r#"{"sources": ["/a.json"]}"#).unwrap();
+        let ok: SharedSourcesConfig = read_json_or_default(&path).unwrap();
+        assert_eq!(ok.sources, vec!["/a.json".to_string()]);
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

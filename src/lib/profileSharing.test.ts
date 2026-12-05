@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isOrphanProfile, isSharedProfile, profileActions, sessionsToDrop } from './profileSharing.ts';
+import { isOrphanProfile, isSharedProfile, profileActions, sessionsToDrop, editInvalidatesSession } from './profileSharing.ts';
 import type { ConnectionProfile } from '../types/index.ts';
 
 const base: ConnectionProfile = {
@@ -53,5 +53,14 @@ describe('profileSharing', () => {
       { ...base, id: 'idle', host: 'new' },
     ];
     assert.deepEqual(sessionsToDrop(previous, next), ['moved', 'gone', 'orphaned']);
+  });
+
+  it('detects an edit that invalidates a connected session', () => {
+    const previous: ConnectionProfile = { ...base, status: 'connected', keyPath: '~/.ssh/a' };
+    // The form spreads the previous profile, so the edited copy still says "connected".
+    assert.equal(editInvalidatesSession(previous, { ...previous, keyPath: '~/.ssh/b' }), true);
+    assert.equal(editInvalidatesSession(previous, { ...previous, name: 'Renommé' }), false);
+    assert.equal(editInvalidatesSession({ ...previous, status: 'idle' }, { ...previous, keyPath: '~/.ssh/b' }), false);
+    assert.equal(editInvalidatesSession(undefined, previous), false);
   });
 });

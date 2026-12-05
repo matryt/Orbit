@@ -107,6 +107,11 @@ export const NewConnectionModal: React.FC = () => {
   // Orphan entries cannot be used to connect, hence not as a bastion either.
   const otherSftpProfiles = profiles.filter((p) => p.type === 'sftp' && !p.orphan && p.id !== editingProfile?.id);
   const effectiveBastionMode = otherSftpProfiles.length > 0 ? bastionMode : 'custom';
+  // A saved bastion that became orphan (or was deleted) must be replaced explicitly: never switch
+  // silently to another server.
+  const bastionProfileUnavailable =
+    effectiveBastionMode === 'profile' && Boolean(bastionProfileId) && !otherSftpProfiles.some((p) => p.id === bastionProfileId);
+  const BASTION_UNAVAILABLE_MESSAGE = "Le bastion sélectionné n'est plus disponible (orphelin ou supprimé) : choisissez-en un autre.";
 
   // Test state & logs
   const [isTesting, setIsTesting] = useState(false);
@@ -407,6 +412,11 @@ export const NewConnectionModal: React.FC = () => {
       return;
     }
 
+    if (bastionEnabled && bastionProfileUnavailable) {
+      setTestResult({ type: 'error', message: BASTION_UNAVAILABLE_MESSAGE });
+      return;
+    }
+
     if (bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
       setTestResult({
         type: 'error',
@@ -531,6 +541,11 @@ export const NewConnectionModal: React.FC = () => {
     }
 
     if (type === 'sftp') {
+      if (bastionEnabled && bastionProfileUnavailable) {
+        setShowNetworkSettings(true);
+        setTestResult({ type: 'error', message: BASTION_UNAVAILABLE_MESSAGE });
+        return;
+      }
       if (bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
         setShowNetworkSettings(true);
         setTestResult({
@@ -1341,6 +1356,11 @@ export const NewConnectionModal: React.FC = () => {
                                 }}
                                 className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1.5 text-xs text-fg focus:outline-none focus:border-sky-500/50"
                               >
+                                {bastionProfileUnavailable && (
+                                  <option value={bastionProfileId} disabled>
+                                    Bastion indisponible : choisissez-en un autre
+                                  </option>
+                                )}
                                 {otherSftpProfiles.map((p) => (
                                   <option key={p.id} value={p.id}>
                                     {p.name} ({p.username}@{p.host}:{p.port || 22})
