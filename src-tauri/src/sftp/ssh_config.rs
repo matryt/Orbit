@@ -433,6 +433,7 @@ pub fn parse_ssh_config(
             use_sudo: false,
             bastion: None,
             proxy: None,
+            folder: None,
             shared_source: None,
             overridden_fields: Vec::new(),
             orphan: false,

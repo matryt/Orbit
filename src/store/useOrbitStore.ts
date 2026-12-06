@@ -13,6 +13,7 @@ import {
 } from '../lib/theme';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
 import { ORPHAN_PROFILE_MESSAGE, editInvalidatesSession, sessionsToDrop } from '../lib/profileSharing';
+import { normalizeFolderName } from '../lib/profileFolders';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
 import {
@@ -105,6 +106,11 @@ interface OrbitState {
   resetProfileOverride: (id: string) => Promise<void>;
   /** Reloads profile definitions (e.g. after changing shared sources), keeping connection status. */
   refreshProfiles: () => Promise<void>;
+  /**
+   * Moves profiles to a sidebar folder (`undefined` = top level) without touching their sessions.
+   * Also used to rename or dissolve a folder.
+   */
+  moveProfilesToFolder: (ids: string[], folder: string | undefined) => Promise<void>;
   isSharedSourcesModalOpen: boolean;
   setSharedSourcesModalOpen: (open: boolean) => void;
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
@@ -253,6 +259,9 @@ interface OrbitState {
   // Modals
   isNewConnectionModalOpen: boolean;
   setNewConnectionModalOpen: (open: boolean) => void;
+  /** Folder pre-filled in the new connection form (set by `openNewConnectionInFolder`). */
+  newConnectionFolder: string | undefined;
+  openNewConnectionInFolder: (folder: string) => void;
   isExportModalOpen: boolean;
   setExportModalOpen: (open: boolean) => void;
   isImportModalOpen: boolean;
@@ -1607,7 +1616,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   isNewConnectionModalOpen: false,
   setNewConnectionModalOpen: (open) =>
-    set({ isNewConnectionModalOpen: open, editingProfile: null, duplicatingProfile: null }),
+    set({ isNewConnectionModalOpen: open, editingProfile: null, duplicatingProfile: null, newConnectionFolder: undefined }),
+  newConnectionFolder: undefined,
+  openNewConnectionInFolder: (folder) =>
+    set({ isNewConnectionModalOpen: true, editingProfile: null, duplicatingProfile: null, newConnectionFolder: folder }),
 
   isSharedSourcesModalOpen: false,
   setSharedSourcesModalOpen: (open) => set({ isSharedSourcesModalOpen: open }),
@@ -1615,6 +1627,45 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     await storageApi.resetProfileOverride(id);
     await get().refreshProfiles();
   },
+  moveProfilesToFolder: async (ids, folder) => {
+    const target = normalizeFolderName(folder);
+    const wanted = new Set(ids);
+    // Orphans cannot be saved anymore; profiles already in place need no write.
+    const toMove = get().profiles.filter(
+      (p) => wanted.has(p.id) && !p.orphan && normalizeFolderName(p.folder) !== target
+    );
+    if (toMove.length === 0) return;
+
+    const moved = new Set<string>();
+    let failure: unknown = null;
+    for (const profile of toMove) {
+      try {
+        await storageApi.saveProfile({ ...profile, folder: target });
+        moved.add(profile.id);
+      } catch (err) {
+        failure = err;
+        break;
+      }
+    }
+
+    set((state) => ({
+      profiles: state.profiles.map((p) => (moved.has(p.id) ? { ...p, folder: target } : p)),
+    }));
+
+    // Shared profiles store the folder as an override: reload so `overriddenFields` is accurate.
+    if (failure || toMove.some((p) => p.sharedSource)) {
+      try {
+        await get().refreshProfiles();
+      } catch (err) {
+        console.error('Failed to reload profiles after moving them:', err);
+      }
+    }
+    if (failure) {
+      console.error('Failed to move profiles to folder:', failure);
+      throw failure;
+    }
+  },
+
   refreshProfiles: async () => {
     const persisted = await storageApi.loadProfiles();
     // Close sessions that no longer match their definition (removed, orphaned or redefined)

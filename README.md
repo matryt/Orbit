@@ -29,6 +29,7 @@
 - ✏️ **Edit Locally**: Right-click a remote file → *Modifier localement* to open it in your system text editor (TextEdit / Notepad). Every save is uploaded back atomically, with conflict detection if the server copy changed meanwhile. The local copy lives in a private (`0700`) cache folder and is deleted when you finish, disconnect or quit.
 - 🏷️ **File Metadata & Permissions**: View permissions, owners, and groups (`owner:group`), size, and modification timestamps.
 - 📦 **Connection Profiles Management**: Save, edit, reconnect, or export/import connection profiles as clean JSON (with secrets safely kept in the OS keychain) to easily share configurations.
+- 🗂️ **Connection Folders**: Group connections into collapsible sidebar folders (*Déplacer vers...* on a connection, or the *Dossier* field of the form). Rename a folder, remove it (its connections move back to the top level) or create a connection directly inside it. Folders are kept in exports, and shared files can set them too.
 - 🌐 **Shared Profiles (e.g. from a Git repository)**: Point Orbit at one or more JSON files (sidebar → *Sources*), typically inside a repository you clone and `git pull` yourself. Orbit reads them on every load and never writes to them. See [Shared profiles](#-shared-profiles) below.
 
 ---
@@ -48,6 +49,7 @@ A shared file uses the same format as the profile export (a bare array also work
       "host": "web.corp.example",
       "port": 22,
       "username": "${USER}",
+      "folder": "Production",
       "authType": "key",
       "keyPath": "~/.ssh/${env:ORBIT_SSH_KEY}"
     }
@@ -57,7 +59,7 @@ A shared file uses the same format as the profile export (a bare array also work
 
 - `id` must be stable: local customisations and keyring secrets are attached to it.
 - `${USER}` and `${env:NAME}` are resolved on each machine; unresolved variables are reported.
-- Each user can **customise** a shared profile (*Personnaliser...*): name, username, auth method, key path, agent socket, sudo, S3 access key. Only the differences are stored locally in `overrides.json` (app config directory); *Réinitialiser* drops them. Host, port, endpoint, bastion and proxy stay owned by the shared file.
+- Each user can **customise** a shared profile (*Personnaliser...*): name, username, auth method, key path, agent socket, sudo, S3 access key, folder. Only the differences are stored locally in `overrides.json` (app config directory); *Réinitialiser* drops them. Host, port, endpoint, bastion and proxy stay owned by the shared file.
 - On an `id` collision, the local profile wins and the shared one is ignored (with a warning).
 - If a shared profile disappears (removed from the file, or the source is removed) while you had customised it, it shows up as **orphan**: it can no longer be connected to or edited, only deleted (which also clears its keyring secrets). If the source file is merely unreadable (e.g. moved), its profiles are hidden and the error is shown in *Sources* instead.
 

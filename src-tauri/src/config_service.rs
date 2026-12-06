@@ -103,6 +103,7 @@ impl ConfigService {
             .cloned()
             .map(|mut p| {
                 p.strip_shared_metadata();
+                p.normalize_folder();
                 p
             })
             .collect();

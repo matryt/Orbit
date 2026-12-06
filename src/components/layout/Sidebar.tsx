@@ -24,9 +24,33 @@ import {
   GitBranch,
   RotateCcw,
   Copy,
+  Folder,
+  FolderInput,
+  FolderMinus,
+  FolderPlus,
+  ChevronRight,
+  Check,
 } from 'lucide-react';
 import type { ThemePreference } from '../../lib/theme';
 import { ORPHAN_PROFILE_MESSAGE, isOrphanProfile, isSharedProfile, profileActions } from '../../lib/profileSharing';
+import {
+  MAX_FOLDER_NAME_LENGTH,
+  ProfileFolder,
+  folderKey,
+  groupProfilesByFolder,
+  listFolders,
+  loadCollapsedFolders,
+  normalizeFolderName,
+  profilesInFolder,
+  resolveFolderName,
+  saveCollapsedFolders,
+  validateFolderName,
+} from '../../lib/profileFolders';
+
+/** Folder name prompt: create a folder for some profiles, or rename an existing one. */
+type FolderDialog =
+  | { mode: 'create'; profileIds: string[] }
+  | { mode: 'rename'; folder: string };
 
 const THEME_OPTIONS: { value: ThemePreference; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { value: 'light', label: 'Thème clair', Icon: Sun },
@@ -55,6 +79,8 @@ export const Sidebar: React.FC = () => {
     availableUpdate,
     theme,
     setTheme,
+    moveProfilesToFolder,
+    openNewConnectionInFolder,
   } = useOrbitStore();
 
   const [menuOpenProfileId, setMenuOpenProfileId] = useState<string | null>(null);
@@ -65,6 +91,100 @@ export const Sidebar: React.FC = () => {
   const newConnectionButtonRef = useRef<HTMLButtonElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Folders
+  const groupedProfiles = React.useMemo(() => groupProfilesByFolder(profiles), [profiles]);
+  const existingFolders = React.useMemo(() => listFolders(profiles), [profiles]);
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => loadCollapsedFolders());
+  const [menuOpenFolder, setMenuOpenFolder] = useState<string | null>(null);
+  const [moveMenuProfileId, setMoveMenuProfileId] = useState<string | null>(null);
+  const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null);
+  const [folderDialogName, setFolderDialogName] = useState('');
+  const [folderDialogError, setFolderDialogError] = useState<string | null>(null);
+  const [folderDialogBusy, setFolderDialogBusy] = useState(false);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+
+  const toggleFolder = (name: string) => {
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev);
+      const key = folderKey(name);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      saveCollapsedFolders(next);
+      return next;
+    });
+  };
+
+  const closeMenus = () => {
+    setMenuOpenProfileId(null);
+    setMenuOpenFolder(null);
+    setMoveMenuProfileId(null);
+  };
+
+  const moveProfiles = async (ids: string[], folder: string | undefined) => {
+    closeMenus();
+    try {
+      await moveProfilesToFolder(ids, folder);
+      // Reveal the destination so the moved connection does not seem to vanish.
+      const target = normalizeFolderName(folder);
+      if (target && collapsedFolders.has(folderKey(target))) toggleFolder(target);
+    } catch (err) {
+      console.error('Failed to move profiles:', err);
+    }
+  };
+
+  const openFolderDialog = (dialog: FolderDialog) => {
+    closeMenus();
+    setFolderDialogName(dialog.mode === 'rename' ? dialog.folder : '');
+    setFolderDialogError(null);
+    setFolderDialogBusy(false);
+    setFolderDialog(dialog);
+  };
+
+  const submitFolderDialog = async () => {
+    if (!folderDialog || folderDialogBusy) return;
+    const name = normalizeFolderName(folderDialogName);
+    const error = name ? validateFolderName(name) : 'Veuillez saisir un nom de dossier.';
+    if (error || !name) {
+      setFolderDialogError(error);
+      return;
+    }
+    let ids: string[];
+    let target: string;
+    if (folderDialog.mode === 'rename') {
+      ids = profilesInFolder(profiles, folderDialog.folder).map((p) => p.id);
+      // A case-only rename keeps the typed spelling; any other name may merge into an existing folder.
+      target = folderKey(name) === folderKey(folderDialog.folder) ? name : resolveFolderName(name, existingFolders)!;
+      // A plain rename keeps the collapsed state; a merge shows the resulting folder expanded.
+      const oldKey = folderKey(folderDialog.folder);
+      const newKey = folderKey(target);
+      const keepCollapsed = collapsedFolders.has(oldKey) && (newKey === oldKey || !existingFolders.some((f) => folderKey(f) === newKey));
+      setCollapsedFolders((prev) => {
+        const next = new Set(prev);
+        next.delete(oldKey);
+        if (keepCollapsed) next.add(newKey);
+        else next.delete(newKey);
+        saveCollapsedFolders(next);
+        return next;
+      });
+    } else {
+      ids = folderDialog.profileIds;
+      target = resolveFolderName(name, existingFolders)!;
+    }
+    setFolderDialogBusy(true);
+    try {
+      await moveProfilesToFolder(ids, target);
+      setFolderDialog(null);
+    } catch (err) {
+      setFolderDialogError(`Échec de l'enregistrement : ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setFolderDialogBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (folderDialog) requestAnimationFrame(() => folderInputRef.current?.select());
+  }, [folderDialog]);
 
   // Manage focus when confirmation modal opens and closes
   useEffect(() => {
@@ -87,13 +207,18 @@ export const Sidebar: React.FC = () => {
     const handleClickOutside = (e: MouseEvent) => {
       if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
         setMenuOpenProfileId(null);
+        setMenuOpenFolder(null);
+        setMoveMenuProfileId(null);
       }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMenuOpenProfileId(null);
+        setMenuOpenFolder(null);
+        setMoveMenuProfileId(null);
         setProfileToDelete(null);
+        setFolderDialog(null);
       }
     };
 
@@ -104,6 +229,403 @@ export const Sidebar: React.FC = () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  const toggleProfileMenu = (id: string, isOpen: boolean) => {
+    setMenuOpenFolder(null);
+    setMoveMenuProfileId(null);
+    setMenuOpenProfileId(isOpen ? null : id);
+  };
+
+  const renderProfile = (profile: ConnectionProfile, inFolder = false) => {
+    const currentFolder = normalizeFolderName(profile.folder);
+    const isMoveMenuOpen = moveMenuProfileId === profile.id;
+    const isActive = profile.id === activeProfileId;
+    const isThisConnecting = isActive && isConnecting;
+    const isMenuOpen = menuOpenProfileId === profile.id;
+    const actions = profileActions(profile);
+    const isOrphan = isOrphanProfile(profile);
+    const isShared = isSharedProfile(profile);
+
+    return (
+      <div key={profile.id} className={`relative ${inFolder ? 'pl-3' : ''}`}>
+        <div
+          onClick={() => {
+            // Orphan entries are blocked: they can only be deleted.
+            if (actions.canConnect) setActiveProfile(profile.id);
+            else toggleProfileMenu(profile.id, isMenuOpen);
+          }}
+          title={
+            isOrphan
+              ? ORPHAN_PROFILE_MESSAGE
+              : isShared
+                ? `Profil partagé : ${profile.sharedSource}${profile.overriddenFields?.length ? `\nPersonnalisé : ${profile.overriddenFields.join(', ')}` : ''}`
+                : undefined
+          }
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleProfileMenu(profile.id, isMenuOpen);
+          }}
+          className={`w-full group px-2.5 py-2 rounded-md flex items-center justify-between text-xs cursor-pointer transition-all ${
+            isOrphan
+              ? 'opacity-60 text-fg-subtle hover:bg-surface-hover'
+              : isActive
+              ? 'bg-surface-active text-fg font-medium shadow-sm border border-border-light'
+              : 'text-fg-muted hover:bg-surface-hover hover:text-fg'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            {profile.type === 's3' ? (
+              <Cloud
+                className={`w-4 h-4 flex-shrink-0 ${
+                  isActive ? 'text-amber-500 dark:text-amber-400' : 'text-fg-subtle group-hover:text-amber-500 dark:group-hover:text-amber-400/80'
+                }`}
+              />
+            ) : (
+              <Server
+                className={`w-4 h-4 flex-shrink-0 ${
+                  isActive ? 'text-sky-500 dark:text-sky-400' : 'text-fg-subtle group-hover:text-sky-500 dark:group-hover:text-sky-400/80'
+                }`}
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className={`truncate leading-tight flex items-center gap-1 ${isOrphan ? 'line-through' : ''}`}>
+                {isShared && (
+                  <GitBranch
+                    aria-label="Profil partagé"
+                    className={`w-3 h-3 flex-shrink-0 ${profile.overriddenFields?.length ? 'text-indigo-500 dark:text-indigo-400' : 'text-fg-subtle'}`}
+                  />
+                )}
+                <span className="truncate">{profile.name}</span>
+              </div>
+              <div className={`text-[10px] truncate mt-0.5 font-mono ${isOrphan ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>
+                {isOrphan
+                  ? 'Orphelin : absent de la source'
+                  : profile.allBuckets ? 'Tous les buckets' : profile.bucket || profile.host || 'orbit-storage'}
+              </div>
+            </div>
+          </div>
+
+          {/* Protocol badge & Status indicator & Options menu button */}
+          <div className="flex items-center gap-1 flex-shrink-0 ml-1.5">
+            <span
+              className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-semibold uppercase tracking-wider ${
+                profile.type === 's3'
+                  ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400/90 border border-amber-500/25 dark:border-amber-500/20'
+                  : 'bg-sky-500/10 text-sky-700 dark:text-sky-400/90 border border-sky-500/25 dark:border-sky-500/20'
+              }`}
+            >
+              {profile.type}
+            </span>
+
+            {isOrphan && (
+              <AlertTriangle aria-label="Profil orphelin" className="w-3 h-3 text-red-500 dark:text-red-400" />
+            )}
+
+            {isThisConnecting ? (
+              <Loader2 className="w-2.5 h-2.5 animate-spin text-sky-500 dark:text-sky-400" />
+            ) : profile.status === 'connected' ? (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
+            ) : profile.status === 'error' ? (
+              <span className="w-1.5 h-1.5 rounded-full bg-red-500 dark:bg-red-400 shadow-[0_0_6px_rgba(248,113,113,0.8)]" />
+            ) : null}
+
+            {/* 3-dots action button */}
+            <button
+              ref={(el) => {
+                if (el) {
+                  optionsButtonsRef.current.set(profile.id, el);
+                } else {
+                  optionsButtonsRef.current.delete(profile.id);
+                }
+              }}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleProfileMenu(profile.id, isMenuOpen);
+              }}
+              className={`p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-all focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-border-light ${
+                isMenuOpen ? 'opacity-100 bg-fill-hover text-fg' : 'opacity-0 group-hover:opacity-100'
+              }`}
+              title="Options de la connexion"
+            >
+              <MoreVertical className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Dropdown context menu */}
+        {isMenuOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute right-1 top-full mt-1 z-50 w-48 bg-surface-elevated border border-border-light rounded-lg shadow-2xl py-1 text-xs text-fg-secondary animate-in fade-in duration-100"
+          >
+            {profile.status === 'connected' ? (
+              <button
+                type="button"
+                onClick={async () => {
+                  setMenuOpenProfileId(null);
+                  if (await confirmCloseLocalEdits(profile.id)) {
+                    disconnectProfile(profile.id);
+                  }
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover text-amber-600 dark:text-amber-300 transition-colors"
+              >
+                <Power className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                <span>Déconnecter</span>
+              </button>
+            ) : actions.canConnect && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpenProfileId(null);
+                  connectProfile(profile.id);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover text-emerald-600 dark:text-emerald-300 transition-colors"
+              >
+                <Play className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
+                <span>Connecter</span>
+              </button>
+            )}
+
+            {actions.canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpenProfileId(null);
+                  setEditingProfile(profile);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
+                <span>{isShared ? 'Personnaliser...' : 'Modifier...'}</span>
+              </button>
+            )}
+
+            {actions.canDuplicate && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpenProfileId(null);
+                  setDuplicatingProfile(profile);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+              >
+                <Copy className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
+                <span>Dupliquer...</span>
+              </button>
+            )}
+
+            {actions.canReset && (
+              <button
+                type="button"
+                onClick={async () => {
+                  setMenuOpenProfileId(null);
+                  try {
+                    await resetProfileOverride(profile.id);
+                  } catch (err) {
+                    console.error('Failed to reset profile override:', err);
+                  }
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
+                <span>Réinitialiser</span>
+              </button>
+            )}
+
+            {actions.canEdit && (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={isMoveMenuOpen}
+                  onClick={() => setMoveMenuProfileId(isMoveMenuOpen ? null : profile.id)}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                >
+                  <FolderInput className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
+                  <span className="flex-1 text-left">Déplacer vers...</span>
+                  <ChevronRight className={`w-3 h-3 text-fg-subtle transition-transform ${isMoveMenuOpen ? 'rotate-90' : ''}`} />
+                </button>
+                {isMoveMenuOpen && (
+                  <div className="mx-1 mb-1 rounded-md bg-fill-subtle border border-border-subtle py-0.5 max-h-48 overflow-y-auto">
+                    {existingFolders.map((f) => {
+                      const isCurrent = currentFolder !== undefined && folderKey(f) === folderKey(currentFolder);
+                      return (
+                        <button
+                          key={f}
+                          type="button"
+                          disabled={isCurrent}
+                          onClick={() => moveProfiles([profile.id], f)}
+                          className="w-full flex items-center gap-2 px-2.5 py-1 hover:bg-fill-hover hover:text-fg disabled:opacity-60 disabled:hover:bg-transparent transition-colors"
+                        >
+                          {isCurrent ? (
+                            <Check className="w-3 h-3 text-fg-muted flex-shrink-0" />
+                          ) : (
+                            <Folder className="w-3 h-3 text-fg-subtle flex-shrink-0" />
+                          )}
+                          <span className="truncate">{f}</span>
+                        </button>
+                      );
+                    })}
+                    {currentFolder && (
+                      <button
+                        type="button"
+                        onClick={() => moveProfiles([profile.id], undefined)}
+                        className="w-full flex items-center gap-2 px-2.5 py-1 hover:bg-fill-hover hover:text-fg transition-colors"
+                      >
+                        <FolderMinus className="w-3 h-3 text-fg-subtle flex-shrink-0" />
+                        <span className="truncate">Sans dossier</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openFolderDialog({ mode: 'create', profileIds: [profile.id] })}
+                      className="w-full flex items-center gap-2 px-2.5 py-1 hover:bg-fill-hover hover:text-fg transition-colors"
+                    >
+                      <FolderPlus className="w-3 h-3 text-indigo-500 dark:text-indigo-400 flex-shrink-0" />
+                      <span className="truncate">Nouveau dossier...</span>
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {isOrphan && (
+              <p className="px-3 py-1.5 text-[11px] text-red-600 dark:text-red-400 leading-snug">
+                {ORPHAN_PROFILE_MESSAGE}
+              </p>
+            )}
+
+            {actions.canDelete && (
+              <>
+                {!isOrphan && <div className="my-1 border-t border-border-subtle" />}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerButtonRef.current = optionsButtonsRef.current.get(profile.id) || null;
+                    setMenuOpenProfileId(null);
+                    setProfileToDelete(profile);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-red-500/10 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
+                  <span>Supprimer...</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderFolder = (folder: ProfileFolder<ConnectionProfile>) => {
+    const key = folderKey(folder.name);
+    const isCollapsed = collapsedFolders.has(key);
+    const isMenuOpen = menuOpenFolder === key;
+    const connectedCount = folder.profiles.filter((p) => p.status === 'connected').length;
+    const containsActive = folder.profiles.some((p) => p.id === activeProfileId);
+    const movable = folder.profiles.filter((p) => profileActions(p).canEdit);
+
+    return (
+      <div key={`folder:${key}`} className="pt-0.5">
+        <div className="relative">
+          <div
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenuOpenProfileId(null);
+              setMoveMenuProfileId(null);
+              setMenuOpenFolder(isMenuOpen ? null : key);
+            }}
+            className="group flex items-center rounded-md text-fg-muted hover:bg-surface-hover hover:text-fg transition-colors"
+          >
+            <button
+              type="button"
+              aria-expanded={!isCollapsed}
+              onClick={() => toggleFolder(folder.name)}
+              title={folder.name}
+              className="flex-1 min-w-0 flex items-center gap-1.5 px-1.5 py-1.5 text-xs focus:outline-none focus-visible:ring-1 focus-visible:ring-border-light rounded-md"
+            >
+              <ChevronRight
+                className={`w-3 h-3 flex-shrink-0 text-fg-subtle transition-transform ${isCollapsed ? '' : 'rotate-90'}`}
+              />
+              <Folder
+                className={`w-3.5 h-3.5 flex-shrink-0 ${containsActive && isCollapsed ? 'text-indigo-500 dark:text-indigo-400' : 'text-fg-subtle'}`}
+              />
+              <span className="truncate font-medium">{folder.name}</span>
+              <span className="text-[10px] text-fg-subtle font-mono flex-shrink-0">{folder.profiles.length}</span>
+              {isCollapsed && connectedCount > 0 && (
+                <span
+                  aria-label={`${connectedCount} connexion(s) active(s)`}
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 flex-shrink-0"
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpenProfileId(null);
+                setMoveMenuProfileId(null);
+                setMenuOpenFolder(isMenuOpen ? null : key);
+              }}
+              className={`p-1 mr-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-all focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-border-light ${
+                isMenuOpen ? 'opacity-100 bg-fill-hover text-fg' : 'opacity-0 group-hover:opacity-100'
+              }`}
+              title="Options du dossier"
+            >
+              <MoreVertical className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {isMenuOpen && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute right-1 top-full mt-1 z-50 w-48 bg-surface-elevated border border-border-light rounded-lg shadow-2xl py-1 text-xs text-fg-secondary animate-in fade-in duration-100"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  closeMenus();
+                  openNewConnectionInFolder(folder.name);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
+                <span>Nouvelle connexion ici...</span>
+              </button>
+              {movable.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openFolderDialog({ mode: 'rename', folder: folder.name })}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
+                    <span>Renommer...</span>
+                  </button>
+                  <div className="my-1 border-t border-border-subtle" />
+                  <button
+                    type="button"
+                    onClick={() => moveProfiles(movable.map((p) => p.id), undefined)}
+                    title="Les connexions sont conservées et remontent au premier niveau."
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <FolderMinus className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                    <span>Retirer le dossier</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {!isCollapsed && <div className="space-y-0.5 mt-0.5">{folder.profiles.map((p) => renderProfile(p, true))}</div>}
+      </div>
+    );
+  };
 
   return (
     <aside className="w-60 min-w-[240px] max-w-[240px] h-full flex flex-col bg-surface/80 backdrop-blur-2xl border-r border-border-subtle select-none">
@@ -162,231 +684,10 @@ export const Sidebar: React.FC = () => {
             </div>
           </div>
         ) : (
-          profiles.map((profile) => {
-            const isActive = profile.id === activeProfileId;
-            const isThisConnecting = isActive && isConnecting;
-            const isMenuOpen = menuOpenProfileId === profile.id;
-            const actions = profileActions(profile);
-            const isOrphan = isOrphanProfile(profile);
-            const isShared = isSharedProfile(profile);
-
-            return (
-              <div key={profile.id} className="relative">
-                <div
-                  onClick={() => {
-                    // Orphan entries are blocked: they can only be deleted.
-                    if (actions.canConnect) setActiveProfile(profile.id);
-                    else setMenuOpenProfileId(isMenuOpen ? null : profile.id);
-                  }}
-                  title={
-                    isOrphan
-                      ? ORPHAN_PROFILE_MESSAGE
-                      : isShared
-                        ? `Profil partagé : ${profile.sharedSource}${profile.overriddenFields?.length ? `\nPersonnalisé : ${profile.overriddenFields.join(', ')}` : ''}`
-                        : undefined
-                  }
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setMenuOpenProfileId(isMenuOpen ? null : profile.id);
-                  }}
-                  className={`w-full group px-2.5 py-2 rounded-md flex items-center justify-between text-xs cursor-pointer transition-all ${
-                    isOrphan
-                      ? 'opacity-60 text-fg-subtle hover:bg-surface-hover'
-                      : isActive
-                      ? 'bg-surface-active text-fg font-medium shadow-sm border border-border-light'
-                      : 'text-fg-muted hover:bg-surface-hover hover:text-fg'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    {profile.type === 's3' ? (
-                      <Cloud
-                        className={`w-4 h-4 flex-shrink-0 ${
-                          isActive ? 'text-amber-500 dark:text-amber-400' : 'text-fg-subtle group-hover:text-amber-500 dark:group-hover:text-amber-400/80'
-                        }`}
-                      />
-                    ) : (
-                      <Server
-                        className={`w-4 h-4 flex-shrink-0 ${
-                          isActive ? 'text-sky-500 dark:text-sky-400' : 'text-fg-subtle group-hover:text-sky-500 dark:group-hover:text-sky-400/80'
-                        }`}
-                      />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className={`truncate leading-tight flex items-center gap-1 ${isOrphan ? 'line-through' : ''}`}>
-                        {isShared && (
-                          <GitBranch
-                            aria-label="Profil partagé"
-                            className={`w-3 h-3 flex-shrink-0 ${profile.overriddenFields?.length ? 'text-indigo-500 dark:text-indigo-400' : 'text-fg-subtle'}`}
-                          />
-                        )}
-                        <span className="truncate">{profile.name}</span>
-                      </div>
-                      <div className={`text-[10px] truncate mt-0.5 font-mono ${isOrphan ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>
-                        {isOrphan
-                          ? 'Orphelin : absent de la source'
-                          : profile.allBuckets ? 'Tous les buckets' : profile.bucket || profile.host || 'orbit-storage'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Protocol badge & Status indicator & Options menu button */}
-                  <div className="flex items-center gap-1 flex-shrink-0 ml-1.5">
-                    <span
-                      className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-semibold uppercase tracking-wider ${
-                        profile.type === 's3'
-                          ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400/90 border border-amber-500/25 dark:border-amber-500/20'
-                          : 'bg-sky-500/10 text-sky-700 dark:text-sky-400/90 border border-sky-500/25 dark:border-sky-500/20'
-                      }`}
-                    >
-                      {profile.type}
-                    </span>
-
-                    {isOrphan && (
-                      <AlertTriangle aria-label="Profil orphelin" className="w-3 h-3 text-red-500 dark:text-red-400" />
-                    )}
-
-                    {isThisConnecting ? (
-                      <Loader2 className="w-2.5 h-2.5 animate-spin text-sky-500 dark:text-sky-400" />
-                    ) : profile.status === 'connected' ? (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
-                    ) : profile.status === 'error' ? (
-                      <span className="w-1.5 h-1.5 rounded-full bg-red-500 dark:bg-red-400 shadow-[0_0_6px_rgba(248,113,113,0.8)]" />
-                    ) : null}
-
-                    {/* 3-dots action button */}
-                    <button
-                      ref={(el) => {
-                        if (el) {
-                          optionsButtonsRef.current.set(profile.id, el);
-                        } else {
-                          optionsButtonsRef.current.delete(profile.id);
-                        }
-                      }}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMenuOpenProfileId(isMenuOpen ? null : profile.id);
-                      }}
-                      className={`p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-all focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-border-light ${
-                        isMenuOpen ? 'opacity-100 bg-fill-hover text-fg' : 'opacity-0 group-hover:opacity-100'
-                      }`}
-                      title="Options de la connexion"
-                    >
-                      <MoreVertical className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Dropdown context menu */}
-                {isMenuOpen && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute right-1 top-full mt-1 z-50 w-48 bg-surface-elevated border border-border-light rounded-lg shadow-2xl py-1 text-xs text-fg-secondary animate-in fade-in duration-100"
-                  >
-                    {profile.status === 'connected' ? (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setMenuOpenProfileId(null);
-                          if (await confirmCloseLocalEdits(profile.id)) {
-                            disconnectProfile(profile.id);
-                          }
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover text-amber-600 dark:text-amber-300 transition-colors"
-                      >
-                        <Power className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
-                        <span>Déconnecter</span>
-                      </button>
-                    ) : actions.canConnect && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpenProfileId(null);
-                          connectProfile(profile.id);
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover text-emerald-600 dark:text-emerald-300 transition-colors"
-                      >
-                        <Play className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-                        <span>Connecter</span>
-                      </button>
-                    )}
-
-                    {actions.canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpenProfileId(null);
-                          setEditingProfile(profile);
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
-                      >
-                        <Pencil className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                        <span>{isShared ? 'Personnaliser...' : 'Modifier...'}</span>
-                      </button>
-                    )}
-
-                    {actions.canDuplicate && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpenProfileId(null);
-                          setDuplicatingProfile(profile);
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
-                      >
-                        <Copy className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                        <span>Dupliquer...</span>
-                      </button>
-                    )}
-
-                    {actions.canReset && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setMenuOpenProfileId(null);
-                          try {
-                            await resetProfileOverride(profile.id);
-                          } catch (err) {
-                            console.error('Failed to reset profile override:', err);
-                          }
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                        <span>Réinitialiser</span>
-                      </button>
-                    )}
-
-                    {isOrphan && (
-                      <p className="px-3 py-1.5 text-[11px] text-red-600 dark:text-red-400 leading-snug">
-                        {ORPHAN_PROFILE_MESSAGE}
-                      </p>
-                    )}
-
-                    {actions.canDelete && (
-                      <>
-                        {!isOrphan && <div className="my-1 border-t border-border-subtle" />}
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerButtonRef.current = optionsButtonsRef.current.get(profile.id) || null;
-                            setMenuOpenProfileId(null);
-                            setProfileToDelete(profile);
-                          }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-red-500/10 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
-                          <span>Supprimer...</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })
+          <>
+            {groupedProfiles.folders.map(renderFolder)}
+            {groupedProfiles.ungrouped.map((p) => renderProfile(p))}
+          </>
         )}
       </div>
 
@@ -545,6 +846,82 @@ export const Sidebar: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Folder name dialog (create / rename) */}
+      {folderDialog && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="folder-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setFolderDialog(null);
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitFolderDialog();
+            }}
+            className="w-full max-w-sm bg-surface-elevated border border-border-light rounded-xl shadow-2xl p-5 text-fg-secondary"
+          >
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-full bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-500 dark:text-indigo-400 flex-shrink-0">
+                {folderDialog.mode === 'rename' ? <Pencil className="w-5 h-5" /> : <FolderPlus className="w-5 h-5" />}
+              </div>
+              <h3 id="folder-dialog-title" className="text-sm font-semibold text-fg">
+                {folderDialog.mode === 'rename' ? 'Renommer le dossier' : 'Nouveau dossier'}
+              </h3>
+            </div>
+
+            <input
+              ref={folderInputRef}
+              type="text"
+              aria-label="Nom du dossier"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={MAX_FOLDER_NAME_LENGTH}
+              value={folderDialogName}
+              onChange={(e) => {
+                setFolderDialogName(e.target.value);
+                setFolderDialogError(null);
+              }}
+              placeholder="ex: Clients, Production..."
+              className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50"
+            />
+            {folderDialog.mode === 'rename' && (
+              <p className="text-[11px] text-fg-subtle mt-1.5">
+                Un nom déjà utilisé fusionne les deux dossiers.
+              </p>
+            )}
+            {folderDialogError && (
+              <p role="alert" className="text-[11px] text-red-600 dark:text-red-400 mt-1.5">
+                {folderDialogError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 mt-4">
+              <button
+                type="button"
+                onClick={() => setFolderDialog(null)}
+                className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={folderDialogBusy}
+                className="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-medium transition-colors flex items-center gap-1.5 shadow-sm"
+              >
+                {folderDialogBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{folderDialog.mode === 'rename' ? 'Renommer' : 'Créer et déplacer'}</span>
+              </button>
+            </div>
+          </form>
         </div>,
         document.body
       )}
