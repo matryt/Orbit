@@ -168,6 +168,8 @@ pub fn apply_override(profile: &mut ConnectionProfile, ov: &ProfileOverride) {
         fields.push("accessKey");
     }
     if apply_str(&mut profile.folder, &ov.folder) {
+        // Same normalization as shared and local folders, for hand-edited override files.
+        profile.normalize_folder();
         fields.push("folder");
     }
     profile.overridden_fields = fields.into_iter().map(String::from).collect();
@@ -839,6 +841,23 @@ mod tests {
         let mut applied = base.clone();
         apply_override(&mut applied, &ov);
         assert_eq!(applied.folder, None);
+    }
+
+    #[test]
+    fn overlong_shared_and_override_folders_are_capped() {
+        let long = "a".repeat(80);
+        let mut shared = profile("web");
+        shared.folder = Some(long.clone());
+        sanitize_shared(&mut shared);
+        assert_eq!(shared.folder.as_deref().map(str::len), Some(64));
+
+        let ov = ProfileOverride {
+            folder: Some(long),
+            ..Default::default()
+        };
+        let mut applied = profile("web");
+        apply_override(&mut applied, &ov);
+        assert_eq!(applied.folder.as_deref().map(str::len), Some(64));
     }
 
     #[test]

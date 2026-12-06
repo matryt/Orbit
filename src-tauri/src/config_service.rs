@@ -87,9 +87,11 @@ impl ConfigService {
     fn load_local_profiles(app: &AppHandle) -> Result<Vec<ConnectionProfile>, AppError> {
         let path = Self::get_connections_file(app)?;
         let mut profiles: Vec<ConnectionProfile> = read_json_or_default(&path)?;
-        profiles
-            .iter_mut()
-            .for_each(ConnectionProfile::strip_shared_metadata);
+        // Normalize on load too: a hand-edited folder must not block saving the profile.
+        profiles.iter_mut().for_each(|p| {
+            p.strip_shared_metadata();
+            p.normalize_folder();
+        });
         Ok(profiles)
     }
 
