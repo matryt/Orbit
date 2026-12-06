@@ -55,6 +55,18 @@ describe('profileSharing', () => {
     assert.deepEqual(sessionsToDrop(previous, next), ['moved', 'gone', 'orphaned']);
   });
 
+  it('keeps sessions elevated at runtime unless their definition really changed', () => {
+    const elevated = { ...base, status: 'connected' as const, useSudo: true };
+    const saved = { ...base, useSudo: false };
+    assert.deepEqual(sessionsToDrop([elevated], [saved], new Set(['p1'])), []);
+    // Without the elevation marker the sudo flag mismatch is a definition change.
+    assert.deepEqual(sessionsToDrop([elevated], [saved]), ['p1']);
+    // An elevated session is still dropped when another connection field changes.
+    assert.deepEqual(sessionsToDrop([elevated], [{ ...saved, host: 'other' }], new Set(['p1'])), ['p1']);
+    // Editing an elevated profile from its saved definition (sudo off) keeps the session.
+    assert.equal(editInvalidatesSession(elevated, { ...saved, name: 'Renommé' }, new Set(['p1'])), false);
+  });
+
   it('detects an edit that invalidates a connected session', () => {
     const previous: ConnectionProfile = { ...base, status: 'connected', keyPath: '~/.ssh/a' };
     // The form spreads the previous profile, so the edited copy still says "connected".

@@ -29,8 +29,20 @@ export function normalizeFolderName(raw: string | null | undefined): string | un
   return trimmed ? trimmed : undefined;
 }
 
+/** Case-insensitive identity of a folder; locale-independent so grouping never varies by locale. */
 export function folderKey(name: string): string {
-  return name.trim().toLocaleLowerCase();
+  return name.trim().toLowerCase();
+}
+
+/**
+ * Caps a folder name at `MAX_FOLDER_NAME_LENGTH` UTF-16 units without splitting a surrogate
+ * pair (a lone surrogate is rejected by the backend), then trims it.
+ */
+export function truncateFolderName(name: string): string {
+  let cut = name.slice(0, MAX_FOLDER_NAME_LENGTH);
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+  return cut.trim();
 }
 
 /** Error message for an invalid folder name, `null` when valid (blank means "no folder"). */

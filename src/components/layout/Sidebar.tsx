@@ -103,6 +103,7 @@ export const Sidebar: React.FC = () => {
   const [folderDialogError, setFolderDialogError] = useState<string | null>(null);
   const [folderDialogBusy, setFolderDialogBusy] = useState(false);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const folderDialogTriggerRef = useRef<HTMLElement | null>(null);
 
   const toggleFolder = (name: string) => {
     setCollapsedFolders((prev) => {
@@ -129,11 +130,17 @@ export const Sidebar: React.FC = () => {
       const target = normalizeFolderName(folder);
       if (target && collapsedFolders.has(folderKey(target))) toggleFolder(target);
     } catch (err) {
+      // The move is all-or-nothing: nothing changed, so the user can simply retry.
       console.error('Failed to move profiles:', err);
+      useOrbitStore.setState({
+        connectionError: `Échec du déplacement : ${err instanceof Error ? err.message : String(err)}`,
+      });
     }
   };
 
   const openFolderDialog = (dialog: FolderDialog) => {
+    // Remember the control that opened the dialog to give focus back on close.
+    folderDialogTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeMenus();
     setFolderDialogName(dialog.mode === 'rename' ? dialog.folder : '');
     setFolderDialogError(null);
@@ -151,6 +158,7 @@ export const Sidebar: React.FC = () => {
     }
     let ids: string[];
     let target: string;
+    let updateCollapsed: (() => void) | null = null;
     if (folderDialog.mode === 'rename') {
       ids = profilesInFolder(profiles, folderDialog.folder).map((p) => p.id);
       // A case-only rename keeps the typed spelling; any other name may merge into an existing folder.
@@ -159,14 +167,16 @@ export const Sidebar: React.FC = () => {
       const oldKey = folderKey(folderDialog.folder);
       const newKey = folderKey(target);
       const keepCollapsed = collapsedFolders.has(oldKey) && (newKey === oldKey || !existingFolders.some((f) => folderKey(f) === newKey));
-      setCollapsedFolders((prev) => {
-        const next = new Set(prev);
-        next.delete(oldKey);
-        if (keepCollapsed) next.add(newKey);
-        else next.delete(newKey);
-        saveCollapsedFolders(next);
-        return next;
-      });
+      // Applied only once the rename is saved, so a failure leaves the folder as it was.
+      updateCollapsed = () =>
+        setCollapsedFolders((prev) => {
+          const next = new Set(prev);
+          next.delete(oldKey);
+          if (keepCollapsed) next.add(newKey);
+          else next.delete(newKey);
+          saveCollapsedFolders(next);
+          return next;
+        });
     } else {
       ids = folderDialog.profileIds;
       target = resolveFolderName(name, existingFolders)!;
@@ -174,6 +184,7 @@ export const Sidebar: React.FC = () => {
     setFolderDialogBusy(true);
     try {
       await moveProfilesToFolder(ids, target);
+      updateCollapsed?.();
       setFolderDialog(null);
     } catch (err) {
       setFolderDialogError(`Échec de l'enregistrement : ${err instanceof Error ? err.message : String(err)}`);
@@ -182,9 +193,37 @@ export const Sidebar: React.FC = () => {
     }
   };
 
+  const folderDialogOpen = folderDialog !== null;
   useEffect(() => {
-    if (folderDialog) requestAnimationFrame(() => folderInputRef.current?.select());
-  }, [folderDialog]);
+    if (folderDialogOpen) {
+      requestAnimationFrame(() => folderInputRef.current?.select());
+      return;
+    }
+    const trigger = folderDialogTriggerRef.current;
+    if (!trigger) return;
+    folderDialogTriggerRef.current = null;
+    // The trigger may sit in a menu that closed meanwhile.
+    if (document.contains(trigger)) trigger.focus();
+    else newConnectionButtonRef.current?.focus();
+  }, [folderDialogOpen]);
+
+  // Keeps Tab / Shift+Tab inside the folder dialog while it is open.
+  const trapFolderDialogFocus = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Tab') return;
+    const focusable = Array.from(
+      e.currentTarget.querySelectorAll<HTMLElement>('input, button:not([disabled])')
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !e.currentTarget.contains(document.activeElement))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   // Manage focus when confirmation modal opens and closes
   useEffect(() => {
@@ -856,6 +895,7 @@ export const Sidebar: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-labelledby="folder-dialog-title"
+          onKeyDown={trapFolderDialogFocus}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setFolderDialog(null);

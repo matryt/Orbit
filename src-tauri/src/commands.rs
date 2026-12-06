@@ -611,6 +611,15 @@ pub async fn save_profile(
 }
 
 #[tauri::command]
+pub async fn set_profiles_folder(
+    ids: Vec<String>,
+    folder: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<Vec<crate::shared_config::FolderUpdate>, AppError> {
+    ConfigService::set_profiles_folder(&app, &ids, folder.as_deref())
+}
+
+#[tauri::command]
 pub async fn import_profiles(
     profiles: Vec<ConnectionProfile>,
     app: tauri::AppHandle,

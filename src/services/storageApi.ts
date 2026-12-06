@@ -22,6 +22,14 @@ export interface SftpConnectParams {
   proxy_secret_profile_id?: string;
 }
 
+/** Folder state of a profile after `setProfilesFolder`. */
+export interface FolderUpdate {
+  id: string;
+  folder: string | null;
+  /** Shared profiles only: overridden fields once the folder override is updated. */
+  overriddenFields: string[] | null;
+}
+
 export interface SystemIdentities {
   users: string[];
   groups: string[];
@@ -604,6 +612,20 @@ export const storageApi = {
       return;
     }
     await invoke('save_profile', { profile });
+  },
+
+  /** Moves profiles to `folder` atomically, changing only their folder. Unknown ids are skipped. */
+  async setProfilesFolder(ids: string[], folder: string | undefined): Promise<FolderUpdate[]> {
+    if (!isTauri()) {
+      const stored = localStorage.getItem('orbit_connections');
+      const list: ConnectionProfile[] = stored ? JSON.parse(stored) : [];
+      const wanted = new Set(ids);
+      const moved = list.filter((p) => wanted.has(p.id));
+      for (const p of moved) p.folder = folder;
+      localStorage.setItem('orbit_connections', JSON.stringify(list));
+      return moved.map((p) => ({ id: p.id, folder: folder ?? null, overriddenFields: null }));
+    }
+    return await invoke<FolderUpdate[]>('set_profiles_folder', { ids, folder: folder ?? null });
   },
 
   async importProfiles(profiles: ConnectionProfile[]): Promise<number> {

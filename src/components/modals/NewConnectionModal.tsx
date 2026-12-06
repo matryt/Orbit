@@ -699,10 +699,14 @@ export const NewConnectionModal: React.FC = () => {
     }
 
     if (editingProfile) {
+      // The sidebar may have moved the profile while the form was open: keep that move unless
+      // the folder field itself was edited.
+      const folderUntouched = folder.trim() === (editingProfile.folder ?? '').trim();
+      const liveFolder = profiles.find((p) => p.id === editingProfile.id)?.folder;
       const updatedProfile: ConnectionProfile = {
         ...editingProfile,
         name: name.trim(),
-        folder: resolvedFolder,
+        folder: folderUntouched ? liveFolder : resolvedFolder,
         type,
         ...(type === 's3'
           ? {

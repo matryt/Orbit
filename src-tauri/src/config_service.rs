@@ -277,6 +277,47 @@ impl ConfigService {
         Self::save_local_profiles(app, &local)
     }
 
+    /// Moves profiles to `folder` (`None` = top level) in a single write per file, changing only
+    /// their folder. Profiles deleted meanwhile are skipped instead of being re-created.
+    pub fn set_profiles_folder(
+        app: &AppHandle,
+        ids: &[String],
+        folder: Option<&str>,
+    ) -> Result<Vec<shared_config::FolderUpdate>, AppError> {
+        let _guard = CONFIG_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        let mut local = Self::load_local_profiles(app)?;
+        let needs_shared = ids.iter().any(|id| !local.iter().any(|p| &p.id == id));
+        let (mut overrides, shared) = if needs_shared {
+            let sources = Self::read_shared_sources(app)?;
+            (
+                Self::load_overrides(app)?,
+                shared_config::shared_base_profiles(&sources, &read_env),
+            )
+        } else {
+            (OverridesFile::new(), Vec::new())
+        };
+        let overrides_before = overrides.clone();
+
+        let updates = shared_config::move_profiles_to_folder(
+            &mut local,
+            &mut overrides,
+            &shared,
+            ids,
+            folder,
+        );
+
+        if updates.iter().any(|u| u.overridden_fields.is_none()) {
+            Self::save_local_profiles(app, &local)?;
+        }
+        if overrides != overrides_before {
+            Self::save_overrides(app, &overrides)?;
+        }
+        Ok(updates)
+    }
+
     pub fn import_profiles(
         app: &AppHandle,
         new_profiles: Vec<ConnectionProfile>,

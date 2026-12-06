@@ -10,6 +10,7 @@ import {
   profilesInFolder,
   resolveFolderName,
   saveCollapsedFolders,
+  truncateFolderName,
   validateFolderName,
 } from './profileFolders.ts';
 
@@ -30,6 +31,14 @@ describe('profileFolders', () => {
     assert.equal(normalizeFolderName('   '), undefined);
     assert.equal(normalizeFolderName(undefined), undefined);
     assert.equal(normalizeFolderName(null), undefined);
+  });
+
+  it('truncates folder names without splitting a surrogate pair', () => {
+    assert.equal(truncateFolderName('a'.repeat(80)), 'a'.repeat(MAX_FOLDER_NAME_LENGTH));
+    // The emoji spans units 63 and 64: it is dropped whole instead of leaving a lone surrogate.
+    assert.equal(truncateFolderName(`${'a'.repeat(63)}😀`), 'a'.repeat(63));
+    assert.equal(truncateFolderName(`${'a'.repeat(62)}😀`), `${'a'.repeat(62)}😀`);
+    assert.equal(truncateFolderName(`${'a'.repeat(63)} b`), 'a'.repeat(63));
   });
 
   it('validates the folder name length', () => {

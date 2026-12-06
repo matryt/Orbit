@@ -214,6 +214,63 @@ pub fn compute_override(
     })
 }
 
+/// Folder state of a profile after `move_profiles_to_folder`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderUpdate {
+    pub id: String,
+    pub folder: Option<String>,
+    /// Shared profiles only: the overridden fields once the folder override is updated.
+    pub overridden_fields: Option<Vec<String>>,
+}
+
+/// Sets the folder of `ids`, changing nothing else: local records are edited in place and
+/// shared profiles get only their folder override updated, so fields saved meanwhile are kept.
+/// Ids that are neither local nor shared (deleted meanwhile, orphans) are skipped.
+pub fn move_profiles_to_folder(
+    local: &mut [ConnectionProfile],
+    overrides: &mut OverridesFile,
+    shared_base: &[ConnectionProfile],
+    ids: &[String],
+    folder: Option<&str>,
+) -> Vec<FolderUpdate> {
+    let target = normalize_folder_name(folder);
+    let mut updates = Vec::new();
+    for id in ids {
+        if let Some(p) = local.iter_mut().find(|p| &p.id == id) {
+            p.folder = target.clone();
+            updates.push(FolderUpdate {
+                id: id.clone(),
+                folder: target.clone(),
+                overridden_fields: None,
+            });
+        } else if let Some(base) = shared_base.iter().find(|p| &p.id == id) {
+            let mut edited = base.clone();
+            if let Some(ov) = overrides.get(id) {
+                apply_override(&mut edited, ov);
+            }
+            edited.folder = target.clone();
+            let source = base.shared_source.clone().unwrap_or_default();
+            let mut merged = base.clone();
+            match compute_override(base, &edited, &source) {
+                Some(ov) => {
+                    apply_override(&mut merged, &ov);
+                    overrides.insert(id.clone(), ov);
+                }
+                None => {
+                    overrides.remove(id);
+                }
+            }
+            updates.push(FolderUpdate {
+                id: id.clone(),
+                folder: merged.folder,
+                overridden_fields: Some(merged.overridden_fields),
+            });
+        }
+    }
+    updates
+}
+
 /// Expands `${USER}` and `${env:NAME}` in `value`. Unknown variables are kept verbatim and
 /// reported through `unresolved`.
 pub fn expand_vars(
@@ -666,6 +723,93 @@ mod tests {
         );
         let out = merge_profiles(vec![], &[], &overrides, &env);
         assert!(out.profiles[0].orphan);
+    }
+
+    #[test]
+    fn moving_to_a_folder_changes_only_the_folder() {
+        let mut local_profile = profile("local");
+        local_profile.username = Some("edited-meanwhile".into());
+        let mut local = vec![local_profile];
+
+        let mut shared = profile("web");
+        shared.folder = Some("Prod".into());
+        shared.shared_source = Some("team.json".into());
+        let mut overrides = OverridesFile::new();
+        overrides.insert(
+            "web".into(),
+            ProfileOverride {
+                username: Some("bob".into()),
+                source: Some("team.json".into()),
+                ..Default::default()
+            },
+        );
+
+        let ids = vec![
+            "local".to_string(),
+            "web".to_string(),
+            "deleted".to_string(),
+        ];
+        let updates = move_profiles_to_folder(
+            &mut local,
+            &mut overrides,
+            std::slice::from_ref(&shared),
+            &ids,
+            Some("  Clients "),
+        );
+
+        // The deleted profile is skipped, never re-created.
+        assert_eq!(updates.len(), 2);
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].folder.as_deref(), Some("Clients"));
+        assert_eq!(local[0].username.as_deref(), Some("edited-meanwhile"));
+
+        let ov = &overrides["web"];
+        assert_eq!(ov.folder.as_deref(), Some("Clients"));
+        assert_eq!(ov.username.as_deref(), Some("bob"));
+        assert_eq!(
+            updates[1].overridden_fields,
+            Some(vec!["username".to_string(), "folder".to_string()])
+        );
+
+        // Moving back to the shared folder drops the folder override but keeps the others.
+        let updates = move_profiles_to_folder(
+            &mut local,
+            &mut overrides,
+            std::slice::from_ref(&shared),
+            &["web".to_string()],
+            Some("Prod"),
+        );
+        assert_eq!(overrides["web"].folder, None);
+        assert_eq!(updates[0].folder.as_deref(), Some("Prod"));
+        assert_eq!(
+            updates[0].overridden_fields,
+            Some(vec!["username".to_string()])
+        );
+    }
+
+    #[test]
+    fn moving_back_to_the_shared_folder_removes_an_empty_override() {
+        let mut shared = profile("web");
+        shared.folder = Some("Prod".into());
+        let mut overrides = OverridesFile::new();
+        let ids = ["web".to_string()];
+        move_profiles_to_folder(
+            &mut [],
+            &mut overrides,
+            std::slice::from_ref(&shared),
+            &ids,
+            None,
+        );
+        assert_eq!(overrides["web"].folder.as_deref(), Some(""));
+        let updates = move_profiles_to_folder(
+            &mut [],
+            &mut overrides,
+            std::slice::from_ref(&shared),
+            &ids,
+            Some("Prod"),
+        );
+        assert!(overrides.is_empty());
+        assert_eq!(updates[0].overridden_fields, Some(vec![]));
     }
 
     #[test]
