@@ -1,4 +1,5 @@
 import type { ConnectionProfile } from '../types/index.ts';
+import { normalizeFolderName } from './profileFolders.ts';
 
 /**
  * Nettoie un profil de connexion avant l'exportation JSON via une liste blanche stricte
@@ -12,6 +13,9 @@ export function sanitizeProfileForExport(profile: ConnectionProfile): Partial<Co
     type: profile.type,
     isFavorite: Boolean(profile.isFavorite),
   };
+
+  const folder = normalizeFolderName(profile.folder);
+  if (folder) exported.folder = folder;
 
   if (profile.type === 's3') {
     if (profile.endpoint) exported.endpoint = profile.endpoint;

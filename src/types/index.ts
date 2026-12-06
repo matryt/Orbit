@@ -51,6 +51,8 @@ export interface ConnectionProfile {
   useSudo?: boolean;
   bastion?: BastionConfig;
   proxy?: ProxyConfig;
+  /** Sidebar folder (flat); absent = top level. See `lib/profileFolders.ts`. */
+  folder?: string;
   /** Set by the backend: shared file this profile comes from (absent for local profiles). */
   sharedSource?: string;
   /** Set by the backend: fields of a shared profile customised locally. */

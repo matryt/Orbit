@@ -40,6 +40,9 @@ pub struct ConnectionProfile {
     pub bastion: Option<BastionConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyConfig>,
+    /// Sidebar folder the profile is grouped under (`None` = top level). Flat, no nesting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Runtime only: path of the shared file this profile comes from (`None` for local profiles).
     /// Never persisted in `connections.json`.
     #[serde(
@@ -67,6 +70,19 @@ impl ConnectionProfile {
         self.overridden_fields.clear();
         self.orphan = false;
     }
+
+    /// Trims the folder name and maps a blank one to "no folder".
+    pub fn normalize_folder(&mut self) {
+        self.folder = normalize_folder_name(self.folder.as_deref());
+    }
+}
+
+/// Trimmed folder name, or `None` when blank.
+pub fn normalize_folder_name(folder: Option<&str>) -> Option<String> {
+    folder
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .map(str::to_string)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -292,6 +308,21 @@ mod tests {
         }"#;
         let profile_omitted: ConnectionProfile = serde_json::from_str(json_omitted).unwrap();
         assert!(!profile_omitted.use_sudo);
+    }
+
+    #[test]
+    fn test_connection_profile_folder_serde_and_normalization() {
+        let json = r#"{"id": "p", "name": "P", "type": "sftp", "folder": "  Clients  "}"#;
+        let mut profile: ConnectionProfile = serde_json::from_str(json).unwrap();
+        profile.normalize_folder();
+        assert_eq!(profile.folder.as_deref(), Some("Clients"));
+
+        profile.folder = Some("   ".into());
+        profile.normalize_folder();
+        assert_eq!(profile.folder, None);
+        // No folder: the key is omitted so older files stay unchanged.
+        let serialized = serde_json::to_string(&profile).unwrap();
+        assert!(!serialized.contains("folder"));
     }
 
     #[test]

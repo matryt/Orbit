@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::models::ConnectionProfile;
+use crate::models::{ConnectionProfile, normalize_folder_name};
 
 /// Fields of a shared profile a user may customise locally.
 pub const OVERRIDABLE_FIELDS: &[&str] = &[
@@ -26,6 +26,7 @@ pub const OVERRIDABLE_FIELDS: &[&str] = &[
     "useSudo",
     "isFavorite",
     "accessKey",
+    "folder",
 ];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -81,6 +82,9 @@ pub struct ProfileOverride {
     pub is_favorite: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_key: Option<String>,
+    /// `Some("")` moves a shared profile out of the folder its shared file puts it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Metadata kept so an orphan can still be displayed and attributed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -163,6 +167,9 @@ pub fn apply_override(profile: &mut ConnectionProfile, ov: &ProfileOverride) {
     if apply_str(&mut profile.access_key, &ov.access_key) {
         fields.push("accessKey");
     }
+    if apply_str(&mut profile.folder, &ov.folder) {
+        fields.push("folder");
+    }
     profile.overridden_fields = fields.into_iter().map(String::from).collect();
 }
 
@@ -190,6 +197,10 @@ pub fn compute_override(
         use_sudo: (base.use_sudo != edited.use_sudo).then_some(edited.use_sudo),
         is_favorite: (base.is_favorite != edited.is_favorite).then_some(edited.is_favorite),
         access_key: diff_str(&base.access_key, &edited.access_key),
+        folder: diff_str(
+            &normalize_folder_name(base.folder.as_deref()),
+            &normalize_folder_name(edited.folder.as_deref()),
+        ),
         ..Default::default()
     };
     if ov == ProfileOverride::default() {
@@ -244,6 +255,7 @@ pub fn expand_vars(
 /// should never carry (bastion / proxy passwords). Secrets always come from the local keyring.
 fn sanitize_shared(p: &mut ConnectionProfile) {
     p.strip_shared_metadata();
+    p.normalize_folder();
     if let Some(b) = p.bastion.as_mut() {
         b.password = None;
         b.passphrase = None;
@@ -438,6 +450,7 @@ fn orphan_profile(id: &str, ov: &ProfileOverride) -> ConnectionProfile {
         use_sudo: false,
         bastion: None,
         proxy: None,
+        folder: None,
         shared_source: ov.source.clone(),
         overridden_fields: Vec::new(),
         orphan: true,
@@ -477,6 +490,7 @@ mod tests {
             use_sudo: false,
             bastion: None,
             proxy: None,
+            folder: None,
             shared_source: None,
             overridden_fields: Vec::new(),
             orphan: false,
@@ -652,6 +666,35 @@ mod tests {
         );
         let out = merge_profiles(vec![], &[], &overrides, &env);
         assert!(out.profiles[0].orphan);
+    }
+
+    #[test]
+    fn folder_can_be_overridden_and_explicitly_cleared() {
+        let mut base = profile("web");
+        base.folder = Some("Prod".into());
+
+        // Blank-padded but identical folder: no override.
+        let mut same = base.clone();
+        same.folder = Some("  Prod ".into());
+        assert_eq!(compute_override(&base, &same, "s"), None);
+
+        let mut moved = base.clone();
+        moved.folder = Some("Clients".into());
+        let ov = compute_override(&base, &moved, "s").unwrap();
+        assert_eq!(ov.folder.as_deref(), Some("Clients"));
+        let mut applied = base.clone();
+        apply_override(&mut applied, &ov);
+        assert_eq!(applied.folder.as_deref(), Some("Clients"));
+        assert_eq!(applied.overridden_fields, vec!["folder"]);
+
+        // Moving to the top level is stored as an explicit unset.
+        let mut root = base.clone();
+        root.folder = None;
+        let ov = compute_override(&base, &root, "s").unwrap();
+        assert_eq!(ov.folder.as_deref(), Some(""));
+        let mut applied = base.clone();
+        apply_override(&mut applied, &ov);
+        assert_eq!(applied.folder, None);
     }
 
     #[test]

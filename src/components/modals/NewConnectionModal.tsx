@@ -5,6 +5,7 @@ import { storageApi } from '../../services/storageApi';
 import { parsePortInput, resolvePort } from '../../lib/portUtils';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { computeSecretReuse, isSharedProfile, suggestDuplicateName } from '../../lib/profileSharing';
+import { MAX_FOLDER_NAME_LENGTH, listFolders, resolveFolderName, validateFolderName } from '../../lib/profileFolders';
 import {
   X,
   Layers,
@@ -42,10 +43,13 @@ export const NewConnectionModal: React.FC = () => {
     setDuplicatingProfile,
     updateProfile,
     profiles,
+    newConnectionFolder,
   } = useOrbitStore();
 
   const [type, setType] = useState<StorageType>('sftp');
   const [name, setName] = useState('');
+  const [folder, setFolder] = useState('');
+  const existingFolders = React.useMemo(() => listFolders(profiles), [profiles]);
 
   // S3 state
   const [endpoint, setEndpoint] = useState('');
@@ -173,6 +177,7 @@ export const NewConnectionModal: React.FC = () => {
     if (target) {
       setType(target.type);
       setName(editingProfile ? target.name : suggestDuplicateName(target.name, profiles));
+      setFolder(target.folder || '');
       setEndpoint(target.endpoint || '');
       setBucket(target.bucket || '');
       setAllBuckets(Boolean(target.allBuckets));
@@ -262,6 +267,7 @@ export const NewConnectionModal: React.FC = () => {
     } else {
       setType('sftp');
       setName('');
+      setFolder(newConnectionFolder || '');
       setEndpoint('');
       setBucket('');
       setAllBuckets(false);
@@ -305,7 +311,7 @@ export const NewConnectionModal: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [editingProfile, duplicatingProfile, isNewConnectionModalOpen]);
+  }, [editingProfile, duplicatingProfile, isNewConnectionModalOpen, newConnectionFolder]);
 
   if (!isNewConnectionModalOpen) return null;
 
@@ -584,6 +590,13 @@ export const NewConnectionModal: React.FC = () => {
     e.preventDefault();
     if (!name.trim()) return;
 
+    const folderError = validateFolderName(folder);
+    if (folderError) {
+      setTestResult({ type: 'error', message: folderError });
+      return;
+    }
+    const resolvedFolder = resolveFolderName(folder, existingFolders);
+
     if (type === 's3' && !allBuckets && !bucket.trim()) {
       setTestResult({
         type: 'error',
@@ -689,6 +702,7 @@ export const NewConnectionModal: React.FC = () => {
       const updatedProfile: ConnectionProfile = {
         ...editingProfile,
         name: name.trim(),
+        folder: resolvedFolder,
         type,
         ...(type === 's3'
           ? {
@@ -738,6 +752,7 @@ export const NewConnectionModal: React.FC = () => {
       const newProfile: ConnectionProfile = {
         id: `prof-${Date.now()}`,
         name: name.trim(),
+        ...(resolvedFolder ? { folder: resolvedFolder } : {}),
         type,
         status: 'idle',
         isFavorite: duplicatingProfile ? duplicatingProfile.isFavorite : true,
@@ -885,6 +900,31 @@ export const NewConnectionModal: React.FC = () => {
               placeholder="ex: Serveur Production, VPS Debian..."
               className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50"
             />
+          </div>
+
+          {/* Sidebar folder */}
+          <div>
+            <label htmlFor="connection-folder" className="block text-xs font-medium text-fg-secondary mb-1.5">
+              Dossier <span className="text-fg-subtle font-normal">(optionnel)</span>
+            </label>
+            <input
+              id="connection-folder"
+              type="text"
+              list="connection-folder-options"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={MAX_FOLDER_NAME_LENGTH}
+              value={folder}
+              onChange={(e) => setFolder(e.target.value)}
+              placeholder={existingFolders.length ? `ex: ${existingFolders[0]}` : 'ex: Clients, Production...'}
+              className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50"
+            />
+            <datalist id="connection-folder-options">
+              {existingFolders.map((f) => (
+                <option key={f} value={f} />
+              ))}
+            </datalist>
           </div>
 
           {type === 's3' ? (
