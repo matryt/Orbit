@@ -247,21 +247,27 @@ pub fn move_profiles_to_folder(
                 overridden_fields: None,
             });
         } else if let Some(base) = shared_base.iter().find(|p| &p.id == id) {
-            let mut edited = base.clone();
-            if let Some(ov) = overrides.get(id) {
-                apply_override(&mut edited, ov);
-            }
-            edited.folder = target.clone();
-            let source = base.shared_source.clone().unwrap_or_default();
+            // Edit only the folder of the existing override: other fields are kept even when
+            // they currently equal the shared values, so a later shared change cannot replace
+            // the user's choice.
+            let mut ov = overrides.get(id).cloned().unwrap_or_default();
+            ov.folder = (normalize_folder_name(base.folder.as_deref()) != target)
+                .then(|| target.clone().unwrap_or_default());
             let mut merged = base.clone();
-            match compute_override(base, &edited, &source) {
-                Some(ov) => {
-                    apply_override(&mut merged, &ov);
-                    overrides.insert(id.clone(), ov);
-                }
-                None => {
-                    overrides.remove(id);
-                }
+            let customised = ProfileOverride {
+                source: None,
+                last_known_name: None,
+                last_known_type: None,
+                ..ov.clone()
+            } != ProfileOverride::default();
+            if customised {
+                apply_override(&mut merged, &ov);
+                ov.source = base.shared_source.clone();
+                ov.last_known_name = Some(merged.name.clone());
+                ov.last_known_type = Some(base.storage_type.clone());
+                overrides.insert(id.clone(), ov);
+            } else {
+                overrides.remove(id);
             }
             updates.push(FolderUpdate {
                 id: id.clone(),
@@ -812,6 +818,38 @@ mod tests {
         );
         assert!(overrides.is_empty());
         assert_eq!(updates[0].overridden_fields, Some(vec![]));
+    }
+
+    #[test]
+    fn moving_keeps_overrides_that_equal_the_shared_value() {
+        // The shared source now says "bob" too: the user's override must survive a move.
+        let mut shared = profile("web");
+        shared.username = Some("bob".into());
+        let mut overrides = OverridesFile::new();
+        overrides.insert(
+            "web".into(),
+            ProfileOverride {
+                username: Some("bob".into()),
+                ..Default::default()
+            },
+        );
+        let ids = ["web".to_string()];
+        move_profiles_to_folder(
+            &mut [],
+            &mut overrides,
+            std::slice::from_ref(&shared),
+            &ids,
+            Some("Clients"),
+        );
+        move_profiles_to_folder(
+            &mut [],
+            &mut overrides,
+            std::slice::from_ref(&shared),
+            &ids,
+            None,
+        );
+        assert_eq!(overrides["web"].username.as_deref(), Some("bob"));
+        assert_eq!(overrides["web"].folder, None);
     }
 
     #[test]

@@ -130,7 +130,7 @@ export const Sidebar: React.FC = () => {
       const target = normalizeFolderName(folder);
       if (target && collapsedFolders.has(folderKey(target))) toggleFolder(target);
     } catch (err) {
-      // The move is all-or-nothing: nothing changed, so the user can simply retry.
+      // The store already reflects what was stored: retrying moves only what is left.
       console.error('Failed to move profiles:', err);
       useOrbitStore.setState({
         connectionError: `Échec du déplacement : ${err instanceof Error ? err.message : String(err)}`,

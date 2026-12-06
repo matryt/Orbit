@@ -767,12 +767,14 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     if (staleSession || profile.useSudo) elevatedProfileIds.delete(profile.id);
     const keepsElevation = elevatedProfileIds.has(profile.id);
 
-    const published: ConnectionProfile = staleSession
-      ? { ...profile, status: 'idle' }
-      : keepsElevation ? { ...profile, useSudo: true } : profile;
     const nextNamespace = storageNamespaceKey(profile);
     set((state) => ({
-      profiles: state.profiles.map((p) => (p.id === profile.id ? published : p)),
+      profiles: state.profiles.map((p) => {
+        if (p.id !== profile.id) return p;
+        // The form works from a snapshot: a kept session keeps its live status.
+        if (staleSession) return { ...profile, status: 'idle' };
+        return { ...profile, status: p.status, ...(keepsElevation ? { useSudo: true } : {}) };
+      }),
       ...(state.clipboard?.profileId === profile.id && state.clipboard.namespace !== nextNamespace
         ? { clipboard: null }
         : {}),
@@ -821,9 +823,12 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       console.error('Failed to disconnect session:', err);
     }
 
+    // A runtime sudo elevation ends with its session: the next connection must use the saved
+    // definition, never start as root without a new elevation.
+    const wasElevated = elevatedProfileIds.delete(id);
     set((state) => ({
       profiles: state.profiles.map((p) =>
-        p.id === id ? { ...p, status: 'idle' } : p
+        p.id === id ? { ...p, status: 'idle', ...(wasElevated ? { useSudo: false } : {}) } : p
       ),
       ...(state.activeProfileId === id
         ? {
@@ -1663,7 +1668,19 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     // A single backend write that changes only the folder: the move is all-or-nothing, never
     // overwrites fields saved meanwhile and skips profiles deleted meanwhile. It returns the
     // resulting folder state, so no reload is needed (a reload could drop live sessions).
-    const updates = await storageApi.setProfilesFolder(toMove, target);
+    let updates: Awaited<ReturnType<typeof storageApi.setProfilesFolder>>;
+    try {
+      updates = await storageApi.setProfilesFolder(toMove, target);
+    } catch (err) {
+      // Local and shared profiles are stored in two files: the first write may have succeeded.
+      // Reload so the sidebar shows what was actually stored (elevated sessions are kept).
+      try {
+        await get().refreshProfiles();
+      } catch (reloadErr) {
+        console.error('Failed to reload profiles after a failed move:', reloadErr);
+      }
+      throw err;
+    }
     const byId = new Map(updates.map((u) => [u.id, u]));
     set((state) => ({
       profiles: state.profiles.map((p) => {
@@ -1676,6 +1693,15 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         };
       }),
     }));
+
+    // The backend skips profiles it cannot find (deleted meanwhile, or a shared source that
+    // became unreadable). One that is still listed was not moved: report it.
+    const notMoved = get().profiles.filter((p) => toMove.includes(p.id) && !byId.has(p.id));
+    if (notMoved.length > 0) {
+      throw new Error(
+        `${notMoved.map((p) => p.name).join(', ')} : profil introuvable, rechargez les connexions (source partagée illisible ?).`
+      );
+    }
   },
 
   refreshProfiles: async () => {
@@ -1683,11 +1709,13 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     // Close sessions that no longer match their definition (removed, orphaned or redefined)
     // before exposing the new definitions, so no operation reaches a stale server.
     for (const id of sessionsToDrop(get().profiles, persisted, elevatedProfileIds)) {
-      elevatedProfileIds.delete(id);
       await get().disconnectProfile(id);
     }
+    // The marker only tracks an elevation beyond the saved definition: drop it once the profile
+    // is gone or its saved definition enables sudo itself.
     for (const id of elevatedProfileIds) {
-      if (!persisted.some((p) => p.id === id)) elevatedProfileIds.delete(id);
+      const saved = persisted.find((p) => p.id === id);
+      if (!saved || saved.useSudo) elevatedProfileIds.delete(id);
     }
     const activeProfileRemoved = !persisted.some((p) => p.id === get().activeProfileId);
     // Discard directory reads started for the removed active profile.
