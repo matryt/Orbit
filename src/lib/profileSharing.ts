@@ -178,15 +178,23 @@ function connectionSignature(p: ConnectionProfile): string {
 /**
  * Connected profiles whose live session no longer matches the refreshed definitions: removed,
  * now orphan, or with a changed connection definition. Those sessions must be closed so file
- * operations never target a server the sidebar no longer shows.
+ * operations never target a server the sidebar no longer shows. `elevated` lists the sessions
+ * elevated through sudo at runtime, whose in-memory `useSudo` differs from the saved one.
  */
-export function sessionsToDrop(previous: ConnectionProfile[], next: ConnectionProfile[]): string[] {
+export function sessionsToDrop(
+  previous: ConnectionProfile[],
+  next: ConnectionProfile[],
+  elevated: ReadonlySet<string> = new Set(),
+): string[] {
   const nextById = new Map(next.map((p) => [p.id, p]));
   return previous
     .filter((old) => old.status === 'connected')
     .filter((old) => {
       const fresh = nextById.get(old.id);
-      return !fresh || Boolean(fresh.orphan) || connectionSignature(fresh) !== connectionSignature(old);
+      if (!fresh || fresh.orphan) return true;
+      // A session elevated at runtime has `useSudo: true` in memory only: not a definition change.
+      const live = elevated.has(old.id) ? { ...old, useSudo: fresh.useSudo } : old;
+      return connectionSignature(fresh) !== connectionSignature(live);
     })
     .map((old) => old.id);
 }
@@ -195,7 +203,11 @@ export function sessionsToDrop(previous: ConnectionProfile[], next: ConnectionPr
  * Whether editing `previous` into `edited` invalidates its live session. Must be evaluated
  * before the store replaces the old definition, otherwise the comparison sees no change.
  */
-export function editInvalidatesSession(previous: ConnectionProfile | undefined, edited: ConnectionProfile): boolean {
+export function editInvalidatesSession(
+  previous: ConnectionProfile | undefined,
+  edited: ConnectionProfile,
+  elevated: ReadonlySet<string> = new Set(),
+): boolean {
   if (!previous) return false;
-  return sessionsToDrop([previous], [edited]).length > 0;
+  return sessionsToDrop([previous], [edited], elevated).length > 0;
 }

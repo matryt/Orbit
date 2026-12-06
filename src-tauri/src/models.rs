@@ -40,6 +40,9 @@ pub struct ConnectionProfile {
     pub bastion: Option<BastionConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyConfig>,
+    /// Sidebar folder the profile is grouped under (`None` = top level). Flat, no nesting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Runtime only: path of the shared file this profile comes from (`None` for local profiles).
     /// Never persisted in `connections.json`.
     #[serde(
@@ -67,6 +70,28 @@ impl ConnectionProfile {
         self.overridden_fields.clear();
         self.orphan = false;
     }
+
+    /// Trims the folder name and maps a blank one to "no folder".
+    pub fn normalize_folder(&mut self) {
+        self.folder = normalize_folder_name(self.folder.as_deref());
+    }
+}
+
+/// Longest folder name, in UTF-16 code units to match the frontend's `String.length` check.
+pub const MAX_FOLDER_NAME_LENGTH: usize = 64;
+
+/// Trimmed folder name capped at `MAX_FOLDER_NAME_LENGTH`, or `None` when blank.
+pub fn normalize_folder_name(folder: Option<&str>) -> Option<String> {
+    let trimmed = folder.map(str::trim).filter(|f| !f.is_empty())?;
+    let mut units = 0;
+    let capped: String = trimmed
+        .chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= MAX_FOLDER_NAME_LENGTH
+        })
+        .collect();
+    Some(capped.trim_end().to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -292,6 +317,39 @@ mod tests {
         }"#;
         let profile_omitted: ConnectionProfile = serde_json::from_str(json_omitted).unwrap();
         assert!(!profile_omitted.use_sudo);
+    }
+
+    #[test]
+    fn test_connection_profile_folder_serde_and_normalization() {
+        let json = r#"{"id": "p", "name": "P", "type": "sftp", "folder": "  Clients  "}"#;
+        let mut profile: ConnectionProfile = serde_json::from_str(json).unwrap();
+        profile.normalize_folder();
+        assert_eq!(profile.folder.as_deref(), Some("Clients"));
+
+        profile.folder = Some("   ".into());
+        profile.normalize_folder();
+        assert_eq!(profile.folder, None);
+        // No folder: the key is omitted so older files stay unchanged.
+        let serialized = serde_json::to_string(&profile).unwrap();
+        assert!(!serialized.contains("folder"));
+    }
+
+    #[test]
+    fn folder_names_are_capped_in_utf16_units() {
+        let long = "a".repeat(80);
+        assert_eq!(normalize_folder_name(Some(&long)).unwrap().len(), 64);
+        // An emoji (2 UTF-16 units) straddling the limit is dropped whole, never split.
+        let straddling = format!("{}😀", "a".repeat(63));
+        assert_eq!(
+            normalize_folder_name(Some(&straddling)).as_deref(),
+            Some("a".repeat(63).as_str())
+        );
+        // Spaces exposed by the cut are trimmed.
+        let spaced = format!("{} b", "a".repeat(63));
+        assert_eq!(
+            normalize_folder_name(Some(&spaced)).as_deref(),
+            Some("a".repeat(63).as_str())
+        );
     }
 
     #[test]

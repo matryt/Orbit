@@ -95,6 +95,7 @@ pub fn run() {
             commands::delete_secret,
             commands::load_profiles,
             commands::save_profile,
+            commands::set_profiles_folder,
             commands::import_profiles,
             commands::read_ssh_config,
             commands::get_shared_sources,

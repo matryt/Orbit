@@ -13,6 +13,7 @@ import {
 } from '../lib/theme';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
 import { ORPHAN_PROFILE_MESSAGE, editInvalidatesSession, sessionsToDrop } from '../lib/profileSharing';
+import { normalizeFolderName } from '../lib/profileFolders';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
 import {
@@ -105,6 +106,11 @@ interface OrbitState {
   resetProfileOverride: (id: string) => Promise<void>;
   /** Reloads profile definitions (e.g. after changing shared sources), keeping connection status. */
   refreshProfiles: () => Promise<void>;
+  /**
+   * Moves profiles to a sidebar folder (`undefined` = top level) without touching their sessions.
+   * Also used to rename or dissolve a folder.
+   */
+  moveProfilesToFolder: (ids: string[], folder: string | undefined) => Promise<void>;
   isSharedSourcesModalOpen: boolean;
   setSharedSourcesModalOpen: (open: boolean) => void;
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
@@ -253,6 +259,9 @@ interface OrbitState {
   // Modals
   isNewConnectionModalOpen: boolean;
   setNewConnectionModalOpen: (open: boolean) => void;
+  /** Folder pre-filled in the new connection form (set by `openNewConnectionInFolder`). */
+  newConnectionFolder: string | undefined;
+  openNewConnectionInFolder: (folder: string) => void;
   isExportModalOpen: boolean;
   setExportModalOpen: (open: boolean) => void;
   isImportModalOpen: boolean;
@@ -291,6 +300,17 @@ function shouldAutoPromptUpdate(state: OrbitState, result: UpdateCheckResult | n
 
 let remoteNavGen = 0;
 let localNavGen = 0;
+// Profiles whose in-memory `useSudo: true` comes from a runtime sudo elevation, not from the
+// saved definition. Reloading profiles must neither drop those sessions nor reset the flag.
+const elevatedProfileIds = new Set<string>();
+
+/**
+ * The profile as saved: drops a runtime sudo elevation, which lives in memory only. Use it
+ * wherever a profile is copied into a definition (edit form, duplicate, export).
+ */
+export function savedProfileDefinition(profile: ConnectionProfile): ConnectionProfile {
+  return elevatedProfileIds.has(profile.id) ? { ...profile, useSudo: false } : profile;
+}
 
 // ─── Transfers ────────────────────────────────────────────────────────────────
 
@@ -699,14 +719,16 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   editingProfile: null,
   setEditingProfile: (profile) =>
-    set({ editingProfile: profile, duplicatingProfile: null, isNewConnectionModalOpen: profile !== null }),
+    set({ editingProfile: profile && savedProfileDefinition(profile), duplicatingProfile: null, isNewConnectionModalOpen: profile !== null }),
   duplicatingProfile: null,
   setDuplicatingProfile: (profile) =>
-    set({ duplicatingProfile: profile, editingProfile: null, isNewConnectionModalOpen: profile !== null }),
+    set({ duplicatingProfile: profile && savedProfileDefinition(profile), editingProfile: null, isNewConnectionModalOpen: profile !== null }),
 
   updateProfile: async (profile, secret, bastionSecret, proxySecret) => {
     // Compare with the definition the live session was opened with, before it is replaced.
-    const staleSession = editInvalidatesSession(get().profiles.find((p) => p.id === profile.id), profile);
+    const previous = get().profiles.find((p) => p.id === profile.id);
+    const staleSession = editInvalidatesSession(previous, profile, elevatedProfileIds);
+    const wasConnected = previous?.status === 'connected';
     try {
       await storageApi.saveProfile(profile);
     } catch (err) {
@@ -741,11 +763,18 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     if (staleSession) {
       await get().disconnectProfile(profile.id);
     }
+    // A kept session stays elevated, unless sudo is now part of the saved definition.
+    if (staleSession || profile.useSudo) elevatedProfileIds.delete(profile.id);
+    const keepsElevation = elevatedProfileIds.has(profile.id);
 
-    const published: ConnectionProfile = staleSession ? { ...profile, status: 'idle' } : profile;
     const nextNamespace = storageNamespaceKey(profile);
     set((state) => ({
-      profiles: state.profiles.map((p) => (p.id === profile.id ? published : p)),
+      profiles: state.profiles.map((p) => {
+        if (p.id !== profile.id) return p;
+        // The form works from a snapshot: a kept session keeps its live status.
+        if (staleSession) return { ...profile, status: 'idle' };
+        return { ...profile, status: p.status, ...(keepsElevation ? { useSudo: true } : {}) };
+      }),
       ...(state.clipboard?.profileId === profile.id && state.clipboard.namespace !== nextNamespace
         ? { clipboard: null }
         : {}),
@@ -756,7 +785,11 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await get().refreshProfiles();
     }
 
-    if (get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
+    // Reconnect only when needed: an edit that keeps the connection definition and secrets
+    // (name, folder, favorite...) must not restart a live session and reset its view.
+    const newSecret = Boolean(secret || bastionSecret || proxySecret);
+    const needsConnection = staleSession || newSecret || !wasConnected;
+    if (needsConnection && get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
       await get().connectProfile(profile.id, secret);
     }
   },
@@ -790,9 +823,12 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       console.error('Failed to disconnect session:', err);
     }
 
+    // A runtime sudo elevation ends with its session: the next connection must use the saved
+    // definition, never start as root without a new elevation.
+    const wasElevated = elevatedProfileIds.delete(id);
     set((state) => ({
       profiles: state.profiles.map((p) =>
-        p.id === id ? { ...p, status: 'idle' } : p
+        p.id === id ? { ...p, status: 'idle', ...(wasElevated ? { useSudo: false } : {}) } : p
       ),
       ...(state.activeProfileId === id
         ? {
@@ -810,6 +846,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   deleteProfile: async (id: string) => {
     try {
       await storageApi.deleteProfile(id);
+      elevatedProfileIds.delete(id);
     } catch (err) {
       console.error('Failed to delete profile from storage:', err);
       throw err;
@@ -1051,6 +1088,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
       if (get().activeProfileId !== initiatingProfileId) return;
 
+      if (!profile.useSudo) elevatedProfileIds.add(initiatingProfileId);
       set((state) => ({
         profiles: state.profiles.map((p) =>
           p.id === initiatingProfileId ? { ...p, status: 'connected', useSudo: true } : p
@@ -1607,7 +1645,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   isNewConnectionModalOpen: false,
   setNewConnectionModalOpen: (open) =>
-    set({ isNewConnectionModalOpen: open, editingProfile: null, duplicatingProfile: null }),
+    set({ isNewConnectionModalOpen: open, editingProfile: null, duplicatingProfile: null, newConnectionFolder: undefined }),
+  newConnectionFolder: undefined,
+  openNewConnectionInFolder: (folder) =>
+    set({ isNewConnectionModalOpen: true, editingProfile: null, duplicatingProfile: null, newConnectionFolder: folder }),
 
   isSharedSourcesModalOpen: false,
   setSharedSourcesModalOpen: (open) => set({ isSharedSourcesModalOpen: open }),
@@ -1615,12 +1656,66 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     await storageApi.resetProfileOverride(id);
     await get().refreshProfiles();
   },
+  moveProfilesToFolder: async (ids, folder) => {
+    const target = normalizeFolderName(folder);
+    const wanted = new Set(ids);
+    // Orphans cannot be saved anymore; profiles already in place need no write.
+    const toMove = get()
+      .profiles.filter((p) => wanted.has(p.id) && !p.orphan && normalizeFolderName(p.folder) !== target)
+      .map((p) => p.id);
+    if (toMove.length === 0) return;
+
+    // A single backend write that changes only the folder: the move is all-or-nothing, never
+    // overwrites fields saved meanwhile and skips profiles deleted meanwhile. It returns the
+    // resulting folder state, so no reload is needed (a reload could drop live sessions).
+    let updates: Awaited<ReturnType<typeof storageApi.setProfilesFolder>>;
+    try {
+      updates = await storageApi.setProfilesFolder(toMove, target);
+    } catch (err) {
+      // Local and shared profiles are stored in two files: the first write may have succeeded.
+      // Reload so the sidebar shows what was actually stored (elevated sessions are kept).
+      try {
+        await get().refreshProfiles();
+      } catch (reloadErr) {
+        console.error('Failed to reload profiles after a failed move:', reloadErr);
+      }
+      throw err;
+    }
+    const byId = new Map(updates.map((u) => [u.id, u]));
+    set((state) => ({
+      profiles: state.profiles.map((p) => {
+        const update = byId.get(p.id);
+        if (!update) return p;
+        return {
+          ...p,
+          folder: update.folder ?? undefined,
+          ...(update.overriddenFields ? { overriddenFields: update.overriddenFields } : {}),
+        };
+      }),
+    }));
+
+    // The backend skips profiles it cannot find (deleted meanwhile, or a shared source that
+    // became unreadable). One that is still listed was not moved: report it.
+    const notMoved = get().profiles.filter((p) => toMove.includes(p.id) && !byId.has(p.id));
+    if (notMoved.length > 0) {
+      throw new Error(
+        `${notMoved.map((p) => p.name).join(', ')} : profil introuvable, rechargez les connexions (source partagée illisible ?).`
+      );
+    }
+  },
+
   refreshProfiles: async () => {
     const persisted = await storageApi.loadProfiles();
     // Close sessions that no longer match their definition (removed, orphaned or redefined)
     // before exposing the new definitions, so no operation reaches a stale server.
-    for (const id of sessionsToDrop(get().profiles, persisted)) {
+    for (const id of sessionsToDrop(get().profiles, persisted, elevatedProfileIds)) {
       await get().disconnectProfile(id);
+    }
+    // The marker only tracks an elevation beyond the saved definition: drop it once the profile
+    // is gone or its saved definition enables sudo itself.
+    for (const id of elevatedProfileIds) {
+      const saved = persisted.find((p) => p.id === id);
+      if (!saved || saved.useSudo) elevatedProfileIds.delete(id);
     }
     const activeProfileRemoved = !persisted.some((p) => p.id === get().activeProfileId);
     // Discard directory reads started for the removed active profile.
@@ -1630,6 +1725,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       profiles: persisted.map((p) => ({
         ...p,
         status: state.profiles.find((old) => old.id === p.id)?.status ?? 'idle',
+        ...(elevatedProfileIds.has(p.id) ? { useSudo: true } : {}),
       })),
       // The active profile may have vanished from a removed source: fall back without connecting.
       ...(activeProfileRemoved
