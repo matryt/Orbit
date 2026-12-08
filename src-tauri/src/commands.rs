@@ -532,52 +532,80 @@ async fn run_once(
     }
 }
 
-/// Releases a resume point that will not be used (transfer cancelled).
-async fn discard_point(point: Option<ResumePoint>, provider: Option<&Arc<dyn StorageProvider>>) {
+/// Time allowed to release a resume point, so an unreachable server cannot keep a cancelled
+/// transfer (and its destination) busy.
+const DISCARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Releases a resume point that will not be used (transfer cancelled or cleared).
+///
+/// The local partial file is deleted in every case. Remote leftovers (temporary file,
+/// multipart upload) that cannot be removed now, because no working connection is available,
+/// are parked in the manager and released the next time the profile's connection works.
+async fn release_point(
+    transfers: &TransferManager,
+    profile_id: Option<&str>,
+    point: Option<ResumePoint>,
+    provider: Option<&Arc<dyn StorageProvider>>,
+) {
     let Some(point) = point else { return };
-    match provider {
-        Some(provider) => provider.discard_resume_point(point).await,
-        None => crate::provider::discard_local_partial(&point).await,
+    crate::provider::discard_local_partial(&point).await;
+    if !point.has_remote_leftovers() {
+        return;
+    }
+    let released = match provider {
+        Some(provider) => tokio::time::timeout(
+            DISCARD_TIMEOUT,
+            provider.discard_resume_point(point.clone()),
+        )
+        .await
+        .unwrap_or(false),
+        None => false,
+    };
+    if !released {
+        transfers
+            .park_orphan(profile_id.map(String::from), point)
+            .await;
     }
 }
 
-/// Time allowed to clean up a cancelled transfer, so an unreachable server cannot keep it
-/// (and its destination) busy.
-const DISCARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// Retries releasing the remote leftovers parked for `profile_id`, now that `provider` works.
+async fn release_orphans(
+    transfers: &TransferManager,
+    profile_id: Option<&str>,
+    provider: &Arc<dyn StorageProvider>,
+) {
+    for point in transfers.take_orphans(profile_id).await {
+        release_point(transfers, profile_id, Some(point), Some(provider)).await;
+    }
+}
 
-/// Releases a resume point after a cancellation that happened while waiting to retry.
+/// Releases a resume point after a cancellation that happened while no live provider was at
+/// hand (waiting to retry, or reconnecting).
 ///
-/// The provider of the failed attempt may be dead: remote leftovers (temporary file,
-/// multipart upload) are removed through the live connection, rebuilt if needed. The local
-/// partial file is deleted in every case.
+/// The provider of the failed attempt may be dead: remote leftovers are removed through the
+/// live connection, rebuilt if needed.
 async fn discard_after_cancel(
     state: &SessionManager,
+    transfers: &TransferManager,
     profile_id: Option<&str>,
     point: Option<ResumePoint>,
     stale: Option<&Arc<dyn StorageProvider>>,
 ) {
     let Some(point) = point else { return };
-    let live = tokio::time::timeout(DISCARD_TIMEOUT, async {
-        match stale {
-            Some(dead) => state.force_reconnect(profile_id, dead).await,
-            None => state.get_provider(profile_id).await,
-        }
-    })
-    .await;
-    let provider = match live {
-        Ok(Ok(provider)) => Some(provider),
-        _ => None,
+    let provider = if point.has_remote_leftovers() {
+        tokio::time::timeout(DISCARD_TIMEOUT, async {
+            match stale {
+                Some(dead) => state.force_reconnect(profile_id, dead).await,
+                None => state.get_provider(profile_id).await,
+            }
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+    } else {
+        None
     };
-    let local = point.clone();
-    if tokio::time::timeout(
-        DISCARD_TIMEOUT,
-        discard_point(Some(point), provider.as_ref()),
-    )
-    .await
-    .is_err()
-    {
-        crate::provider::discard_local_partial(&local).await;
-    }
+    release_point(transfers, profile_id, Some(point), provider.as_ref()).await;
 }
 
 /// Runs a transfer, resuming it from a previous attempt when possible, and retrying it
@@ -600,21 +628,24 @@ async fn run_transfer(
     let mut stale: Option<Arc<dyn StorageProvider>> = None;
     let result = loop {
         let bytes_before = handle.bytes_transferred();
-        let provider = match stale.take() {
-            Some(dead) => match state.force_reconnect(pid, &dead).await {
-                Ok(p) => Ok(p),
-                Err(e) => {
-                    stale = Some(dead);
-                    Err(e)
+        // Guarded: a reconnection can take up to a minute and a half, and a cancellation must
+        // not wait for it.
+        let acquired = handle
+            .guard(async {
+                match stale.as_ref() {
+                    Some(dead) => state.force_reconnect(pid, dead).await,
+                    None => state.get_provider(pid).await,
                 }
-            },
-            None => state.get_provider(pid).await,
-        };
-        let (err, provider) = match provider {
-            Ok(provider) => match run_once(&provider, &job, &mut handle).await {
-                Ok(()) => break Ok(()),
-                Err(err) => (err, Some(provider)),
-            },
+            })
+            .await;
+        let (err, provider) = match acquired {
+            Ok(provider) => {
+                stale = None;
+                match run_once(&provider, &job, &mut handle).await {
+                    Ok(()) => break Ok(provider),
+                    Err(err) => (err, Some(provider)),
+                }
+            }
             Err(err) => (err, None),
         };
 
@@ -623,7 +654,10 @@ async fn run_transfer(
             .take_saved_resume_point()
             .or_else(|| handle.take_resume_from());
         if matches!(err, AppError::Cancelled(_)) {
-            discard_point(point, provider.as_ref()).await;
+            match &provider {
+                Some(provider) => release_point(transfers, pid, point, Some(provider)).await,
+                None => discard_after_cancel(state, transfers, pid, point, stale.as_ref()).await,
+            }
             break Err(err);
         }
 
@@ -661,14 +695,20 @@ async fn run_transfer(
         eprintln!("[Orbit] Transfer {transfer_id} interrupted ({err}), retrying");
         handle.set_resume_from(point);
         handle.emit_reconnecting();
-        if let Err(cancelled) = handle.wait(retry_delay(failures)).await {
-            discard_after_cancel(state, pid, handle.take_resume_from(), stale.as_ref()).await;
+        // `failures` already counts this attempt: the first retry without progress waits as
+        // long as a retry after progress.
+        let delay = retry_delay(failures.saturating_sub(1));
+        if let Err(cancelled) = handle.wait(delay).await {
+            let point = handle.take_resume_from();
+            discard_after_cancel(state, transfers, pid, point, stale.as_ref()).await;
             break Err(cancelled);
         }
     };
 
     transfers.unregister(&transfer_id).await;
-    result
+    let provider = result?;
+    release_orphans(transfers, pid, &provider).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -732,23 +772,21 @@ pub async fn transfer_discard(
     let Some((profile_id, point)) = transfers.take_resume_entry(&transfer_id).await else {
         return Ok(());
     };
-    // Remote leftovers need the session; local ones are deleted even when disconnected.
-    let provider = match profile_id {
-        Some(pid) => tokio::time::timeout(DISCARD_TIMEOUT, state.get_provider(Some(&pid)))
-            .await
-            .ok()
-            .and_then(Result::ok),
-        None => None,
+    let pid = profile_id.as_deref();
+    // Remote leftovers need the session; when it is unavailable they are parked and released
+    // later, and local ones are deleted right away.
+    let provider = match pid {
+        Some(pid) if point.has_remote_leftovers() => {
+            tokio::time::timeout(DISCARD_TIMEOUT, state.get_provider(Some(pid)))
+                .await
+                .ok()
+                .and_then(Result::ok)
+        }
+        _ => None,
     };
-    let local = point.clone();
-    if tokio::time::timeout(
-        DISCARD_TIMEOUT,
-        discard_point(Some(point), provider.as_ref()),
-    )
-    .await
-    .is_err()
-    {
-        crate::provider::discard_local_partial(&local).await;
+    release_point(&transfers, pid, Some(point), provider.as_ref()).await;
+    if let Some(provider) = &provider {
+        release_orphans(&transfers, pid, provider).await;
     }
     Ok(())
 }

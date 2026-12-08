@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use aws_config::Region;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::Credentials;
+use aws_sdk_s3::error::ProvideErrorMetadata;
 use aws_sdk_s3::presigning::PresigningConfig;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
@@ -710,6 +711,53 @@ impl S3Provider {
     }
 }
 
+const NO_SUCH_UPLOAD: &str = "NoSuchUpload";
+
+/// Whether S3 reported that a multipart upload no longer exists (aborted, completed, expired).
+fn is_no_such_upload<E: ProvideErrorMetadata>(err: &E) -> bool {
+    err.code() == Some(NO_SUCH_UPLOAD)
+}
+
+/// Text of an SDK error with its S3 code: the bare `Display` of a service error only says
+/// "service error", which neither the user nor callers matching on the code can use.
+fn sdk_error_text<E: ProvideErrorMetadata + std::fmt::Display>(err: &E) -> String {
+    match err.code() {
+        Some(code) => format!("{err} ({code})"),
+        None => err.to_string(),
+    }
+}
+
+/// Whether the multipart ETag `etag` (`"<md5>-<parts>"`) is consistent with `part_count` parts.
+/// ETags without a part suffix (some S3-compatible servers) are accepted.
+fn multipart_etag_matches(etag: Option<&str>, part_count: usize) -> bool {
+    match etag
+        .map(|e| e.trim_matches('"'))
+        .and_then(|e| e.rsplit_once('-'))
+    {
+        Some((_, parts)) => parts == part_count.to_string(),
+        None => true,
+    }
+}
+
+/// Whether the object `key` looks like the result of completing our multipart upload:
+/// same size and an ETag built from the same number of parts.
+async fn multipart_landed(loc: &Location, key: &str, total_bytes: u64, part_count: usize) -> bool {
+    match loc
+        .client
+        .head_object()
+        .bucket(&loc.bucket)
+        .key(key)
+        .send()
+        .await
+    {
+        Ok(head) => {
+            head.content_length() == Some(total_bytes as i64)
+                && multipart_etag_matches(head.e_tag(), part_count)
+        }
+        Err(_) => false,
+    }
+}
+
 #[async_trait]
 impl StorageProvider for S3Provider {
     async fn list_dir(&self, path: &str) -> Result<Vec<FileEntry>, AppError> {
@@ -1270,7 +1318,7 @@ impl StorageProvider for S3Provider {
         Ok(data)
     }
 
-    async fn discard_resume_point(&self, point: ResumePoint) {
+    async fn discard_resume_point(&self, point: ResumePoint) -> bool {
         match point {
             ResumePoint::S3Multipart {
                 remote_path,
@@ -1278,18 +1326,27 @@ impl StorageProvider for S3Provider {
                 ..
             } => {
                 let Ok(loc) = self.locate(&remote_path).await else {
-                    return;
+                    return false;
                 };
-                let _ = loc
+                match loc
                     .client
                     .abort_multipart_upload()
                     .bucket(&loc.bucket)
                     .key(Self::normalize_key(&loc.path))
                     .upload_id(upload_id)
                     .send()
-                    .await;
+                    .await
+                {
+                    Ok(_) => true,
+                    // The server answered (upload already gone, or refused): retrying later
+                    // would not do better. Only an unreachable server is worth another try.
+                    Err(e) => matches!(e, aws_sdk_s3::error::SdkError::ServiceError(_)),
+                }
             }
-            other => crate::provider::discard_local_partial(&other).await,
+            other => {
+                crate::provider::discard_local_partial(&other).await;
+                true
+            }
         }
     }
 
@@ -1536,13 +1593,15 @@ impl StorageProvider for S3Provider {
                     source: ref src,
                 } if lp == &local_path
                     && rp == &remote_path
-                    && src == &source
+                    && src.matches(&source)
                     && part_size == CHUNK_SIZE as u64
                     && total_bytes > MULTIPART_THRESHOLD =>
                 {
                     resumed = Some((upload_id.clone(), parts.clone()));
                 }
-                other => self.discard_resume_point(other).await,
+                other => {
+                    self.discard_resume_point(other).await;
+                }
             }
         }
 
@@ -1644,7 +1703,8 @@ impl StorageProvider for S3Provider {
                                     );
                                     AppError::S3(format!(
                                         "Erreur d'envoi de la part {} : {}",
-                                        part_number, e
+                                        part_number,
+                                        sdk_error_text(&e)
                                     ))
                                 })
                         })
@@ -1665,27 +1725,44 @@ impl StorageProvider for S3Provider {
 
                 transfer.checkpoint().await?;
 
+                let part_count = completed_parts.len();
                 let completed_upload = CompletedMultipartUpload::builder()
                     .set_parts(Some(completed_parts))
                     .build();
 
                 transfer
                     .guard(async {
-                        loc.client
+                        let completed = loc
+                            .client
                             .complete_multipart_upload()
                             .bucket(&loc.bucket)
                             .key(&key)
                             .upload_id(upload_id)
                             .multipart_upload(completed_upload)
                             .send()
-                            .await
-                            .map_err(|e| {
+                            .await;
+                        match completed {
+                            Ok(_) => Ok(()),
+                            // A previous completion may have succeeded with its response lost:
+                            // the upload ID is then gone but the object is in place.
+                            Err(e)
+                                if is_no_such_upload(&e)
+                                    && multipart_landed(&loc, &key, total_bytes, part_count)
+                                        .await =>
+                            {
+                                Ok(())
+                            }
+                            Err(e) => {
                                 eprintln!(
                                     "[Orbit S3] ❌ complete_multipart failed for key='{}': {}",
                                     key, e
                                 );
-                                AppError::S3(format!("Erreur de finalisation multipart : {}", e))
-                            })
+                                Err(AppError::S3(format!(
+                                    "Erreur de finalisation multipart : {}",
+                                    sdk_error_text(&e)
+                                )))
+                            }
+                        }
                     })
                     .await?;
                 Ok(())
@@ -1698,7 +1775,7 @@ impl StorageProvider for S3Provider {
                 // An upload aborted or expired server-side (NoSuchUpload) cannot be resumed.
                 if !matches!(err, AppError::Cancelled(_))
                     && !uploaded.is_empty()
-                    && !err.to_string().contains("NoSuchUpload")
+                    && !err.to_string().contains(NO_SUCH_UPLOAD)
                 {
                     transfer.save_resume_point(ResumePoint::S3Multipart {
                         local_path,
@@ -1770,6 +1847,15 @@ impl StorageProvider for S3Provider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multipart_etag_must_match_part_count() {
+        assert!(multipart_etag_matches(Some("\"abc-3\""), 3));
+        assert!(!multipart_etag_matches(Some("\"abc-2\""), 3));
+        // Servers that do not suffix multipart ETags cannot be checked on that.
+        assert!(multipart_etag_matches(Some("\"abc\""), 3));
+        assert!(multipart_etag_matches(None, 3));
+    }
 
     #[test]
     fn test_normalize_key() {

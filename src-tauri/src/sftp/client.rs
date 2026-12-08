@@ -350,6 +350,15 @@ pub struct UserGroupMaps {
     pub is_complete: bool,
 }
 
+/// Remote temporary file reopened to resume an upload: its path, its handle positioned at the
+/// resume offset, and that offset.
+type ResumedUpload = (String, russh_sftp::client::fs::File, u64);
+
+/// Whether an SFTP error says the file does not exist.
+fn is_no_such_file(err: &impl std::fmt::Display) -> bool {
+    err.to_string().to_lowercase().contains("no such file")
+}
+
 pub struct SftpProvider {
     session: SftpSession,
     _handle: Handle<SshHandler>,
@@ -1757,7 +1766,7 @@ impl SftpProvider {
         remote_path: &str,
         source: &LocalFileStamp,
         transfer: &mut TransferHandle,
-    ) -> Result<Option<(String, russh_sftp::client::fs::File, u64)>, AppError> {
+    ) -> Result<Option<ResumedUpload>, AppError> {
         let ResumePoint::SftpUpload {
             local_path: lp,
             remote_path: rp,
@@ -1768,7 +1777,7 @@ impl SftpProvider {
         else {
             return Ok(None);
         };
-        if lp.as_path() != local_path || rp != remote_path || src != source {
+        if lp.as_path() != local_path || rp != remote_path || !src.matches(source) {
             let _ = self.session.remove_file(tmp_path).await;
             return Ok(None);
         }
@@ -1776,7 +1785,7 @@ impl SftpProvider {
         let tmp_meta = match self.session.metadata(tmp_path.as_str()).await {
             Ok(meta) if meta.is_regular() => meta,
             Ok(_) => return Ok(None),
-            Err(e) if e.to_string().to_lowercase().contains("no such file") => return Ok(None),
+            Err(e) if is_no_such_file(&e) => return Ok(None),
             Err(e) => {
                 let err = AppError::Sftp(format!("Cannot stat temporary file {tmp_path}: {e}"));
                 transfer.save_resume_point(point);
@@ -1791,21 +1800,42 @@ impl SftpProvider {
             .await;
         let mut remote_file = match opened {
             Ok(file) => file,
-            Err(_) => {
-                let _ = self.session.remove_file(tmp_path).await;
-                return Ok(None);
+            Err(e) if is_no_such_file(&e) => return Ok(None),
+            Err(e) => {
+                let tmp_path = tmp_path.clone();
+                let cause = format!("Cannot reopen temporary file {tmp_path}: {e}");
+                return self
+                    .reject_resume_tmp(point, &tmp_path, transfer, cause)
+                    .await;
             }
         };
-        if remote_file
-            .seek(std::io::SeekFrom::Start(offset))
-            .await
-            .is_err()
-        {
+        if let Err(e) = remote_file.seek(std::io::SeekFrom::Start(offset)).await {
             drop(remote_file);
+            let tmp_path = tmp_path.clone();
+            let cause = format!("Cannot seek temporary file {tmp_path}: {e}");
+            return self
+                .reject_resume_tmp(point, &tmp_path, transfer, cause)
+                .await;
+        }
+        Ok(Some((tmp_path.clone(), remote_file, offset)))
+    }
+
+    /// Handles a temporary file that could not be reopened for resuming. While the server
+    /// still answers, the file is unusable: it is deleted and the upload starts over. When the
+    /// connection is lost, the point is kept on the handle for the next attempt.
+    async fn reject_resume_tmp(
+        &self,
+        point: ResumePoint,
+        tmp_path: &str,
+        transfer: &mut TransferHandle,
+        cause: String,
+    ) -> Result<Option<ResumedUpload>, AppError> {
+        if self.health_check().await {
             let _ = self.session.remove_file(tmp_path).await;
             return Ok(None);
         }
-        Ok(Some((tmp_path.clone(), remote_file, offset)))
+        transfer.save_resume_point(point);
+        Err(AppError::Sftp(cause))
     }
 
     async fn stream_upload(
@@ -2862,12 +2892,20 @@ impl StorageProvider for SftpProvider {
             )
     }
 
-    async fn discard_resume_point(&self, point: ResumePoint) {
+    async fn discard_resume_point(&self, point: ResumePoint) -> bool {
         match point {
             ResumePoint::SftpUpload { tmp_path, .. } => {
-                let _ = self.session.remove_file(tmp_path).await;
+                match self.session.remove_file(tmp_path).await {
+                    Ok(()) => true,
+                    // Already gone, or refused by a server that still answers: nothing a later
+                    // attempt could do better.
+                    Err(e) => is_no_such_file(&e) || self.health_check().await,
+                }
             }
-            other => crate::provider::discard_local_partial(&other).await,
+            other => {
+                crate::provider::discard_local_partial(&other).await;
+                true
+            }
         }
     }
 

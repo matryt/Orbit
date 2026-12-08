@@ -21,7 +21,6 @@ use std::sync::Arc;
 
 use session::SessionManager;
 use sftp::host_key::HostKeyPromptManager;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

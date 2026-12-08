@@ -132,9 +132,11 @@ pub trait StorageProvider: Send + Sync {
     }
 
     /// Releases what an abandoned resume point holds: local partial file, remote temporary
-    /// file or pending multipart upload. Best effort: errors are ignored.
-    async fn discard_resume_point(&self, point: ResumePoint) {
+    /// file or pending multipart upload. The local partial is always deleted; returns whether
+    /// the server-side leftovers are gone (`false` when the server could not be reached).
+    async fn discard_resume_point(&self, point: ResumePoint) -> bool {
         discard_local_partial(&point).await;
+        true
     }
 
     fn sudo_capability(&self) -> SudoCapability {

@@ -86,6 +86,12 @@ impl LocalFileStamp {
             modified: meta.modified().ok(),
         }
     }
+
+    /// Whether this stamp can vouch for an unchanged source: without a modification time,
+    /// only the size would be compared, which cannot tell two revisions apart.
+    pub fn matches(&self, other: &LocalFileStamp) -> bool {
+        self.modified.is_some() && self == other
+    }
 }
 
 /// What an interrupted transfer already achieved, so a later attempt can carry on from there.
@@ -128,6 +134,12 @@ impl ResumePoint {
             ResumePoint::Download { partial_path, .. } => Some(partial_path),
             _ => None,
         }
+    }
+
+    /// Whether the point holds data on the server (temporary file, multipart upload) that only
+    /// a working connection can release.
+    pub fn has_remote_leftovers(&self) -> bool {
+        !matches!(self, ResumePoint::Download { .. })
     }
 }
 
@@ -385,7 +397,9 @@ pub async fn open_download_target(
 /// Byte offset a download can resume from, given the point left by a previous attempt.
 ///
 /// The point is only usable when it targets the same paths and the remote file still has the
-/// same size and version; otherwise its partial file is deleted and `None` is returned.
+/// same size and a known, unchanged version; otherwise its partial file is deleted and `None`
+/// is returned. Without a version (no modification time), the size alone cannot tell two
+/// revisions apart, so the download starts over.
 pub async fn download_resume_offset(
     point: Option<ResumePoint>,
     remote_path: &str,
@@ -406,6 +420,7 @@ pub async fn download_resume_offset(
         if rp == remote_path
             && lp == local_path
             && *size == remote_size
+            && remote_version.is_some()
             && version.as_deref() == remote_version
             && *offset <= remote_size
         {
@@ -462,6 +477,9 @@ pub struct TransferManager {
     entries: Mutex<HashMap<String, TransferEntry>>,
     /// Resume points of failed transfers, kept until they are retried or discarded.
     resume_points: Mutex<HashMap<String, ResumeEntry>>,
+    /// Points of discarded transfers whose remote leftovers could not be released yet
+    /// (server unreachable): retried the next time their profile's connection works.
+    orphans: Mutex<Vec<ResumeEntry>>,
 }
 
 impl TransferManager {
@@ -550,6 +568,24 @@ impl TransferManager {
             .await
             .remove(transfer_id)
             .map(|e| (e.profile_id, e.point))
+    }
+
+    /// Keeps a discarded point whose remote leftovers could not be released yet.
+    pub async fn park_orphan(&self, profile_id: Option<String>, point: ResumePoint) {
+        self.orphans
+            .lock()
+            .await
+            .push(ResumeEntry { profile_id, point });
+    }
+
+    /// Removes and returns the parked points of `profile_id`.
+    pub async fn take_orphans(&self, profile_id: Option<&str>) -> Vec<ResumePoint> {
+        let mut orphans = self.orphans.lock().await;
+        let (mine, others) = std::mem::take(&mut *orphans)
+            .into_iter()
+            .partition(|e| e.profile_id.as_deref() == profile_id);
+        *orphans = others;
+        mine.into_iter().map(|e: ResumeEntry| e.point).collect()
     }
 
     /// Deletes the local partial files of every pending resume point (used on exit: a retry
@@ -904,6 +940,70 @@ mod tests {
         assert_eq!(offset, 0);
         assert_eq!(std::fs::metadata(&partial).unwrap().len(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn download_resume_offset_needs_a_remote_version() {
+        let dir = scratch_dir("resume-no-version");
+        let partial = dir.join(".orbit-t1.part");
+        std::fs::write(&partial, vec![0u8; 40]).unwrap();
+        let mut point = download_point(&partial, 40);
+        if let ResumePoint::Download { remote_version, .. } = &mut point {
+            *remote_version = None;
+        }
+
+        // Same size and both versions unknown: the size alone proves nothing.
+        let offset =
+            download_resume_offset(Some(point), "/srv/big.iso", &dir.join("big.iso"), 100, None)
+                .await;
+        assert_eq!(offset, None);
+        assert!(!partial.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn local_stamp_without_mtime_never_matches() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let dated = LocalFileStamp {
+            size: 10,
+            modified: Some(at),
+        };
+        let undated = LocalFileStamp {
+            size: 10,
+            modified: None,
+        };
+        assert!(dated.matches(&dated.clone()));
+        assert!(!undated.matches(&undated.clone()));
+        assert!(!dated.matches(&LocalFileStamp {
+            size: 11,
+            ..dated.clone()
+        }));
+    }
+
+    #[tokio::test]
+    async fn orphans_are_taken_per_profile() {
+        let manager = TransferManager::new();
+        let upload = |tmp: &str| ResumePoint::SftpUpload {
+            local_path: PathBuf::from("/tmp/a"),
+            remote_path: "/srv/a".into(),
+            tmp_path: tmp.into(),
+            offset: 1,
+            source: LocalFileStamp {
+                size: 2,
+                modified: None,
+            },
+        };
+        assert!(upload("x").has_remote_leftovers());
+
+        manager.park_orphan(Some("p1".into()), upload("one")).await;
+        manager.park_orphan(Some("p2".into()), upload("two")).await;
+        manager
+            .park_orphan(Some("p1".into()), upload("three"))
+            .await;
+
+        assert_eq!(manager.take_orphans(Some("p1")).await.len(), 2);
+        assert!(manager.take_orphans(Some("p1")).await.is_empty());
+        assert_eq!(manager.take_orphans(Some("p2")).await, vec![upload("two")]);
     }
 
     #[tokio::test]
