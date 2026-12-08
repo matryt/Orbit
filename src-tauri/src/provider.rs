@@ -96,9 +96,13 @@ pub trait StorageProvider: Send + Sync {
             .await?
             .into_iter()
             .find(|e| e.path == trimmed)
-            .ok_or_else(|| AppError::NotFound(format!("Fichier distant introuvable : {path}")))?;
+            .ok_or_else(|| {
+                AppError::NotFound(format!("Fichier distant introuvable : {path}").into())
+            })?;
         if entry.is_dir {
-            return Err(AppError::InvalidPath(format!("{path} est un dossier")));
+            return Err(AppError::InvalidPath(
+                format!("{path} est un dossier").into(),
+            ));
         }
         Ok(RemoteFingerprint {
             size: entry.size,
@@ -112,7 +116,9 @@ pub trait StorageProvider: Send + Sync {
     async fn presigned_url(&self, path: &str, expires_in_secs: u64) -> Result<String, AppError> {
         let _ = (path, expires_in_secs);
         Err(AppError::Config(
-            "Les liens de partage ne sont disponibles que pour les connexions S3".to_string(),
+            "Les liens de partage ne sont disponibles que pour les connexions S3"
+                .to_string()
+                .into(),
         ))
     }
 

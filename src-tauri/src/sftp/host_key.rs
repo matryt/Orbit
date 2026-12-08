@@ -24,9 +24,9 @@ pub fn validate_ssh_host(host: &str) -> Result<(), crate::error::AppError> {
         ));
     }
     if host.len() > MAX_HOST_LEN {
-        return Err(crate::error::AppError::Config(format!(
-            "L'adresse de l'hôte dépasse {MAX_HOST_LEN} caractères."
-        )));
+        return Err(crate::error::AppError::Config(
+            format!("L'adresse de l'hôte dépasse {MAX_HOST_LEN} caractères.").into(),
+        ));
     }
     if let Some(c) = host.chars().find(|&c| {
         c.is_control()
@@ -36,9 +36,9 @@ pub fn validate_ssh_host(host: &str) -> Result<(), crate::error::AppError> {
                 ',' | '#' | '*' | '?' | '!' | '[' | ']' | '@' | '|' | '/' | '\\' | ';'
             )
     }) {
-        return Err(crate::error::AppError::Config(format!(
-            "Adresse d'hôte invalide : caractère interdit {c:?}."
-        )));
+        return Err(crate::error::AppError::Config(
+            format!("Adresse d'hôte invalide : caractère interdit {c:?}.").into(),
+        ));
     }
     // `ssh` / PuTTY would parse a leading dash as an option (`-oProxyCommand=...` runs a command).
     if host.starts_with('-') {
@@ -60,9 +60,9 @@ const MAX_USERNAME_LEN: usize = 256;
 /// and e-mail style accounts).
 pub fn validate_ssh_username(user: &str) -> Result<(), crate::error::AppError> {
     if user.len() > MAX_USERNAME_LEN {
-        return Err(crate::error::AppError::Config(format!(
-            "Le nom d'utilisateur dépasse {MAX_USERNAME_LEN} caractères."
-        )));
+        return Err(crate::error::AppError::Config(
+            format!("Le nom d'utilisateur dépasse {MAX_USERNAME_LEN} caractères.").into(),
+        ));
     }
     if user.chars().any(char::is_control) {
         return Err(crate::error::AppError::Config(

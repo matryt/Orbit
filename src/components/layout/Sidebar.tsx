@@ -49,6 +49,7 @@ import {
   saveCollapsedFolders,
   validateFolderName,
 } from '../../lib/profileFolders';
+import { errorMessage } from '../../i18n/errors';
 
 /** Folder name prompt: create a folder for some profiles, or rename an existing one. */
 type FolderDialog =
@@ -144,7 +145,7 @@ export const Sidebar: React.FC = () => {
       // The store already reflects what was stored: retrying moves only what is left.
       console.error('Failed to move profiles:', err);
       useOrbitStore.setState({
-        connectionError: `Échec du déplacement : ${err instanceof Error ? err.message : String(err)}`,
+        connectionError: `Échec du déplacement : ${errorMessage(err)}`,
       });
     }
   };
@@ -198,7 +199,7 @@ export const Sidebar: React.FC = () => {
       updateCollapsed?.();
       setFolderDialog(null);
     } catch (err) {
-      setFolderDialogError(`Échec de l'enregistrement : ${err instanceof Error ? err.message : String(err)}`);
+      setFolderDialogError(`Échec de l'enregistrement : ${errorMessage(err)}`);
     } finally {
       setFolderDialogBusy(false);
     }

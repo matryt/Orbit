@@ -31,6 +31,7 @@ import {
   Network,
   GitBranch,
 } from 'lucide-react';
+import { errorMessage } from '../../i18n/errors';
 
 export const NewConnectionModal: React.FC = () => {
   const {
@@ -436,8 +437,8 @@ export const NewConnectionModal: React.FC = () => {
       } catch (err: any) {
         setTestResult({
           type: 'error',
-          message: err.message || 'Impossible de contacter le service S3.',
-          logs: [`[Erreur inattendue] ${err?.message || err}`],
+          message: errorMessage(err, 'Impossible de contacter le service S3.'),
+          logs: [`[Erreur inattendue] ${errorMessage(err)}`],
         });
         setShowLogs(true);
       } finally {
@@ -570,8 +571,8 @@ export const NewConnectionModal: React.FC = () => {
     } catch (err: any) {
       setTestResult({
         type: 'error',
-        message: err.message || 'Impossible d\'établir la connexion au serveur distant.',
-        logs: [`[Erreur inattendue] ${err?.message || err}`],
+        message: errorMessage(err, 'Impossible d\'établir la connexion au serveur distant.'),
+        logs: [`[Erreur inattendue] ${errorMessage(err)}`],
       });
       setShowLogs(true);
     } finally {
@@ -749,7 +750,7 @@ export const NewConnectionModal: React.FC = () => {
       } catch (err: any) {
         setTestResult({
           type: 'error',
-          message: `Échec de l'enregistrement : ${err?.message || err}`,
+          message: `Échec de l'enregistrement : ${errorMessage(err)}`,
         });
       }
     } else {
@@ -802,7 +803,7 @@ export const NewConnectionModal: React.FC = () => {
       } catch (err: any) {
         setTestResult({
           type: 'error',
-          message: `Échec de l'enregistrement : ${err?.message || err}`,
+          message: `Échec de l'enregistrement : ${errorMessage(err)}`,
         });
       }
     }

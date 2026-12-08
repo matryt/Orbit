@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tauri::ipc::Channel;
 use tokio::sync::{Mutex, watch};
 
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::models::TransferProgress;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
@@ -31,7 +31,10 @@ pub enum TransferSignal {
 }
 
 fn cancelled_error() -> AppError {
-    AppError::Cancelled("Transfert annulé par l'utilisateur.".into())
+    AppError::Cancelled(coded(
+        "transfer.cancelled",
+        "Transfert annulé par l'utilisateur.",
+    ))
 }
 
 /// Consumer side: receives the control signals of a transfer.
@@ -336,10 +339,7 @@ pub async fn create_partial_download_file(path: &Path) -> Result<tokio::fs::File
         options.custom_flags(libc::O_NOFOLLOW);
     }
     let file = options.open(path).await.map_err(|e| {
-        AppError::Io(format!(
-            "Cannot create partial file {}: {e}",
-            path.display()
-        ))
+        AppError::Io(format!("Cannot create partial file {}: {e}", path.display()).into())
     })?;
 
     #[cfg(unix)]
@@ -349,10 +349,13 @@ pub async fn create_partial_download_file(path: &Path) -> Result<tokio::fs::File
             tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await
         {
             let _ = tokio::fs::remove_file(path).await;
-            return Err(AppError::Io(format!(
-                "Cannot enforce 0600 permissions on partial file {}: {e}",
-                path.display()
-            )));
+            return Err(AppError::Io(
+                format!(
+                    "Cannot enforce 0600 permissions on partial file {}: {e}",
+                    path.display()
+                )
+                .into(),
+            ));
         }
     }
 
@@ -453,10 +456,13 @@ pub async fn finalize_partial_download(partial: &Path, local_path: &Path) -> Res
 
     if let Err(e) = result {
         let _ = tokio::fs::remove_file(partial).await;
-        return Err(AppError::Io(format!(
-            "Impossible de finaliser le téléchargement vers {} : {e}",
-            local_path.display()
-        )));
+        return Err(AppError::Io(
+            format!(
+                "Impossible de finaliser le téléchargement vers {} : {e}",
+                local_path.display()
+            )
+            .into(),
+        ));
     }
     Ok(())
 }
@@ -494,9 +500,9 @@ impl TransferManager {
     ) -> Result<TransferControl, AppError> {
         let mut entries = self.entries.lock().await;
         if entries.contains_key(transfer_id) {
-            return Err(AppError::Transfer(format!(
-                "Un transfert avec l'identifiant {transfer_id} est déjà en cours."
-            )));
+            return Err(AppError::Transfer(
+                format!("Un transfert avec l'identifiant {transfer_id} est déjà en cours.").into(),
+            ));
         }
         let (tx, rx) = watch::channel(TransferSignal::Running);
         entries.insert(transfer_id.to_string(), TransferEntry { profile_id, tx });
@@ -509,9 +515,9 @@ impl TransferManager {
 
     async fn signal(&self, transfer_id: &str, signal: TransferSignal) -> Result<(), AppError> {
         let entries = self.entries.lock().await;
-        let entry = entries
-            .get(transfer_id)
-            .ok_or_else(|| AppError::NotFound(format!("Transfert introuvable : {transfer_id}")))?;
+        let entry = entries.get(transfer_id).ok_or_else(|| {
+            AppError::NotFound(format!("Transfert introuvable : {transfer_id}").into())
+        })?;
         // Cancellation is final: never move out of the cancelled state.
         entry.tx.send_if_modified(|current| {
             if *current == TransferSignal::Cancelled || *current == signal {

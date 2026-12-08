@@ -77,6 +77,15 @@ impl AgentLookupFailure {
         }
     }
 
+    /// Error code translated by the frontend (`errors:<code>`).
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoAgent => "auth.agent_unavailable",
+            Self::Empty => "auth.agent_empty",
+            Self::NoMatchingKey => "auth.agent_no_matching_key",
+        }
+    }
+
     /// Actionable advice shown in the connection logs.
     pub fn hint(self) -> &'static str {
         match self {

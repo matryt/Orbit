@@ -153,10 +153,13 @@ pub fn build_update_result(
     current_version: &str,
 ) -> Result<UpdateCheckResult, AppError> {
     if !is_trusted_release_url(&release.html_url) {
-        return Err(AppError::Io(format!(
-            "Réponse GitHub refusée : lien de release inattendu ({})",
-            release.html_url
-        )));
+        return Err(AppError::Io(
+            format!(
+                "Réponse GitHub refusée : lien de release inattendu ({})",
+                release.html_url
+            )
+            .into(),
+        ));
     }
     let trusted_assets: Vec<GitHubAsset> = release
         .assets
@@ -188,7 +191,7 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, AppError> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(6))
         .build()
-        .map_err(|e| AppError::Io(format!("Failed to build HTTP client: {e}")))?;
+        .map_err(|e| AppError::Io(format!("Failed to build HTTP client: {e}").into()))?;
 
     let url = "https://api.github.com/repos/matryt/Orbit/releases/latest";
     let resp = client
@@ -197,19 +200,18 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, AppError> {
         .header("Accept", "application/vnd.github.v3+json")
         .send()
         .await
-        .map_err(|e| AppError::Io(format!("Erreur réseau vérification mise à jour: {e}")))?;
+        .map_err(|e| AppError::Io(format!("Erreur réseau vérification mise à jour: {e}").into()))?;
 
     if !resp.status().is_success() {
-        return Err(AppError::Io(format!(
-            "GitHub API error: status {}",
-            resp.status()
-        )));
+        return Err(AppError::Io(
+            format!("GitHub API error: status {}", resp.status()).into(),
+        ));
     }
 
     let release = resp
         .json::<GitHubRelease>()
         .await
-        .map_err(|e| AppError::Io(format!("Format réponse GitHub invalide: {e}")))?;
+        .map_err(|e| AppError::Io(format!("Format réponse GitHub invalide: {e}").into()))?;
 
     build_update_result(release, env!("CARGO_PKG_VERSION"))
 }

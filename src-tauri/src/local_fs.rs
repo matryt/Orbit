@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::models::FileEntry;
 
 pub fn resolve_local_path(input_path: Option<&str>) -> Result<PathBuf, AppError> {
@@ -31,15 +31,20 @@ pub fn resolve_local_path(input_path: Option<&str>) -> Result<PathBuf, AppError>
     match std::fs::metadata(&path_buf) {
         Ok(_) => path_buf.canonicalize().map_err(AppError::from),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            Err(AppError::PermissionDenied(format!(
-                "Permission denied: cannot access '{}'",
-                path_buf.display()
-            )))
+            Err(AppError::PermissionDenied(
+                coded(
+                    "fs.permission_denied",
+                    format!(
+                        "Permission denied: cannot access \'{}\'",
+                        path_buf.display()
+                    ),
+                )
+                .with("path", path_buf.display()),
+            ))
         }
-        Err(_) => Err(AppError::NotFound(format!(
-            "Le dossier local '{}' n'existe pas",
-            path_buf.display()
-        ))),
+        Err(_) => Err(AppError::NotFound(
+            format!("Le dossier local '{}' n'existe pas", path_buf.display()).into(),
+        )),
     }
 }
 
@@ -139,18 +144,20 @@ pub fn list_local_directory(
 ) -> Result<(String, Vec<FileEntry>), AppError> {
     let target = resolve_local_path(input_path)?;
     if !target.is_dir() {
-        return Err(AppError::InvalidPath(format!(
-            "Le chemin '{}' n'est pas un répertoire",
-            target.display()
-        )));
+        return Err(AppError::InvalidPath(
+            format!("Le chemin '{}' n'est pas un répertoire", target.display()).into(),
+        ));
     }
 
     let read_dir = std::fs::read_dir(&target).map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
-            AppError::PermissionDenied(format!(
-                "Permission denied: cannot access '{}'",
-                target.display()
-            ))
+            AppError::PermissionDenied(
+                coded(
+                    "fs.permission_denied",
+                    format!("Permission denied: cannot access \'{}\'", target.display()),
+                )
+                .with("path", target.display()),
+            )
         } else {
             AppError::from(e)
         }
@@ -243,7 +250,9 @@ pub fn list_local_directory(
 pub fn read_local_preview(path: &str, max_bytes: usize) -> Result<Vec<u8>, AppError> {
     let p = Path::new(path);
     if !p.exists() {
-        return Err(AppError::NotFound(format!("Fichier introuvable: {path}")));
+        return Err(AppError::NotFound(
+            format!("Fichier introuvable: {path}").into(),
+        ));
     }
     if p.is_dir() {
         return Err(AppError::InvalidPath(
@@ -269,7 +278,7 @@ pub fn delete_local_item(path: &str) -> Result<(), AppError> {
     let p = Path::new(path);
     let meta = std::fs::symlink_metadata(p).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            AppError::NotFound(format!("Fichier introuvable: {path}"))
+            AppError::NotFound(format!("Fichier introuvable: {path}").into())
         } else {
             AppError::from(e)
         }
@@ -291,7 +300,7 @@ pub fn create_local_file(path: &str) -> Result<(), AppError> {
         .map(|_| ())
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
-                AppError::InvalidPath(format!("Un élément nommé '{path}' existe déjà"))
+                AppError::InvalidPath(format!("Un élément nommé '{path}' existe déjà").into())
             } else {
                 AppError::from(e)
             }
@@ -303,18 +312,21 @@ pub fn copy_local_item(src: &str, dst: &str) -> Result<(), AppError> {
     let src_p = Path::new(src);
     let dst_p = Path::new(dst);
     let meta = std::fs::symlink_metadata(src_p)
-        .map_err(|_| AppError::NotFound(format!("Fichier source introuvable: {src}")))?;
+        .map_err(|_| AppError::NotFound(format!("Fichier source introuvable: {src}").into()))?;
     if std::fs::symlink_metadata(dst_p).is_ok() {
-        return Err(AppError::InvalidPath(format!(
-            "Un élément portant le nom '{}' existe déjà",
-            dst_p.display()
-        )));
+        return Err(AppError::InvalidPath(
+            format!(
+                "Un élément portant le nom '{}' existe déjà",
+                dst_p.display()
+            )
+            .into(),
+        ));
     }
     if meta.is_dir() {
         let src_canon = std::fs::canonicalize(src_p)?;
         let dst_parent = dst_p
             .parent()
-            .ok_or_else(|| AppError::InvalidPath(format!("Destination invalide: {dst}")))?;
+            .ok_or_else(|| AppError::InvalidPath(format!("Destination invalide: {dst}").into()))?;
         if std::fs::canonicalize(dst_parent)?.starts_with(&src_canon) {
             return Err(AppError::InvalidPath(
                 "Impossible de copier un dossier dans lui-même".into(),
@@ -358,16 +370,19 @@ pub fn rename_local_item(old_path: &str, new_path: &str) -> Result<(), AppError>
     let new_p = Path::new(new_path);
 
     if std::fs::symlink_metadata(old_p).is_err() {
-        return Err(AppError::NotFound(format!(
-            "Fichier source introuvable: {old_path}"
-        )));
+        return Err(AppError::NotFound(
+            format!("Fichier source introuvable: {old_path}").into(),
+        ));
     }
 
     if std::fs::symlink_metadata(new_p).is_ok() {
-        return Err(AppError::InvalidPath(format!(
-            "Un élément portant le nom '{}' existe déjà",
-            new_p.display()
-        )));
+        return Err(AppError::InvalidPath(
+            format!(
+                "Un élément portant le nom '{}' existe déjà",
+                new_p.display()
+            )
+            .into(),
+        ));
     }
 
     std::fs::rename(old_p, new_p).map_err(AppError::from)
@@ -401,9 +416,9 @@ pub fn resolve_user_to_uid(user: &str) -> Result<u32, AppError> {
             if res == 0 && !result.is_null() && !pwd.pw_name.is_null() {
                 return Ok(pwd.pw_uid);
             } else {
-                return Err(AppError::NotFound(format!(
-                    "Utilisateur local '{trimmed}' introuvable"
-                )));
+                return Err(AppError::NotFound(
+                    format!("Utilisateur local '{trimmed}' introuvable").into(),
+                ));
             }
         }
     }
@@ -437,9 +452,9 @@ pub fn resolve_group_to_gid(group: &str) -> Result<u32, AppError> {
             if res == 0 && !result.is_null() && !grp.gr_name.is_null() {
                 return Ok(grp.gr_gid);
             } else {
-                return Err(AppError::NotFound(format!(
-                    "Groupe local '{trimmed}' introuvable"
-                )));
+                return Err(AppError::NotFound(
+                    format!("Groupe local '{trimmed}' introuvable").into(),
+                ));
             }
         }
     }
@@ -454,7 +469,9 @@ pub fn set_local_permissions(
 ) -> Result<(), AppError> {
     let p = Path::new(path);
     if !p.exists() {
-        return Err(AppError::NotFound(format!("Fichier introuvable: {path}")));
+        return Err(AppError::NotFound(
+            format!("Fichier introuvable: {path}").into(),
+        ));
     }
 
     #[cfg(unix)]
@@ -501,10 +518,7 @@ pub fn set_local_permissions(
                 if resolved_uid.is_some() || resolved_gid.is_some() {
                     std::os::unix::fs::chown(&child, resolved_uid, resolved_gid).map_err(|e| {
                         if e.kind() == std::io::ErrorKind::PermissionDenied {
-                            AppError::PermissionDenied(format!(
-                                "Permission refusée pour changer le propriétaire de '{}' (privilèges administrateur / sudo requis)",
-                                child.display()
-                            ))
+                            AppError::PermissionDenied(coded("permissions.chown_denied", format!("Permission refusée pour changer le propriétaire de '{}' (privilèges administrateur / sudo requis)", child.display())).with("path", child.display()))
                         } else {
                             AppError::from(e)
                         }
@@ -513,10 +527,13 @@ pub fn set_local_permissions(
                 if let Some(m) = mode {
                     std::fs::set_permissions(&child, std::fs::Permissions::from_mode(m)).map_err(
                         |e| {
-                            AppError::Io(format!(
-                                "Échec de modification des permissions de '{}': {e}",
-                                child.display()
-                            ))
+                            AppError::Io(
+                                format!(
+                                    "Échec de modification des permissions de '{}': {e}",
+                                    child.display()
+                                )
+                                .into(),
+                            )
                         },
                     )?;
                 }
@@ -526,10 +543,7 @@ pub fn set_local_permissions(
         if resolved_uid.is_some() || resolved_gid.is_some() {
             std::os::unix::fs::chown(p, resolved_uid, resolved_gid).map_err(|e| {
                 if e.kind() == std::io::ErrorKind::PermissionDenied {
-                    AppError::PermissionDenied(format!(
-                        "Permission refusée pour changer le propriétaire de '{}' (privilèges administrateur / sudo requis)",
-                        p.display()
-                    ))
+                    AppError::PermissionDenied(coded("permissions.chown_denied", format!("Permission refusée pour changer le propriétaire de '{}' (privilèges administrateur / sudo requis)", p.display())).with("path", p.display()))
                 } else {
                     AppError::from(e)
                 }

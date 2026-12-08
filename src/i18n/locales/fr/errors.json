@@ -1,0 +1,77 @@
+{
+  "ssh": {
+    "host_key_changed": "Alerte de sécurité : la clé d'hôte SSH de {{target}} ({{addr}}) a changé (ligne {{line}} de ~/.ssh/known_hosts). Connexion bloquée. Si le serveur a été réinstallé, supprimez l'ancienne clé avec : ssh-keygen -R {{host}}",
+    "host_key_check_failed": "Échec de la vérification de la clé d'hôte SSH ({{target}}) : {{detail}}",
+    "host_key_rejected": "Connexion annulée : l'empreinte de la clé d'hôte de {{target}} a été refusée.",
+    "handshake_failed": "Échec de la connexion SSH vers {{target}} ({{addr}}) : {{detail}}",
+    "handshake_timeout": "Délai dépassé (15 s) lors de la négociation SSH avec {{target}} ({{addr}}).",
+    "known_hosts_write_failed": "Impossible d'enregistrer la clé d'hôte de {{target}} dans ~/.ssh/known_hosts : {{detail}}",
+    "bastion_tunnel_refused": "Le bastion a refusé d'ouvrir le tunnel vers {{target}} : {{detail}}",
+    "bastion_tunnel_timeout": "Délai dépassé (15 s) lors de l'ouverture du tunnel bastion vers {{target}}.",
+    "channel_open_failed": "Impossible d'ouvrir le canal SSH : {{detail}}"
+  },
+  "auth": {
+    "agent_public_key_unreadable": "Impossible de lire la clé publique {{path}} pour cibler l'identité de l'agent SSH.",
+    "agent_unavailable": "Aucun agent SSH joignable ({{target}}).",
+    "agent_empty": "L'agent SSH ne contient aucune clé ({{target}}).",
+    "agent_no_matching_key": "Aucun agent SSH ne détient la clé demandée ({{target}}).",
+    "agent_signing_failed": "L'agent SSH n'a pas signé la demande ({{target}}).",
+    "agent_keys_rejected": "Le serveur ({{target}}) a refusé les clés de l'agent SSH.",
+    "key_load_failed": "Clé SSH introuvable ou illisible ({{path}}) : vérifiez le chemin, les permissions ou la passphrase. Détail : {{detail}}",
+    "key_rejected": "Authentification refusée : le serveur ({{target}}) a rejeté la clé SSH.",
+    "password_rejected": "Authentification refusée : nom d'utilisateur ou mot de passe incorrect sur {{target}}.",
+    "failed": "Erreur lors de l'authentification sur {{target}} : {{detail}}",
+    "no_credentials": "Authentification manquante : indiquez un mot de passe ou une clé SSH valide pour {{target}}."
+  },
+  "net": {
+    "connect_failed": "Hôte injoignable ({{addr}}) : vérifiez l'adresse, le port et l'état du serveur. Détail : {{detail}}",
+    "connect_timeout": "Délai dépassé (15 s) lors de la connexion réseau vers {{addr}}."
+  },
+  "proxy": {
+    "connect_timeout": "Délai dépassé (15 s) lors de la connexion au proxy {{addr}}."
+  },
+  "config": {
+    "bastion_host_required": "L'adresse de l'hôte bastion est requise."
+  },
+  "sftp": {
+    "sudo_exec_refused": "Le serveur SSH a refusé de lancer sftp-server avec sudo : {{detail}}",
+    "sudo_init_failed": "Échec de l'initialisation SFTP sous sudo (vérifiez vos droits sudo / NOPASSWD) : {{detail}}",
+    "subsystem_refused": "Le serveur a refusé le sous-système SFTP (vérifiez la ligne « Subsystem sftp » de sshd_config) : {{detail}}",
+    "init_failed": "Échec de l'initialisation du protocole SFTP : {{detail}}",
+    "permission_denied": "Permission refusée : « {{path}} ».",
+    "operation_failed": "Échec de l'opération sur « {{path}} » : {{detail}}"
+  },
+  "fs": {
+    "permission_denied": "Permission refusée : impossible d'accéder à « {{path}} »."
+  },
+  "permissions": {
+    "chown_denied": "Permission refusée pour changer le propriétaire de « {{path}} » (droits administrateur / sudo requis)."
+  },
+  "local_edit": {
+    "elevated_session": "L'édition locale est désactivée sur une session élevée (sudo)."
+  },
+  "session": {
+    "not_connected": "Aucune connexion active. Connectez-vous d'abord à un profil.",
+    "reconnect_timeout": "Reconnexion impossible : le serveur ne répond pas.",
+    "reconnect_cancelled": "Reconnexion annulée : le profil a été déconnecté entre-temps."
+  },
+  "connection": {
+    "cancelled": "Connexion annulée : le profil a été déconnecté pendant l'établissement.",
+    "test_timeout": "Délai dépassé (90 s) : aucune réponse du serveur SSH, ou validation annulée."
+  },
+  "transfer": {
+    "cancelled": "Transfert annulé par l'utilisateur."
+  },
+  "keyring": {
+    "unavailable": "Impossible d'accéder au trousseau de clés du système : {{detail}}"
+  },
+  "s3": {
+    "endpoint_invalid": "Endpoint S3 invalide ({{endpoint}}) : {{detail}}",
+    "endpoint_scheme": "Le protocole de l'endpoint S3 doit être http ou https.",
+    "endpoint_no_host": "L'endpoint S3 n'a pas d'hôte.",
+    "endpoint_metadata_host": "L'endpoint S3 cible un service de métadonnées d'instance ({{host}}) : refusé.",
+    "bucket_required": "Indiquez un bucket, ou activez l'option « Tous les buckets ».",
+    "bucket_access_failed": "Impossible d'accéder au bucket « {{bucket}} » : {{detail}}",
+    "list_buckets_failed": "Impossible de lister les buckets (droit s3:ListAllMyBuckets requis) : {{detail}}"
+  }
+}

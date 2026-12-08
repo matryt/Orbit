@@ -24,16 +24,10 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
     // Écriture atomique via un fichier temporaire pour éviter toute troncature observable par les lectures concurrentes
     let tmp_path = path.with_extension("tmp");
     fs::write(&tmp_path, content).map_err(|e| {
-        AppError::Io(format!(
-            "Erreur d'écriture dans {}: {e}",
-            tmp_path.display()
-        ))
+        AppError::Io(format!("Erreur d'écriture dans {}: {e}", tmp_path.display()).into())
     })?;
     fs::rename(&tmp_path, path).map_err(|e| {
-        AppError::Io(format!(
-            "Erreur de renommage atomique vers {}: {e}",
-            path.display()
-        ))
+        AppError::Io(format!("Erreur de renommage atomique vers {}: {e}", path.display()).into())
     })
 }
 
@@ -44,35 +38,32 @@ fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(
     if !path.exists() {
         return Ok(T::default());
     }
-    let content = fs::read_to_string(path)
-        .map_err(|e| AppError::Io(format!("Erreur de lecture de {}: {e}", path.display())))?;
+    let content = fs::read_to_string(path).map_err(|e| {
+        AppError::Io(format!("Erreur de lecture de {}: {e}", path.display()).into())
+    })?;
     if content.trim().is_empty() {
         return Ok(T::default());
     }
     serde_json::from_str(&content).map_err(|e| {
-        AppError::Io(format!(
-            "Erreur de désérialisation de {}: {e}",
-            path.display()
-        ))
+        AppError::Io(format!("Erreur de désérialisation de {}: {e}", path.display()).into())
     })
 }
 
 fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), AppError> {
     let json = serde_json::to_string_pretty(value)
-        .map_err(|e| AppError::Io(format!("Erreur de sérialisation JSON: {e}")))?;
+        .map_err(|e| AppError::Io(format!("Erreur de sérialisation JSON: {e}").into()))?;
     write_atomic(path, &json)
 }
 
 impl ConfigService {
     fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, AppError> {
-        let config_dir = app
-            .path()
-            .app_config_dir()
-            .map_err(|e| AppError::Io(format!("Impossible d'accéder au dossier de config: {e}")))?;
+        let config_dir = app.path().app_config_dir().map_err(|e| {
+            AppError::Io(format!("Impossible d'accéder au dossier de config: {e}").into())
+        })?;
 
         if !config_dir.exists() {
             fs::create_dir_all(&config_dir).map_err(|e| {
-                AppError::Io(format!("Impossible de créer le dossier de config: {e}"))
+                AppError::Io(format!("Impossible de créer le dossier de config: {e}").into())
             })?;
         }
 
@@ -127,7 +118,7 @@ impl ConfigService {
         Self::load_shared_sources_config(app).map_err(|e| {
             AppError::Config(format!(
                 "shared_sources.json est illisible, corrigez-le ou supprimez-le avant de modifier les sources ({e})"
-            ))
+            ).into())
         })?;
         let mut cleaned: Vec<String> = Vec::new();
         for s in sources {
@@ -222,7 +213,7 @@ impl ConfigService {
                     .as_deref()
                     .map(|s| format!(" ({s})"))
                     .unwrap_or_default()
-            ))),
+            ).into())),
             other => Ok(other.cloned()),
         }
     }
@@ -265,7 +256,7 @@ impl ConfigService {
             if let Some(msg) =
                 shared_config::stale_shared_save_error(&profile, &overrides, &sources)
             {
-                return Err(AppError::Config(msg));
+                return Err(AppError::Config(msg.into()));
             }
         }
 
@@ -354,7 +345,9 @@ impl ConfigService {
         let sources = Self::read_shared_sources(app)?;
         let shared = shared_config::shared_base_profiles(&sources, &read_env);
         if shared.iter().any(|p| p.id == profile_id) {
-            return Err(AppError::Config(SHARED_PROFILE_DELETE_ERROR.to_string()));
+            return Err(AppError::Config(
+                SHARED_PROFILE_DELETE_ERROR.to_string().into(),
+            ));
         }
 
         let mut overrides = Self::load_overrides(app)?;
