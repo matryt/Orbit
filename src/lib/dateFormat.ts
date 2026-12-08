@@ -5,8 +5,14 @@
  * anything older, or in the future (clock skew), shows the full date so it can never be
  * mistaken for "today". Empty or unparsable values (S3 virtual folders, servers that omit
  * mtime) render as a placeholder.
+ *
+ * `locale` is the active UI language; omitted, the system locale is used.
  */
-export function formatDate(isoString: string | null | undefined, now: Date = new Date()): string {
+export function formatDate(
+  isoString: string | null | undefined,
+  now: Date = new Date(),
+  locale?: string
+): string {
   if (!isoString) return '--';
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return '--';
@@ -18,15 +24,18 @@ export function formatDate(isoString: string | null | undefined, now: Date = new
     date.getDate() === now.getDate();
 
   if (isToday) {
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString(locale ?? [], { hour: '2-digit', minute: '2-digit' });
   }
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  return date.toLocaleDateString(locale ?? [], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 /** Full local date and time, for tooltips. */
-export function formatDateTimeFull(isoString: string | null | undefined): string | undefined {
+export function formatDateTimeFull(
+  isoString: string | null | undefined,
+  locale?: string
+): string | undefined {
   if (!isoString) return undefined;
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return undefined;
-  return date.toLocaleString();
+  return date.toLocaleString(locale ?? []);
 }

@@ -11,6 +11,15 @@ import {
   resolveTheme,
   saveThemePreference,
 } from '../lib/theme';
+import {
+  LanguagePreference,
+  SupportedLanguage,
+  getSystemLocales,
+  loadLanguagePreference,
+  resolveLanguage,
+  saveLanguagePreference,
+} from '../i18n/language';
+import { changeLanguage } from '../i18n';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
 import { ORPHAN_PROFILE_MESSAGE, editInvalidatesSession, sessionsToDrop } from '../lib/profileSharing';
 import { normalizeFolderName } from '../lib/profileFolders';
@@ -190,6 +199,12 @@ interface OrbitState {
   resolvedTheme: ResolvedTheme;
   setTheme: (theme: ThemePreference) => void;
   syncSystemTheme: () => void;
+
+  // UI language
+  language: LanguagePreference;
+  resolvedLanguage: SupportedLanguage;
+  setLanguage: (language: LanguagePreference) => void;
+  syncSystemLanguage: () => void;
 
   // Quick Look modal
   quickLookFile: FileEntry | null;
@@ -573,6 +588,7 @@ async function copyEntriesInto(
 }
 
 const initialThemePreference = loadThemePreference();
+const initialLanguagePreference = loadLanguagePreference();
 
 function syncNativeWindowTheme(theme: ThemePreference): void {
   if (!isTauri()) return;
@@ -598,6 +614,21 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     syncNativeWindowTheme(preference);
     if (resolved !== get().resolvedTheme) {
       set({ resolvedTheme: resolved });
+    }
+  },
+  language: initialLanguagePreference,
+  resolvedLanguage: resolveLanguage(initialLanguagePreference, getSystemLocales()),
+  setLanguage: (language) => {
+    saveLanguagePreference(language);
+    const resolved = resolveLanguage(language, getSystemLocales());
+    changeLanguage(resolved);
+    set({ language, resolvedLanguage: resolved });
+  },
+  syncSystemLanguage: () => {
+    const resolved = resolveLanguage(get().language, getSystemLocales());
+    if (resolved !== get().resolvedLanguage) {
+      changeLanguage(resolved);
+      set({ resolvedLanguage: resolved });
     }
   },
   profiles: [],
