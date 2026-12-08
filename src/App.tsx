@@ -53,6 +53,8 @@ export function App() {
 
   // Follow OS language changes while the preference is 'system'
   useEffect(() => {
+    // Catch an OS language change that happened before this listener was registered.
+    syncSystemLanguage();
     if (typeof window === 'undefined') return;
     const onChange = () => syncSystemLanguage();
     window.addEventListener('languagechange', onChange);

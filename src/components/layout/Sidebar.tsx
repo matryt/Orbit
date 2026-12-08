@@ -95,6 +95,7 @@ export const Sidebar: React.FC = () => {
   const [menuOpenProfileId, setMenuOpenProfileId] = useState<string | null>(null);
   const [profileToDelete, setProfileToDelete] = useState<ConnectionProfile | null>(null);
   const menuContainerRef = useRef<HTMLDivElement>(null);
+  const languageMenuRef = useRef<HTMLDivElement>(null);
   const optionsButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const triggerButtonRef = useRef<HTMLElement | null>(null);
   const newConnectionButtonRef = useRef<HTMLButtonElement>(null);
@@ -258,6 +259,11 @@ export const Sidebar: React.FC = () => {
         setMenuOpenProfileId(null);
         setMenuOpenFolder(null);
         setMoveMenuProfileId(null);
+      }
+      // Document-level listener: a `fixed` backdrop would be confined to the sidebar,
+      // whose backdrop-filter makes it the containing block of fixed descendants.
+      if (languageMenuRef.current && !languageMenuRef.current.contains(e.target as Node)) {
+        setLanguageMenuOpen(false);
       }
     };
 
@@ -795,7 +801,7 @@ export const Sidebar: React.FC = () => {
 
           <div className="flex items-center gap-1">
           {/* Not `relative`: the menu anchors to the footer row so it stays inside the sidebar. */}
-          <div>
+          <div ref={languageMenuRef}>
             <button
               type="button"
               onClick={() => setLanguageMenuOpen((open) => !open)}
@@ -809,9 +815,6 @@ export const Sidebar: React.FC = () => {
               <span className="text-[10px] font-semibold uppercase leading-none">{resolvedLanguage}</span>
             </button>
             {isLanguageMenuOpen && (
-              <>
-                {/* Invisible backdrop closing the menu on outside click */}
-                <div className="fixed inset-0 z-10" onClick={() => setLanguageMenuOpen(false)} />
                 <div
                   role="menu"
                   aria-label={t('language.groupLabel')}
@@ -839,7 +842,6 @@ export const Sidebar: React.FC = () => {
                     );
                   })}
                 </div>
-              </>
             )}
           </div>
 
