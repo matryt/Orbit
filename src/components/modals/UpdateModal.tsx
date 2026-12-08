@@ -54,6 +54,7 @@ const isWindows = () => {
 };
 
 export const UpdateModal: React.FC = () => {
+  const locale = useOrbitStore((s) => s.resolvedLanguage);
   const {
     isUpdateModalOpen,
     setUpdateModalOpen,
@@ -189,7 +190,7 @@ export const UpdateModal: React.FC = () => {
   const formatDate = (isoString?: string | null) => {
     if (!isoString) return '';
     try {
-      return new Date(isoString).toLocaleDateString('fr-FR', {
+      return new Date(isoString).toLocaleDateString(locale, {
         year: 'numeric',
         month: 'long',
         day: 'numeric',
@@ -353,7 +354,7 @@ export const UpdateModal: React.FC = () => {
                     <BellOff className="w-3.5 h-3.5" />
                     {updateSnooze.until === 'never'
                       ? 'Rappels désactivés pour cette version.'
-                      : `Rappels désactivés jusqu'au ${new Date(updateSnooze.until).toLocaleString('fr-FR', {
+                      : `Rappels désactivés jusqu'au ${new Date(updateSnooze.until).toLocaleString(locale, {
                           dateStyle: 'short',
                           timeStyle: 'short',
                         })}.`}

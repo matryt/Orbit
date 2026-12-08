@@ -38,6 +38,7 @@ export function App() {
     applyLocalEditClosed,
     confirmCloseLocalEdits,
     syncSystemTheme,
+    syncSystemLanguage,
   } = useOrbitStore();
 
   // Keep resolved theme & native window appearance synced with OS preference changes
@@ -49,6 +50,16 @@ export function App() {
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
   }, [syncSystemTheme]);
+
+  // Follow OS language changes while the preference is 'system'
+  useEffect(() => {
+    // Catch an OS language change that happened before this listener was registered.
+    syncSystemLanguage();
+    if (typeof window === 'undefined') return;
+    const onChange = () => syncSystemLanguage();
+    window.addEventListener('languagechange', onChange);
+    return () => window.removeEventListener('languagechange', onChange);
+  }, [syncSystemLanguage]);
 
   // Local edit sessions: initial state, then backend events.
   useEffect(() => {

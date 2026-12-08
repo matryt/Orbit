@@ -119,6 +119,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     pasteClipboard,
     duplicateItems,
   } = useOrbitStore();
+  const locale = useOrbitStore((s) => s.resolvedLanguage);
 
   const pane = isLocal ? 'local' : 'remote';
   // `clipboard` is read so the menu re-renders when it changes.
@@ -1207,9 +1208,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 {/* Modified date */}
                 <div
                   className="col-span-2 text-right text-[11px] text-fg-muted"
-                  title={formatDateTimeFull(file.modified_at)}
+                  title={formatDateTimeFull(file.modified_at, locale)}
                 >
-                  {formatDate(file.modified_at)}
+                  {formatDate(file.modified_at, undefined, locale)}
                 </div>
 
                 {/* Permissions / Attr */}

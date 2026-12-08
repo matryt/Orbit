@@ -1,0 +1,17 @@
+{
+  "theme": {
+    "groupLabel": "Interface theme",
+    "light": "Light theme",
+    "dark": "Dark theme",
+    "system": "System theme"
+  },
+  "language": {
+    "groupLabel": "Interface language",
+    "system": "System language",
+    "fr": "Français",
+    "en": "English"
+  },
+  "updates": {
+    "check": "Check for updates"
+  }
+}
