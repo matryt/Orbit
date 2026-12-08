@@ -419,6 +419,12 @@ export const storageApi = {
     await invoke('transfer_cancel', { transferId });
   },
 
+  /** Drops what a failed transfer kept to be resumed (partial file, remote temporary file). */
+  async discardTransfer(transferId: string): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('transfer_discard', { transferId });
+  },
+
   async walkRemote(profileId: string | undefined, path: string): Promise<WalkEntry[]> {
     if (!isTauri()) return [];
     return await invoke<WalkEntry[]>('storage_walk', { profileId: profileId || null, path });

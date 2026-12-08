@@ -135,6 +135,8 @@ export interface TransferItem {
    * side still has to stop and clean up, so the destination stays reserved until then.
    */
   inFlight?: boolean;
+  /** True while the backend waits for the connection to come back before retrying. */
+  reconnecting?: boolean;
   /** Folder transfer this file belongs to, if any. */
   groupId?: string;
   error?: string;

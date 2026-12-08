@@ -25,13 +25,31 @@ use crate::sftp::host_key::{
     is_key_revoked, replace_known_hosts_entry_atomic, validate_ssh_host, validate_ssh_username,
 };
 use crate::transfer::{
-    TransferHandle, create_partial_download_file, finalize_partial_download, partial_download_path,
+    LocalFileStamp, ResumePoint, TransferHandle, download_resume_offset, finalize_partial_download,
+    open_download_target, partial_download_path,
 };
 
 /// Verrou global pour sérialiser les opérations de vérification et d'enregistrement dans ~/.ssh/known_hosts
 /// afin d'éviter les conditions de concurrence (race conditions) entre connexions concurrentes.
 /// Chunk size used for SFTP reads/writes during transfers.
 const TRANSFER_CHUNK_SIZE: usize = 64 * 1024;
+
+/// How far back an interrupted upload restarts from the size of its remote temporary file.
+/// SFTP writes are pipelined (up to 16 requests of at most 256 KiB in flight), so the bytes
+/// just below the reported size may not all have been written: re-sending this margin
+/// guarantees the resumed file has no hole.
+const UPLOAD_RESUME_MARGIN: u64 = 8 * 1024 * 1024;
+
+/// Time allowed for the round trip that checks an SFTP session is still answering.
+const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Offset an interrupted upload resumes from, given the size of its remote temporary file
+/// and the number of bytes the previous attempt handed to the SFTP layer.
+fn upload_resume_offset(remote_tmp_size: u64, sent: u64) -> u64 {
+    remote_tmp_size
+        .min(sent)
+        .saturating_sub(UPLOAD_RESUME_MARGIN)
+}
 
 /// Credentials and method selection for one SSH authentication (target or bastion).
 pub(crate) struct AuthRequest<'a> {
@@ -330,6 +348,15 @@ pub struct UserGroupMaps {
     pub current_uid: Option<u32>,
     pub current_gid: Option<u32>,
     pub is_complete: bool,
+}
+
+/// Remote temporary file reopened to resume an upload: its path, its handle positioned at the
+/// resume offset, and that offset.
+type ResumedUpload = (String, russh_sftp::client::fs::File, u64);
+
+/// Whether an SFTP error says the file does not exist.
+fn is_no_such_file(err: &impl std::fmt::Display) -> bool {
+    err.to_string().to_lowercase().contains("no such file")
 }
 
 pub struct SftpProvider {
@@ -1726,6 +1753,91 @@ impl SftpProvider {
         }
     }
 
+    /// Reopens the remote temporary file left by an interrupted upload.
+    ///
+    /// Returns the temporary path, its handle positioned at the resume offset and that offset,
+    /// or `None` when the point cannot be used (other paths, local file modified, temporary
+    /// file gone): the upload then starts over. An error means the server could not be
+    /// reached; the point is then kept on the handle for the next attempt.
+    async fn resume_upload(
+        &self,
+        point: ResumePoint,
+        local_path: &std::path::Path,
+        remote_path: &str,
+        source: &LocalFileStamp,
+        transfer: &mut TransferHandle,
+    ) -> Result<Option<ResumedUpload>, AppError> {
+        let ResumePoint::SftpUpload {
+            local_path: lp,
+            remote_path: rp,
+            tmp_path,
+            offset: sent,
+            source: src,
+        } = &point
+        else {
+            return Ok(None);
+        };
+        if lp.as_path() != local_path || rp != remote_path || !src.matches(source) {
+            let _ = self.session.remove_file(tmp_path).await;
+            return Ok(None);
+        }
+
+        let tmp_meta = match self.session.metadata(tmp_path.as_str()).await {
+            Ok(meta) if meta.is_regular() => meta,
+            Ok(_) => return Ok(None),
+            Err(e) if is_no_such_file(&e) => return Ok(None),
+            Err(e) => {
+                let err = AppError::Sftp(format!("Cannot stat temporary file {tmp_path}: {e}"));
+                transfer.save_resume_point(point);
+                return Err(err);
+            }
+        };
+        let offset = upload_resume_offset(tmp_meta.size.unwrap_or(0), *sent);
+
+        let opened = self
+            .session
+            .open_with_flags(tmp_path.as_str(), russh_sftp::protocol::OpenFlags::WRITE)
+            .await;
+        let mut remote_file = match opened {
+            Ok(file) => file,
+            Err(e) if is_no_such_file(&e) => return Ok(None),
+            Err(e) => {
+                let tmp_path = tmp_path.clone();
+                let cause = format!("Cannot reopen temporary file {tmp_path}: {e}");
+                return self
+                    .reject_resume_tmp(point, &tmp_path, transfer, cause)
+                    .await;
+            }
+        };
+        if let Err(e) = remote_file.seek(std::io::SeekFrom::Start(offset)).await {
+            drop(remote_file);
+            let tmp_path = tmp_path.clone();
+            let cause = format!("Cannot seek temporary file {tmp_path}: {e}");
+            return self
+                .reject_resume_tmp(point, &tmp_path, transfer, cause)
+                .await;
+        }
+        Ok(Some((tmp_path.clone(), remote_file, offset)))
+    }
+
+    /// Handles a temporary file that could not be reopened for resuming. While the server
+    /// still answers, the file is unusable: it is deleted and the upload starts over. When the
+    /// connection is lost, the point is kept on the handle for the next attempt.
+    async fn reject_resume_tmp(
+        &self,
+        point: ResumePoint,
+        tmp_path: &str,
+        transfer: &mut TransferHandle,
+        cause: String,
+    ) -> Result<Option<ResumedUpload>, AppError> {
+        if self.health_check().await {
+            let _ = self.session.remove_file(tmp_path).await;
+            return Ok(None);
+        }
+        transfer.save_resume_point(point);
+        Err(AppError::Sftp(cause))
+    }
+
     async fn stream_upload(
         &self,
         local_file: &mut tokio::fs::File,
@@ -2331,30 +2443,51 @@ impl StorageProvider for SftpProvider {
             ))
         })?;
 
-        let total_bytes = local_file
+        let local_meta = local_file
             .metadata()
             .await
-            .map_err(|e| AppError::Io(format!("Cannot get local file size: {e}")))?
-            .len();
+            .map_err(|e| AppError::Io(format!("Cannot get local file size: {e}")))?;
+        let total_bytes = local_meta.len();
+        let source = LocalFileStamp::of(&local_meta);
 
-        transfer.start(total_bytes);
+        // Carry on in the temporary file of an interrupted attempt when possible.
+        let resumed = match transfer.take_resume_from() {
+            Some(point) => {
+                self.resume_upload(point, &local_path, &remote_path, &source, transfer)
+                    .await?
+            }
+            None => None,
+        };
 
         // Check pre-existing destination metadata to preserve permissions upon atomic replace
         let existing_dest_meta = self.session.metadata(&remote_path).await.ok();
 
-        let tmp_path = Self::tmp_upload_path(&remote_path, transfer.id());
+        let (tmp_path, open_res, offset) = match resumed {
+            Some((tmp_path, remote_file, offset)) => (tmp_path, Ok(remote_file), offset),
+            None => {
+                let tmp_path = Self::tmp_upload_path(&remote_path, transfer.id());
+                // Attempt atomic upload via an unpredictable temporary file with exclusive open
+                // (CREATE | EXCLUDE) to prevent symlink and pre-creation attacks.
+                let open_res = self
+                    .session
+                    .open_with_flags(
+                        &tmp_path,
+                        russh_sftp::protocol::OpenFlags::CREATE
+                            | russh_sftp::protocol::OpenFlags::EXCLUDE
+                            | russh_sftp::protocol::OpenFlags::WRITE,
+                    )
+                    .await;
+                (tmp_path, open_res, 0)
+            }
+        };
 
-        // Attempt atomic upload via an unpredictable temporary file with exclusive open (CREATE | EXCLUDE)
-        // to prevent symlink and pre-creation attacks.
-        let open_res = self
-            .session
-            .open_with_flags(
-                &tmp_path,
-                russh_sftp::protocol::OpenFlags::CREATE
-                    | russh_sftp::protocol::OpenFlags::EXCLUDE
-                    | russh_sftp::protocol::OpenFlags::WRITE,
-            )
-            .await;
+        if offset > 0 {
+            local_file
+                .seek(std::io::SeekFrom::Start(offset))
+                .await
+                .map_err(|e| AppError::Io(format!("Cannot seek local file: {e}")))?;
+        }
+        transfer.start_at(total_bytes, offset);
 
         match open_res {
             Ok(remote_file) => {
@@ -2363,9 +2496,20 @@ impl StorageProvider for SftpProvider {
                     .await;
 
                 if let Err(err) = copy_result {
-                    // Transfer interrupted or failed: delete temporary file.
-                    // The original target file is completely untouched and intact.
-                    let _ = self.session.remove_file(&tmp_path).await;
+                    // The original target file is untouched. After a cancellation the temporary
+                    // file is deleted; after a failure it is kept so a retry can resume it.
+                    let sent = transfer.bytes_transferred();
+                    if matches!(err, AppError::Cancelled(_)) || sent == 0 {
+                        let _ = self.session.remove_file(&tmp_path).await;
+                    } else {
+                        transfer.save_resume_point(ResumePoint::SftpUpload {
+                            local_path,
+                            remote_path,
+                            tmp_path,
+                            offset: sent,
+                            source,
+                        });
+                    }
                     return Err(err);
                 }
 
@@ -2462,29 +2606,70 @@ impl StorageProvider for SftpProvider {
         validate_path_safety(&remote_path)?;
         validate_local_path_safety(&local_path)?;
 
-        let mut remote_file = transfer
+        let resume = transfer.take_resume_from();
+
+        let mut remote_file = match transfer
             .guard(async {
                 self.session.open(&remote_path).await.map_err(|e| {
                     AppError::Sftp(format!("Cannot open remote file {remote_path}: {e}"))
                 })
             })
-            .await?;
+            .await
+        {
+            Ok(file) => file,
+            Err(err) => {
+                // Keep the previous attempt's data for the next retry.
+                if let Some(point) = resume {
+                    transfer.save_resume_point(point);
+                }
+                return Err(err);
+            }
+        };
 
-        let meta = transfer
+        let meta = match transfer
             .guard(async {
                 remote_file
                     .metadata()
                     .await
                     .map_err(|e| AppError::Sftp(format!("Cannot get remote file metadata: {e}")))
             })
-            .await?;
+            .await
+        {
+            Ok(meta) => meta,
+            Err(err) => {
+                if let Some(point) = resume {
+                    transfer.save_resume_point(point);
+                }
+                return Err(err);
+            }
+        };
         let total_bytes = meta.size.unwrap_or(0);
+        let remote_version = meta.mtime.map(|t| t.to_string());
 
         let partial_path = partial_download_path(&local_path, transfer.id());
-        let mut local_file = create_partial_download_file(&partial_path).await?;
+        let resume_offset = download_resume_offset(
+            resume,
+            &remote_path,
+            &local_path,
+            total_bytes,
+            remote_version.as_deref(),
+        )
+        .await;
+        let (mut local_file, mut offset) =
+            open_download_target(&partial_path, resume_offset).await?;
+        if offset > 0
+            && remote_file
+                .seek(std::io::SeekFrom::Start(offset))
+                .await
+                .is_err()
+        {
+            drop(local_file);
+            (local_file, offset) = open_download_target(&partial_path, None).await?;
+        }
 
-        transfer.start(total_bytes);
+        transfer.start_at(total_bytes, offset);
 
+        let mut written = offset;
         let copy_result: Result<(), AppError> = async {
             let mut buffer = vec![0u8; TRANSFER_CHUNK_SIZE];
             loop {
@@ -2506,6 +2691,7 @@ impl StorageProvider for SftpProvider {
                     .write_all(&buffer[..n])
                     .await
                     .map_err(|e| AppError::Io(format!("Error writing to local file: {e}")))?;
+                written += n as u64;
 
                 transfer.advance(n as u64);
             }
@@ -2517,11 +2703,26 @@ impl StorageProvider for SftpProvider {
         }
         .await;
 
-        drop(local_file);
         if let Err(err) = copy_result {
-            let _ = tokio::fs::remove_file(&partial_path).await;
+            let kept = !matches!(err, AppError::Cancelled(_))
+                && written > 0
+                && local_file.flush().await.is_ok();
+            drop(local_file);
+            if kept {
+                transfer.save_resume_point(ResumePoint::Download {
+                    remote_path,
+                    local_path,
+                    partial_path,
+                    offset: written,
+                    remote_size: total_bytes,
+                    remote_version,
+                });
+            } else {
+                let _ = tokio::fs::remove_file(&partial_path).await;
+            }
             return Err(err);
         }
+        drop(local_file);
         finalize_partial_download(&partial_path, &local_path).await?;
 
         transfer.complete();
@@ -2673,6 +2874,39 @@ impl StorageProvider for SftpProvider {
 
     fn is_elevated(&self) -> bool {
         self.is_elevated
+    }
+
+    fn is_connected(&self) -> bool {
+        !self._handle.is_closed()
+            && self
+                ._bastion_handle
+                .as_ref()
+                .is_none_or(|bastion| !bastion.is_closed())
+    }
+
+    async fn health_check(&self) -> bool {
+        self.is_connected()
+            && matches!(
+                tokio::time::timeout(HEALTH_CHECK_TIMEOUT, self.session.canonicalize(".")).await,
+                Ok(Ok(_))
+            )
+    }
+
+    async fn discard_resume_point(&self, point: ResumePoint) -> bool {
+        match point {
+            ResumePoint::SftpUpload { tmp_path, .. } => {
+                match self.session.remove_file(tmp_path).await {
+                    Ok(()) => true,
+                    // Already gone, or refused by a server that still answers: nothing a later
+                    // attempt could do better.
+                    Err(e) => is_no_such_file(&e) || self.health_check().await,
+                }
+            }
+            other => {
+                crate::provider::discard_local_partial(&other).await;
+                true
+            }
+        }
     }
 
     fn sudo_capability(&self) -> SudoCapability {
@@ -3116,6 +3350,16 @@ docker:x:999:ubuntu,mathieu
             assert!(flag.load(Ordering::SeqCst));
         }
         assert!(!flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn upload_resume_offset_rewinds_by_margin() {
+        const MIB: u64 = 1024 * 1024;
+        // Never past what was sent, nor past what the server holds.
+        assert_eq!(upload_resume_offset(100 * MIB, 50 * MIB), 42 * MIB);
+        assert_eq!(upload_resume_offset(30 * MIB, 50 * MIB), 22 * MIB);
+        // Small files restart from zero.
+        assert_eq!(upload_resume_offset(3 * MIB, 3 * MIB), 0);
     }
 
     #[test]

@@ -21,7 +21,6 @@ use std::sync::Arc;
 
 use session::SessionManager;
 use sftp::host_key::HostKeyPromptManager;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -120,12 +119,15 @@ pub fn run() {
             commands::local_edit_list,
             commands::local_edit_resolve,
             commands::local_edit_close,
+            commands::transfer_discard,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 local_edit::purge_root(app);
+                app.state::<transfer::TransferManager>()
+                    .purge_local_partials_blocking();
             }
         });
 }

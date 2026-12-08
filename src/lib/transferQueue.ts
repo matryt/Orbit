@@ -74,13 +74,29 @@ export function applyProgress<T extends TransferItem>(
   p: { bytes_transferred: number; total_bytes: number; speed_bps: number; status: string }
 ): T {
   if (isFinishedStatus(tx.status)) return tx;
+  const reconnecting = p.status === 'reconnecting';
   return {
     ...tx,
-    bytesTransferred: p.bytes_transferred,
-    totalBytes: p.total_bytes,
-    speedBps: tx.status === 'paused' || p.status === 'paused' ? 0 : p.speed_bps,
+    // A reconnection notice carries no byte count of its own: keep the last known progress.
+    bytesTransferred: reconnecting ? tx.bytesTransferred : p.bytes_transferred,
+    totalBytes: reconnecting ? tx.totalBytes : p.total_bytes,
+    speedBps: tx.status === 'paused' || p.status === 'paused' || reconnecting ? 0 : p.speed_bps,
     status: p.status === 'completed' ? 'completed' : tx.status,
+    reconnecting,
   };
+}
+
+/** A failed transfer can be retried once its backend call has returned. */
+export function canRetry(tx: Pick<TransferItem, 'status' | 'inFlight'>): boolean {
+  return tx.status === 'failed' && !tx.inFlight;
+}
+
+/**
+ * Puts a failed transfer back in the queue. It keeps its id: the backend resumes it from
+ * the data the failed attempt left behind instead of starting over.
+ */
+export function prepareRetry<T extends TransferItem>(tx: T): T {
+  return { ...tx, status: 'queued', error: undefined, speedBps: 0, reconnecting: false };
 }
 
 let transferCounter = 0;

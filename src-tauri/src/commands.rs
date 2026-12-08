@@ -13,10 +13,10 @@ use crate::models::{
 };
 use crate::provider::StorageProvider;
 use crate::s3::client::S3Provider;
-use crate::session::SessionManager;
+use crate::session::{Reconnector, SessionManager};
 use crate::sftp::client::SftpProvider;
 use crate::sftp::host_key::{HostKeyPromptManager, TauriHostKeyPromptHandler};
-use crate::transfer::{TransferHandle, TransferManager};
+use crate::transfer::{ResumePoint, TransferHandle, TransferManager};
 use crate::walk::{LocalWalkResult, WalkEntry};
 
 #[tauri::command]
@@ -216,6 +216,28 @@ pub async fn test_sftp_connection(
     }
 }
 
+/// Rebuilds an SFTP session with the settings it was first opened with. Credentials are
+/// resolved again from the keyring on each attempt; only secrets the user typed without
+/// saving them are kept in `config`.
+fn sftp_reconnector(
+    app: tauri::AppHandle,
+    host_key_mgr: Arc<HostKeyPromptManager>,
+    config: SftpConnectConfig,
+) -> Reconnector {
+    Arc::new(move || {
+        let app = app.clone();
+        let host_key_mgr = Arc::clone(&host_key_mgr);
+        let mut config = config.clone();
+        Box::pin(async move {
+            let prompt_handler: Arc<dyn crate::sftp::host_key::HostKeyPromptHandler + Send + Sync> =
+                Arc::new(TauriHostKeyPromptHandler::new(app.clone(), host_key_mgr));
+            resolve_sftp_credentials(&app, &mut config).await?;
+            let provider = SftpProvider::connect_with_prompt(config, Some(prompt_handler)).await?;
+            Ok(Arc::new(provider) as Arc<dyn StorageProvider>)
+        })
+    })
+}
+
 #[tauri::command]
 pub async fn connect_sftp(
     app: tauri::AppHandle,
@@ -226,6 +248,7 @@ pub async fn connect_sftp(
     let profile_id = config.profile_id.clone();
     // Démarre le suivi et le canal d'annulation AVANT toute opération (y compris le trousseau)
     let (generation, mut cancel_rx) = state.start_connecting(&profile_id).await;
+    let reconnector = sftp_reconnector(app.clone(), Arc::clone(&host_key_mgr), config.clone());
 
     let app_clone = app.clone();
     let connect_task = async move {
@@ -250,7 +273,7 @@ pub async fn connect_sftp(
             let is_elevated = provider.is_elevated();
             let sudo_capability = provider.sudo_capability();
             if !state
-                .complete_connecting(&profile_id, generation, Arc::new(provider))
+                .complete_connecting(&profile_id, generation, Arc::new(provider), Some(reconnector))
                 .await
             {
                 return Err(AppError::Cancelled(
@@ -329,7 +352,7 @@ pub async fn connect_s3(
         res = connect_task => {
             let provider = res?;
             if !state
-                .complete_connecting(&profile_id, generation, Arc::new(provider))
+                .complete_connecting(&profile_id, generation, Arc::new(provider), None)
                 .await
             {
                 return Err(AppError::Cancelled(
@@ -469,6 +492,225 @@ pub async fn storage_read_preview(
     provider.read_preview(&path, max_bytes).await
 }
 
+/// Consecutive failed attempts (without progress) after which a transfer gives up.
+const MAX_AUTO_RETRIES: u32 = 5;
+
+/// Wait before the `attempt`-th automatic retry: 2, 4, 8, 16 then 30 seconds.
+fn retry_delay(attempt: u32) -> std::time::Duration {
+    std::time::Duration::from_secs((2u64 << attempt.min(4)).min(30))
+}
+
+/// Errors that may come from a lost connection rather than from the request itself.
+fn is_network_error(err: &AppError) -> bool {
+    matches!(
+        err,
+        AppError::Sftp(_) | AppError::Ssh(_) | AppError::S3(_) | AppError::Transfer(_)
+    )
+}
+
+enum TransferJob {
+    Upload { local: PathBuf, remote: String },
+    Download { remote: String, local: PathBuf },
+}
+
+async fn run_once(
+    provider: &Arc<dyn StorageProvider>,
+    job: &TransferJob,
+    handle: &mut TransferHandle,
+) -> Result<(), AppError> {
+    match job {
+        TransferJob::Upload { local, remote } => {
+            provider
+                .upload_file(local.clone(), remote.clone(), handle)
+                .await
+        }
+        TransferJob::Download { remote, local } => {
+            provider
+                .download_file(remote.clone(), local.clone(), handle)
+                .await
+        }
+    }
+}
+
+/// Time allowed to release a resume point, so an unreachable server cannot keep a cancelled
+/// transfer (and its destination) busy.
+const DISCARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Releases a resume point that will not be used (transfer cancelled or cleared).
+///
+/// The local partial file is deleted in every case. Remote leftovers (temporary file,
+/// multipart upload) that cannot be removed now, because no working connection is available,
+/// are parked in the manager and released the next time the profile's connection works.
+async fn release_point(
+    transfers: &TransferManager,
+    profile_id: Option<&str>,
+    point: Option<ResumePoint>,
+    provider: Option<&Arc<dyn StorageProvider>>,
+) {
+    let Some(point) = point else { return };
+    crate::provider::discard_local_partial(&point).await;
+    if !point.has_remote_leftovers() {
+        return;
+    }
+    let released = match provider {
+        Some(provider) => tokio::time::timeout(
+            DISCARD_TIMEOUT,
+            provider.discard_resume_point(point.clone()),
+        )
+        .await
+        .unwrap_or(false),
+        None => false,
+    };
+    if !released {
+        transfers
+            .park_orphan(profile_id.map(String::from), point)
+            .await;
+    }
+}
+
+/// Retries releasing the remote leftovers parked for `profile_id`, now that `provider` works.
+async fn release_orphans(
+    transfers: &TransferManager,
+    profile_id: Option<&str>,
+    provider: &Arc<dyn StorageProvider>,
+) {
+    for point in transfers.take_orphans(profile_id).await {
+        release_point(transfers, profile_id, Some(point), Some(provider)).await;
+    }
+}
+
+/// Releases a resume point after a cancellation that happened while no live provider was at
+/// hand (waiting to retry, or reconnecting).
+///
+/// The provider of the failed attempt may be dead: remote leftovers are removed through the
+/// live connection, rebuilt if needed.
+async fn discard_after_cancel(
+    state: &SessionManager,
+    transfers: &TransferManager,
+    profile_id: Option<&str>,
+    point: Option<ResumePoint>,
+    stale: Option<&Arc<dyn StorageProvider>>,
+) {
+    let Some(point) = point else { return };
+    let provider = if point.has_remote_leftovers() {
+        tokio::time::timeout(DISCARD_TIMEOUT, async {
+            match stale {
+                Some(dead) => state.force_reconnect(profile_id, dead).await,
+                None => state.get_provider(profile_id).await,
+            }
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+    } else {
+        None
+    };
+    release_point(transfers, profile_id, Some(point), provider.as_ref()).await;
+}
+
+/// Runs a transfer, resuming it from a previous attempt when possible, and retrying it
+/// automatically (with reconnection) when the connection drops mid-way.
+async fn run_transfer(
+    state: &SessionManager,
+    transfers: &TransferManager,
+    profile_id: Option<String>,
+    transfer_id: String,
+    progress_tx: Channel<TransferProgress>,
+    job: TransferJob,
+) -> Result<(), AppError> {
+    let control = transfers.register(&transfer_id, profile_id.clone()).await?;
+    let mut handle = TransferHandle::new(transfer_id.clone(), control, progress_tx);
+    handle.set_resume_from(transfers.take_resume_point(&transfer_id).await);
+
+    let pid = profile_id.as_deref();
+    let mut failures = 0u32;
+    // Provider whose connection is known to be dead: rebuilt before the next attempt.
+    let mut stale: Option<Arc<dyn StorageProvider>> = None;
+    let result = loop {
+        let bytes_before = handle.bytes_transferred();
+        // Guarded: a reconnection can take up to a minute and a half, and a cancellation must
+        // not wait for it.
+        let acquired = handle
+            .guard(async {
+                match stale.as_ref() {
+                    Some(dead) => state.force_reconnect(pid, dead).await,
+                    None => state.get_provider(pid).await,
+                }
+            })
+            .await;
+        let (err, provider) = match acquired {
+            Ok(provider) => {
+                stale = None;
+                match run_once(&provider, &job, &mut handle).await {
+                    Ok(()) => break Ok(provider),
+                    Err(err) => (err, Some(provider)),
+                }
+            }
+            Err(err) => (err, None),
+        };
+
+        // What this attempt achieved, or the point it was given and could not use.
+        let point = handle
+            .take_saved_resume_point()
+            .or_else(|| handle.take_resume_from());
+        if matches!(err, AppError::Cancelled(_)) {
+            match &provider {
+                Some(provider) => release_point(transfers, pid, point, Some(provider)).await,
+                None => discard_after_cancel(state, transfers, pid, point, stale.as_ref()).await,
+            }
+            break Err(err);
+        }
+
+        let retry = failures < MAX_AUTO_RETRIES
+            && match &provider {
+                // The attempt reached the server: retry when the connection is gone, or when it
+                // failed mid-stream (a transient glitch) rather than on its first request.
+                Some(provider) if is_network_error(&err) => {
+                    if !provider.health_check().await {
+                        stale = Some(Arc::clone(provider));
+                        true
+                    } else {
+                        handle.bytes_transferred() > bytes_before
+                    }
+                }
+                Some(_) => false,
+                // Reconnection failed: keep trying while the server is unreachable, not when
+                // the profile was disconnected or the credentials were refused.
+                None => matches!(err, AppError::Ssh(_) | AppError::Io(_)),
+            };
+        if !retry {
+            if let Some(point) = point {
+                transfers
+                    .store_resume_point(&transfer_id, profile_id.clone(), point)
+                    .await;
+            }
+            break Err(err);
+        }
+
+        failures = if handle.bytes_transferred() > bytes_before {
+            0
+        } else {
+            failures + 1
+        };
+        eprintln!("[Orbit] Transfer {transfer_id} interrupted ({err}), retrying");
+        handle.set_resume_from(point);
+        handle.emit_reconnecting();
+        // `failures` already counts this attempt: the first retry without progress waits as
+        // long as a retry after progress.
+        let delay = retry_delay(failures.saturating_sub(1));
+        if let Err(cancelled) = handle.wait(delay).await {
+            let point = handle.take_resume_from();
+            discard_after_cancel(state, transfers, pid, point, stale.as_ref()).await;
+            break Err(cancelled);
+        }
+    };
+
+    transfers.unregister(&transfer_id).await;
+    let provider = result?;
+    release_orphans(transfers, pid, &provider).await;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn storage_upload_file(
     profile_id: Option<String>,
@@ -479,14 +721,19 @@ pub async fn storage_upload_file(
     state: State<'_, SessionManager>,
     transfers: State<'_, TransferManager>,
 ) -> Result<(), AppError> {
-    let provider = state.get_provider(profile_id.as_deref()).await?;
-    let control = transfers.register(&transfer_id, profile_id).await?;
-    let mut handle = TransferHandle::new(transfer_id.clone(), control, progress_tx);
-    let result = provider
-        .upload_file(PathBuf::from(local_path), remote_path, &mut handle)
-        .await;
-    transfers.unregister(&transfer_id).await;
-    result
+    let job = TransferJob::Upload {
+        local: PathBuf::from(local_path),
+        remote: remote_path,
+    };
+    run_transfer(
+        &state,
+        &transfers,
+        profile_id,
+        transfer_id,
+        progress_tx,
+        job,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -499,14 +746,49 @@ pub async fn storage_download_file(
     state: State<'_, SessionManager>,
     transfers: State<'_, TransferManager>,
 ) -> Result<(), AppError> {
-    let provider = state.get_provider(profile_id.as_deref()).await?;
-    let control = transfers.register(&transfer_id, profile_id).await?;
-    let mut handle = TransferHandle::new(transfer_id.clone(), control, progress_tx);
-    let result = provider
-        .download_file(remote_path, PathBuf::from(local_path), &mut handle)
-        .await;
-    transfers.unregister(&transfer_id).await;
-    result
+    let job = TransferJob::Download {
+        remote: remote_path,
+        local: PathBuf::from(local_path),
+    };
+    run_transfer(
+        &state,
+        &transfers,
+        profile_id,
+        transfer_id,
+        progress_tx,
+        job,
+    )
+    .await
+}
+
+/// Drops what a failed transfer kept for a retry (partial file, remote temporary file,
+/// multipart upload). Called when the user clears the transfer instead of retrying it.
+#[tauri::command]
+pub async fn transfer_discard(
+    transfer_id: String,
+    state: State<'_, SessionManager>,
+    transfers: State<'_, TransferManager>,
+) -> Result<(), AppError> {
+    let Some((profile_id, point)) = transfers.take_resume_entry(&transfer_id).await else {
+        return Ok(());
+    };
+    let pid = profile_id.as_deref();
+    // Remote leftovers need the session; when it is unavailable they are parked and released
+    // later, and local ones are deleted right away.
+    let provider = match pid {
+        Some(pid) if point.has_remote_leftovers() => {
+            tokio::time::timeout(DISCARD_TIMEOUT, state.get_provider(Some(pid)))
+                .await
+                .ok()
+                .and_then(Result::ok)
+        }
+        _ => None,
+    };
+    release_point(&transfers, pid, Some(point), provider.as_ref()).await;
+    if let Some(provider) = &provider {
+        release_orphans(&transfers, pid, provider).await;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -899,5 +1181,25 @@ mod tests {
         assert_eq!(resolve_secret_source(None, "p1"), Some("p1"));
         assert_eq!(resolve_secret_source(Some(""), "p1"), None);
         assert_eq!(resolve_secret_source(Some("src"), "p1"), Some("src"));
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn retry_delay_grows_then_caps() {
+        let secs: Vec<u64> = (0..7).map(|a| retry_delay(a).as_secs()).collect();
+        assert_eq!(secs, vec![2, 4, 8, 16, 30, 30, 30]);
+    }
+
+    #[test]
+    fn only_remote_errors_are_retried() {
+        assert!(is_network_error(&AppError::Sftp("x".into())));
+        assert!(is_network_error(&AppError::S3("x".into())));
+        assert!(!is_network_error(&AppError::Io("disk full".into())));
+        assert!(!is_network_error(&AppError::PermissionDenied("x".into())));
+        assert!(!is_network_error(&AppError::Cancelled("x".into())));
     }
 }

@@ -1,9 +1,27 @@
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use std::time::Duration;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::error::AppError;
 use crate::provider::StorageProvider;
+
+/// Future building a fresh provider for a profile whose connection was lost.
+pub type ReconnectFuture =
+    Pin<Box<dyn Future<Output = Result<Arc<dyn StorageProvider>, AppError>> + Send>>;
+
+/// Rebuilds the connection of a profile with the settings it was opened with.
+pub type Reconnector = Arc<dyn Fn() -> ReconnectFuture + Send + Sync>;
+
+/// Upper bound for one automatic reconnection (it may show a host key prompt).
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Address of the provider behind an `Arc`, to tell whether it was replaced.
+fn provider_addr(provider: &Arc<dyn StorageProvider>) -> *const () {
+    Arc::as_ptr(provider) as *const ()
+}
 
 struct ConnectingSession {
     generation: u64,
@@ -14,6 +32,9 @@ pub struct SessionManager {
     providers: Arc<RwLock<HashMap<String, Arc<dyn StorageProvider>>>>,
     active_profile_id: Arc<RwLock<Option<String>>>,
     connecting_sessions: Arc<RwLock<HashMap<String, ConnectingSession>>>,
+    reconnectors: Arc<RwLock<HashMap<String, Reconnector>>>,
+    /// One lock per profile so concurrent failures trigger a single reconnection.
+    reconnect_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl Default for SessionManager {
@@ -28,6 +49,8 @@ impl SessionManager {
             providers: Arc::new(RwLock::new(HashMap::new())),
             active_profile_id: Arc::new(RwLock::new(None)),
             connecting_sessions: Arc::new(RwLock::new(HashMap::new())),
+            reconnectors: Arc::new(RwLock::new(HashMap::new())),
+            reconnect_locks: Mutex::new(HashMap::new()),
         }
     }
 
@@ -51,11 +74,13 @@ impl SessionManager {
     }
 
     /// Valide l'installation du provider uniquement si aucune déconnexion n'a eu lieu entre-temps.
+    /// `reconnector`, when given, lets the session be rebuilt automatically if it drops.
     pub async fn complete_connecting(
         &self,
         profile_id: &str,
         generation: u64,
         provider: Arc<dyn StorageProvider>,
+        reconnector: Option<Reconnector>,
     ) -> bool {
         let mut sessions = self.connecting_sessions.write().await;
         if sessions.get(profile_id).map(|s| s.generation) != Some(generation) {
@@ -65,6 +90,13 @@ impl SessionManager {
         if let Some(session) = sessions.get_mut(profile_id) {
             session.cancel_tx = None;
         }
+
+        let mut reconnectors = self.reconnectors.write().await;
+        match reconnector {
+            Some(r) => reconnectors.insert(profile_id.to_string(), r),
+            None => reconnectors.remove(profile_id),
+        };
+        drop(reconnectors);
 
         let mut map = self.providers.write().await;
         map.insert(profile_id.to_string(), provider);
@@ -91,6 +123,7 @@ impl SessionManager {
         }
         drop(sessions);
 
+        self.reconnectors.write().await.remove(profile_id);
         let mut map = self.providers.write().await;
         map.remove(profile_id);
         let mut active = self.active_profile_id.write().await;
@@ -99,29 +132,113 @@ impl SessionManager {
         }
     }
 
+    /// Returns the provider of `profile_id` (or of the active profile).
+    ///
+    /// When its connection was lost (SSH session closed), it is rebuilt transparently first.
     pub async fn get_provider(
         &self,
         profile_id: Option<&str>,
     ) -> Result<Arc<dyn StorageProvider>, AppError> {
-        let map = self.providers.read().await;
+        let (id, provider) = self.lookup(profile_id).await?;
+        if provider.is_connected() {
+            return Ok(provider);
+        }
+        self.reconnect(&id, &provider).await
+    }
 
+    async fn lookup(
+        &self,
+        profile_id: Option<&str>,
+    ) -> Result<(String, Arc<dyn StorageProvider>), AppError> {
         let target_id = match profile_id {
             Some(id) => Some(id.to_string()),
-            None => {
-                let active = self.active_profile_id.read().await;
-                active.clone()
-            }
+            None => self.active_profile_id.read().await.clone(),
         };
 
         if let Some(id) = target_id {
-            if let Some(provider) = map.get(&id) {
-                return Ok(provider.clone());
+            if let Some(provider) = self.providers.read().await.get(&id) {
+                return Ok((id, provider.clone()));
             }
         }
 
         Err(AppError::NotConnected(
             "Aucune connexion active. Veuillez vous connecter à un profil serveur d'abord.".into(),
         ))
+    }
+
+    async fn generation(&self, profile_id: &str) -> u64 {
+        self.connecting_sessions
+            .read()
+            .await
+            .get(profile_id)
+            .map(|s| s.generation)
+            .unwrap_or(0)
+    }
+
+    /// Rebuilds the connection of `profile_id` (or of the active profile) when `stale` is
+    /// still its provider: used once a transfer found the session unresponsive even though
+    /// it was not reported closed yet.
+    pub async fn force_reconnect(
+        &self,
+        profile_id: Option<&str>,
+        stale: &Arc<dyn StorageProvider>,
+    ) -> Result<Arc<dyn StorageProvider>, AppError> {
+        let (id, _) = self.lookup(profile_id).await?;
+        self.reconnect(&id, stale).await
+    }
+
+    /// Replaces `stale`, the provider of `profile_id` whose connection was lost, by a new one.
+    ///
+    /// Concurrent callers share a single reconnection: whoever comes second gets the provider
+    /// the first one installed. Fails when the profile was disconnected (or reconnected by the
+    /// user) meanwhile, or when it has no way to reconnect.
+    pub async fn reconnect(
+        &self,
+        profile_id: &str,
+        stale: &Arc<dyn StorageProvider>,
+    ) -> Result<Arc<dyn StorageProvider>, AppError> {
+        let lock = self
+            .reconnect_locks
+            .lock()
+            .await
+            .entry(profile_id.to_string())
+            .or_default()
+            .clone();
+        let _guard = lock.lock().await;
+
+        let (_, current) = self.lookup(Some(profile_id)).await?;
+        if provider_addr(&current) != provider_addr(stale) {
+            // Already replaced by another caller (or by a manual reconnection).
+            return Ok(current);
+        }
+        let Some(reconnector) = self.reconnectors.read().await.get(profile_id).cloned() else {
+            return Ok(current);
+        };
+
+        let generation = self.generation(profile_id).await;
+        let fresh = match tokio::time::timeout(RECONNECT_TIMEOUT, reconnector()).await {
+            Ok(res) => res?,
+            Err(_) => {
+                return Err(AppError::Ssh(
+                    "Reconnexion impossible : le serveur ne répond pas.".into(),
+                ));
+            }
+        };
+
+        // Same lock order as `complete_connecting`: sessions, then providers.
+        let sessions = self.connecting_sessions.read().await;
+        let generation_now = sessions.get(profile_id).map(|s| s.generation).unwrap_or(0);
+        let mut map = self.providers.write().await;
+        let still_stale = map
+            .get(profile_id)
+            .is_some_and(|p| provider_addr(p) == provider_addr(stale));
+        if !still_stale || generation_now != generation {
+            return Err(AppError::Cancelled(
+                "Reconnexion annulée : le profil a été déconnecté entre-temps.".into(),
+            ));
+        }
+        map.insert(profile_id.to_string(), fresh.clone());
+        Ok(fresh)
     }
 }
 
@@ -154,5 +271,186 @@ mod tests {
         let (gen2, _) = session.start_connecting("profile-test").await;
         assert_eq!(gen2, 3);
         assert_ne!(gen1, gen2);
+    }
+
+    use crate::models::{FileEntry, SudoCapability};
+    use crate::transfer::TransferHandle;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// Provider whose connection state is driven by the test.
+    struct FakeProvider {
+        connected: AtomicBool,
+    }
+
+    impl FakeProvider {
+        fn new(connected: bool) -> Arc<Self> {
+            Arc::new(Self {
+                connected: AtomicBool::new(connected),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl StorageProvider for FakeProvider {
+        async fn list_dir(&self, _: &str) -> Result<Vec<FileEntry>, AppError> {
+            Ok(Vec::new())
+        }
+        async fn create_dir(&self, _: &str) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn delete(&self, _: &str, _: bool) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn rename(&self, _: &str, _: &str) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn create_file(&self, _: &str) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn copy(&self, _: &str, _: &str, _: bool) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn read_preview(&self, _: &str, _: usize) -> Result<Vec<u8>, AppError> {
+            Ok(Vec::new())
+        }
+        async fn upload_file(
+            &self,
+            _: PathBuf,
+            _: String,
+            _: &mut TransferHandle,
+        ) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn download_file(
+            &self,
+            _: String,
+            _: PathBuf,
+            _: &mut TransferHandle,
+        ) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn set_permissions(
+            &self,
+            _: &str,
+            _: Option<u32>,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: bool,
+        ) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            self.connected.load(Ordering::SeqCst)
+        }
+        fn sudo_capability(&self) -> SudoCapability {
+            SudoCapability::None
+        }
+    }
+
+    /// Reconnector counting its calls and returning connected providers after `delay_ms`.
+    fn counting_reconnector(calls: Arc<AtomicUsize>, delay_ms: u64) -> Reconnector {
+        Arc::new(move || {
+            let calls = Arc::clone(&calls);
+            Box::pin(async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                Ok(FakeProvider::new(true) as Arc<dyn StorageProvider>)
+            })
+        })
+    }
+
+    async fn connect(
+        session: &SessionManager,
+        provider: Arc<dyn StorageProvider>,
+        reconnector: Option<Reconnector>,
+    ) {
+        let (generation, _) = session.start_connecting("p").await;
+        assert!(
+            session
+                .complete_connecting("p", generation, provider, reconnector)
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn get_provider_rebuilds_a_closed_session() {
+        let session = SessionManager::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dead: Arc<dyn StorageProvider> = FakeProvider::new(false);
+        connect(
+            &session,
+            dead.clone(),
+            Some(counting_reconnector(calls.clone(), 0)),
+        )
+        .await;
+
+        let provider = session.get_provider(Some("p")).await.unwrap();
+        assert!(provider.is_connected());
+        assert_ne!(provider_addr(&provider), provider_addr(&dead));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // The fresh provider is installed: no further reconnection.
+        session.get_provider(Some("p")).await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_failures_share_one_reconnection() {
+        let session = SessionManager::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dead: Arc<dyn StorageProvider> = FakeProvider::new(false);
+        connect(
+            &session,
+            dead.clone(),
+            Some(counting_reconnector(calls.clone(), 30)),
+        )
+        .await;
+
+        let (a, b, c) = tokio::join!(
+            session.force_reconnect(Some("p"), &dead),
+            session.force_reconnect(Some("p"), &dead),
+            session.get_provider(Some("p")),
+        );
+        let (a, b, c) = (a.unwrap(), b.unwrap(), c.unwrap());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(provider_addr(&a), provider_addr(&b));
+        assert_eq!(provider_addr(&a), provider_addr(&c));
+    }
+
+    #[tokio::test]
+    async fn disconnect_during_reconnection_wins() {
+        let session = Arc::new(SessionManager::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dead: Arc<dyn StorageProvider> = FakeProvider::new(false);
+        connect(
+            &session,
+            dead.clone(),
+            Some(counting_reconnector(calls.clone(), 50)),
+        )
+        .await;
+
+        let reconnecting = {
+            let session = Arc::clone(&session);
+            let dead = dead.clone();
+            tokio::spawn(async move { session.force_reconnect(Some("p"), &dead).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        session.remove_provider("p").await;
+
+        assert!(matches!(
+            reconnecting.await.unwrap(),
+            Err(AppError::Cancelled(_))
+        ));
+        assert!(session.get_provider(Some("p")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn provider_without_reconnector_is_returned_as_is() {
+        let session = SessionManager::new();
+        let dead: Arc<dyn StorageProvider> = FakeProvider::new(false);
+        connect(&session, dead.clone(), None).await;
+        let provider = session.get_provider(Some("p")).await.unwrap();
+        assert_eq!(provider_addr(&provider), provider_addr(&dead));
     }
 }
