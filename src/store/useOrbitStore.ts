@@ -45,6 +45,8 @@ import {
   generateTransferId,
   isFinishedStatus,
   pickTransfersToStart,
+  canRetry,
+  prepareRetry,
 } from '../lib/transferQueue';
 import {
   ConflictDecision,
@@ -202,6 +204,8 @@ interface OrbitState {
   pauseTransfer: (id: string) => void;
   resumeTransfer: (id: string) => void;
   cancelTransfer: (id: string) => void;
+  /** Re-queues a failed transfer; it resumes where the failed attempt stopped when possible. */
+  retryTransfer: (id: string) => void;
   clearCompletedTransfers: () => void;
   /** Starts queued transfers within the available concurrency slots. */
   processTransferQueue: () => void;
@@ -234,6 +238,8 @@ interface OrbitState {
   pauseTransferGroup: (groupId: string) => void;
   resumeTransferGroup: (groupId: string) => void;
   cancelTransferGroup: (groupId: string) => void;
+  /** Re-queues the failed files of a folder transfer. */
+  retryTransferGroup: (groupId: string) => void;
   transferConflict: TransferConflictPrompt | null;
   /** Answers the current conflict prompt; `null` cancels the whole batch. */
   resolveTransferConflict: (decision: ConflictDecision | null) => void;
@@ -484,14 +490,14 @@ async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
       await storageApi.downloadFile(tx.profileId ?? undefined, tx.id, tx.remotePath, tx.localPath, onProgress);
     }
     // The file made it: show it as completed even if a late cancellation was requested.
-    updateTransfer(set, tx.id, { status: 'completed', speedBps: 0 });
+    updateTransfer(set, tx.id, { status: 'completed', speedBps: 0, reconnecting: false });
   } catch (err: any) {
     if (isCancelledError(err) || pendingCancels.has(tx.id)) {
-      updateTransfer(set, tx.id, { status: 'cancelled', speedBps: 0 });
+      updateTransfer(set, tx.id, { status: 'cancelled', speedBps: 0, reconnecting: false });
     } else {
       console.error(`[Orbit] ${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
       const errorMsg = typeof err === 'string' ? err : err?.message || 'Erreur lors du transfert';
-      updateTransfer(set, tx.id, { status: 'failed', speedBps: 0, error: errorMsg });
+      updateTransfer(set, tx.id, { status: 'failed', speedBps: 0, error: errorMsg, reconnecting: false });
     }
   } finally {
     pendingCancels.delete(tx.id);
@@ -1419,21 +1425,41 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     get().processTransferQueue();
   },
 
+  retryTransfer: (id) => {
+    const tx = get().transfers.find((t) => t.id === id);
+    if (!tx || !canRetry(tx)) return;
+    set((state) => ({
+      transfers: state.transfers.map((t) => (t.id === id ? prepareRetry(t) : t)),
+      isTransferDrawerOpen: true,
+    }));
+    get().processTransferQueue();
+  },
+
   clearCompletedTransfers: () => {
+    const removedFailed: string[] = [];
     set((state) => {
       const settledGroups = new Set(
         state.transferGroups
           .filter((g) => isGroupSettled(g, state.transfers.filter((t) => t.groupId === g.id)))
           .map((g) => g.id)
       );
+      const kept: TransferItem[] = [];
+      for (const tx of state.transfers) {
+        // Keep cancelled transfers whose backend call is still stopping: they hold their destination.
+        const keep =
+          (!isFinishedStatus(tx.status) || tx.inFlight) && !(tx.groupId && settledGroups.has(tx.groupId));
+        if (keep) kept.push(tx);
+        else if (tx.status === 'failed') removedFailed.push(tx.id);
+      }
       return {
         transferGroups: state.transferGroups.filter((g) => !settledGroups.has(g.id)),
-        // Keep cancelled transfers whose backend call is still stopping: they hold their destination.
-        transfers: state.transfers.filter(
-          (tx) => (!isFinishedStatus(tx.status) || tx.inFlight) && !(tx.groupId && settledGroups.has(tx.groupId))
-        ),
+        transfers: kept,
       };
     });
+    // A failed transfer that will not be retried no longer needs its partial data.
+    for (const id of removedFailed) {
+      storageApi.discardTransfer(id).catch(() => {});
+    }
   },
 
   uploadFile: (localPath, remotePath, fileName) =>
@@ -1611,6 +1637,17 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     for (const tx of get().transfers) {
       if (tx.groupId === groupId) get().cancelTransfer(tx.id);
     }
+  },
+
+  retryTransferGroup: (groupId) => {
+    const group = get().transferGroups.find((g) => g.id === groupId);
+    if (!group || group.phase !== 'ready') return;
+    set((state) => ({
+      transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, paused: false } : g)),
+      transfers: state.transfers.map((t) => (t.groupId === groupId && canRetry(t) ? prepareRetry(t) : t)),
+      isTransferDrawerOpen: true,
+    }));
+    get().processTransferQueue();
   },
 
   transferConflict: null,

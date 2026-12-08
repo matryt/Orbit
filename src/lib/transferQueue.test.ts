@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyProgress, generateTransferId, pickTransfersToStart } from './transferQueue.ts';
+import { applyProgress, canRetry, generateTransferId, pickTransfersToStart, prepareRetry } from './transferQueue.ts';
 import type { TransferItem } from '../types/index.ts';
 
 const item = (id: string, status: TransferItem['status']): TransferItem => ({
@@ -124,4 +124,36 @@ test('transfers cancelled upon session disconnect are never scheduled', () => {
 
   const scheduled = pickTransfersToStart([otherSessionTx, disconnectedTx2, disconnectedTx1], 3);
   assert.deepEqual(scheduled, ['tx3']);
+});
+
+test('applyProgress flags a reconnection and keeps the last known progress', () => {
+  const tx = { ...item('a', 'transferring'), bytesTransferred: 40, totalBytes: 100, speedBps: 10 };
+  const waiting = applyProgress(tx, { bytes_transferred: 0, total_bytes: 0, speed_bps: 0, status: 'reconnecting' });
+  assert.equal(waiting.reconnecting, true);
+  assert.equal(waiting.bytesTransferred, 40);
+  assert.equal(waiting.totalBytes, 100);
+  assert.equal(waiting.speedBps, 0);
+  assert.equal(waiting.status, 'transferring');
+
+  const resumed = applyProgress(waiting, { bytes_transferred: 40, total_bytes: 100, speed_bps: 5, status: 'transferring' });
+  assert.equal(resumed.reconnecting, false);
+  assert.equal(resumed.speedBps, 5);
+});
+
+test('canRetry only accepts failed transfers whose backend call returned', () => {
+  assert.equal(canRetry({ status: 'failed' }), true);
+  assert.equal(canRetry({ status: 'failed', inFlight: true }), false);
+  assert.equal(canRetry({ status: 'cancelled' }), false);
+  assert.equal(canRetry({ status: 'completed' }), false);
+});
+
+test('prepareRetry re-queues with the same id and clears the error', () => {
+  const failed = { ...item('a', 'failed'), error: 'boom', bytesTransferred: 40, reconnecting: true };
+  const next = prepareRetry(failed);
+  assert.equal(next.id, 'a');
+  assert.equal(next.status, 'queued');
+  assert.equal(next.error, undefined);
+  assert.equal(next.reconnecting, false);
+  // The retried transfer is picked like any other queued one.
+  assert.deepEqual(pickTransfersToStart([next]), ['a']);
 });

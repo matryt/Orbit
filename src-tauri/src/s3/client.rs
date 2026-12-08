@@ -16,7 +16,8 @@ use crate::error::AppError;
 use crate::models::{DirSize, FileEntry, RemoteFingerprint, S3ConnectConfig};
 use crate::provider::StorageProvider;
 use crate::transfer::{
-    TransferHandle, create_partial_download_file, finalize_partial_download, partial_download_path,
+    LocalFileStamp, ResumePoint, TransferHandle, create_partial_download_file,
+    finalize_partial_download, partial_download_path, reopen_partial_download_file,
 };
 use crate::walk::{
     MAX_WALK_ENTRIES, WalkEntry, is_safe_relative_path, is_same_or_inside, too_many_entries,
@@ -459,6 +460,82 @@ impl S3Provider {
                 .map(String::from),
         }
         .filter(|region| !region.is_empty())
+    }
+
+    /// Carries on a download interrupted by a previous attempt with a ranged `GetObject`.
+    ///
+    /// Returns the reopened partial file, the resume offset, the object size, its ETag and the
+    /// body of the remaining bytes; `None` when the download must start over (no usable point,
+    /// object replaced). An error means S3 could not be reached: the point is then kept on the
+    /// handle for the next attempt.
+    #[allow(clippy::type_complexity)]
+    async fn resume_download(
+        loc: &Location,
+        key: &str,
+        remote_path: &str,
+        local_path: &std::path::Path,
+        partial_path: &std::path::Path,
+        transfer: &mut TransferHandle,
+    ) -> Result<Option<(tokio::fs::File, u64, u64, Option<String>, ByteStream)>, AppError> {
+        let Some(point) = transfer.take_resume_from() else {
+            return Ok(None);
+        };
+        let usable = match &point {
+            ResumePoint::Download {
+                remote_path: rp,
+                local_path: lp,
+                offset,
+                remote_size,
+                remote_version: Some(etag),
+                ..
+            } if rp == remote_path && lp == local_path && *offset > 0 && offset < remote_size => {
+                Some((*offset, *remote_size, etag.clone()))
+            }
+            _ => None,
+        };
+        let Some((offset, size, etag)) = usable else {
+            crate::provider::discard_local_partial(&point).await;
+            return Ok(None);
+        };
+        let Some(file) = reopen_partial_download_file(partial_path, offset).await else {
+            crate::provider::discard_local_partial(&point).await;
+            return Ok(None);
+        };
+
+        // `If-Match` guarantees the object has not been replaced since the first attempt.
+        let ranged = transfer
+            .guard(async {
+                Ok(loc
+                    .client
+                    .get_object()
+                    .bucket(&loc.bucket)
+                    .key(key)
+                    .range(format!("bytes={offset}-"))
+                    .if_match(&etag)
+                    .send()
+                    .await)
+            })
+            .await;
+        match ranged {
+            Ok(Ok(resp)) => Ok(Some((file, offset, size, Some(etag), resp.body))),
+            Ok(Err(e)) => {
+                let status = e.raw_response().map(|r| r.status().as_u16());
+                if matches!(status, Some(412) | Some(416)) {
+                    // The object changed (412) or shrank (416): start over.
+                    drop(file);
+                    crate::provider::discard_local_partial(&point).await;
+                    Ok(None)
+                } else {
+                    transfer.save_resume_point(point);
+                    Err(AppError::S3(format!("Erreur de téléchargement S3 : {}", e)))
+                }
+            }
+            Err(err) => {
+                drop(file);
+                crate::provider::discard_local_partial(&point).await;
+                Err(err)
+            }
+        }
     }
 
     fn normalize_key(path: &str) -> String {
@@ -1193,6 +1270,29 @@ impl StorageProvider for S3Provider {
         Ok(data)
     }
 
+    async fn discard_resume_point(&self, point: ResumePoint) {
+        match point {
+            ResumePoint::S3Multipart {
+                remote_path,
+                upload_id,
+                ..
+            } => {
+                let Ok(loc) = self.locate(&remote_path).await else {
+                    return;
+                };
+                let _ = loc
+                    .client
+                    .abort_multipart_upload()
+                    .bucket(&loc.bucket)
+                    .key(Self::normalize_key(&loc.path))
+                    .upload_id(upload_id)
+                    .send()
+                    .await;
+            }
+            other => crate::provider::discard_local_partial(&other).await,
+        }
+    }
+
     async fn presigned_url(&self, path: &str, expires_in_secs: u64) -> Result<String, AppError> {
         if expires_in_secs == 0 || expires_in_secs > MAX_PRESIGN_EXPIRY_SECS {
             return Err(AppError::Config(format!(
@@ -1308,30 +1408,46 @@ impl StorageProvider for S3Provider {
             )));
         }
 
-        let resp = transfer
-            .guard(async {
-                loc.client
-                    .get_object()
-                    .bucket(&loc.bucket)
-                    .key(&key)
-                    .send()
-                    .await
-                    .map_err(|e| AppError::S3(format!("Erreur de téléchargement S3 : {}", e)))
-            })
-            .await?;
-
-        let total_bytes = resp.content_length().unwrap_or(0) as u64;
-
         if let Some(parent) = local_path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-
         let partial_path = partial_download_path(&local_path, transfer.id());
-        let mut file = create_partial_download_file(&partial_path).await?;
-        let mut body = resp.body;
 
-        transfer.start(total_bytes);
+        let resumed = Self::resume_download(
+            &loc,
+            &key,
+            &remote_path,
+            &local_path,
+            &partial_path,
+            transfer,
+        )
+        .await?;
+        let (mut file, offset, total_bytes, etag, mut body) = match resumed {
+            Some(resumed) => resumed,
+            None => {
+                let resp = transfer
+                    .guard(async {
+                        loc.client
+                            .get_object()
+                            .bucket(&loc.bucket)
+                            .key(&key)
+                            .send()
+                            .await
+                            .map_err(|e| {
+                                AppError::S3(format!("Erreur de téléchargement S3 : {}", e))
+                            })
+                    })
+                    .await?;
+                let total_bytes = resp.content_length().unwrap_or(0) as u64;
+                let etag = resp.e_tag().map(String::from);
+                let file = create_partial_download_file(&partial_path).await?;
+                (file, 0, total_bytes, etag, resp.body)
+            }
+        };
 
+        transfer.start_at(total_bytes, offset);
+
+        let mut written = offset;
         let copy_result: Result<(), AppError> = async {
             loop {
                 transfer.checkpoint().await?;
@@ -1347,6 +1463,7 @@ impl StorageProvider for S3Provider {
                 let Some(chunk) = next else { break };
 
                 file.write_all(&chunk).await?;
+                written += chunk.len() as u64;
                 transfer.advance(chunk.len() as u64);
             }
             file.flush().await?;
@@ -1354,11 +1471,29 @@ impl StorageProvider for S3Provider {
         }
         .await;
 
-        drop(file);
         if let Err(err) = copy_result {
-            let _ = tokio::fs::remove_file(&partial_path).await;
+            // Without an ETag a resumed request could not be pinned to this revision of the
+            // object, so the partial data is only kept when there is one.
+            let kept = !matches!(err, AppError::Cancelled(_))
+                && written > 0
+                && etag.is_some()
+                && file.flush().await.is_ok();
+            drop(file);
+            if kept {
+                transfer.save_resume_point(ResumePoint::Download {
+                    remote_path,
+                    local_path,
+                    partial_path,
+                    offset: written,
+                    remote_size: total_bytes,
+                    remote_version: etag,
+                });
+            } else {
+                let _ = tokio::fs::remove_file(&partial_path).await;
+            }
             return Err(err);
         }
+        drop(file);
         finalize_partial_download(&partial_path, &local_path).await?;
 
         transfer.complete();
@@ -1381,14 +1516,41 @@ impl StorageProvider for S3Provider {
 
         let metadata = tokio::fs::metadata(&local_path).await?;
         let total_bytes = metadata.len();
+        let source = LocalFileStamp::of(&metadata);
 
         transfer.start(total_bytes);
 
         const MULTIPART_THRESHOLD: u64 = 32 * 1024 * 1024; // 32 MB
         const CHUNK_SIZE: usize = 8 * 1024 * 1024; // 8 MB
 
+        // Multipart upload left by an interrupted attempt: its parts are still on S3.
+        let mut resumed: Option<(String, Vec<(i32, Option<String>)>)> = None;
+        if let Some(point) = transfer.take_resume_from() {
+            match point {
+                ResumePoint::S3Multipart {
+                    local_path: ref lp,
+                    remote_path: ref rp,
+                    ref upload_id,
+                    part_size,
+                    ref parts,
+                    source: ref src,
+                } if lp == &local_path
+                    && rp == &remote_path
+                    && src == &source
+                    && part_size == CHUNK_SIZE as u64
+                    && total_bytes > MULTIPART_THRESHOLD =>
+                {
+                    resumed = Some((upload_id.clone(), parts.clone()));
+                }
+                other => self.discard_resume_point(other).await,
+            }
+        }
+
         if total_bytes > MULTIPART_THRESHOLD {
-            let multipart = transfer
+            let resumed_upload_id = resumed.as_ref().map(|(id, _)| id.clone());
+            let multipart = match resumed_upload_id {
+                Some(id) => Ok(id),
+                None => transfer
                 .guard(async {
                     loc.client
                         .create_multipart_upload()
@@ -1404,21 +1566,44 @@ impl StorageProvider for S3Provider {
                             AppError::S3(format!("Erreur d'initialisation multipart S3 : {}", e))
                         })
                 })
-                .await?;
+                .await
+                .and_then(|multipart| {
+                    multipart.upload_id().map(String::from).ok_or_else(|| {
+                        AppError::S3("UploadId manquant dans la réponse multipart".into())
+                    })
+                }),
+            };
+            let upload_id_owned = multipart?;
+            let upload_id = upload_id_owned.as_str();
 
-            let upload_id = multipart.upload_id().ok_or_else(|| {
-                AppError::S3("UploadId manquant dans la réponse multipart".into())
-            })?;
+            let previous_parts = resumed.map(|(_, parts)| parts).unwrap_or_default();
+            let mut uploaded: Vec<(i32, Option<String>)> = previous_parts.clone();
 
             let upload_result: Result<(), AppError> = async {
-                use tokio::io::AsyncReadExt;
+                use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
                 let mut file = tokio::fs::File::open(&local_path).await.map_err(|e| {
                     AppError::Io(format!("Erreur d'ouverture du fichier local : {}", e))
                 })?;
 
-                let mut part_number = 1;
-                let mut completed_parts = Vec::new();
+                let offset = previous_parts.len() as u64 * CHUNK_SIZE as u64;
+                if offset > 0 {
+                    file.seek(std::io::SeekFrom::Start(offset))
+                        .await
+                        .map_err(|e| AppError::Io(e.to_string()))?;
+                    transfer.start_at(total_bytes, offset);
+                }
+
+                let mut part_number = previous_parts.len() as i32 + 1;
+                let mut completed_parts: Vec<CompletedPart> = previous_parts
+                    .iter()
+                    .map(|(number, etag)| {
+                        CompletedPart::builder()
+                            .part_number(*number)
+                            .set_e_tag(etag.clone())
+                            .build()
+                    })
+                    .collect();
                 let mut buffer = vec![0u8; CHUNK_SIZE];
 
                 loop {
@@ -1466,6 +1651,7 @@ impl StorageProvider for S3Provider {
                         .await?;
 
                     let etag = part_resp.e_tag().map(String::from);
+                    uploaded.push((part_number, etag.clone()));
                     completed_parts.push(
                         CompletedPart::builder()
                             .part_number(part_number)
@@ -1507,6 +1693,23 @@ impl StorageProvider for S3Provider {
             .await;
 
             if let Err(err) = upload_result {
+                // After a failure the parts already sent are kept for a retry; the manager
+                // aborts the upload if the transfer is discarded instead.
+                // An upload aborted or expired server-side (NoSuchUpload) cannot be resumed.
+                if !matches!(err, AppError::Cancelled(_))
+                    && !uploaded.is_empty()
+                    && !err.to_string().contains("NoSuchUpload")
+                {
+                    transfer.save_resume_point(ResumePoint::S3Multipart {
+                        local_path,
+                        remote_path,
+                        upload_id: upload_id_owned,
+                        part_size: CHUNK_SIZE as u64,
+                        parts: uploaded,
+                        source,
+                    });
+                    return Err(err);
+                }
                 // Release already-uploaded parts (otherwise the provider keeps billing for them).
                 let _ = loc
                     .client

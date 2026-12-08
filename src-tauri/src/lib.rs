@@ -120,12 +120,15 @@ pub fn run() {
             commands::local_edit_list,
             commands::local_edit_resolve,
             commands::local_edit_close,
+            commands::transfer_discard,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 local_edit::purge_root(app);
+                app.state::<transfer::TransferManager>()
+                    .purge_local_partials_blocking();
             }
         });
 }

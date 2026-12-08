@@ -2,6 +2,7 @@ import React from 'react';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { formatBytes } from '../../lib/utils';
 import { collapsedIndicatorLabel, isGroupSettled, summarizeGroup } from '../../lib/transferGroups';
+import { canRetry } from '../../lib/transferQueue';
 import type { TransferGroup, TransferItem } from '../../types';
 import {
   ArrowUpRight,
@@ -18,6 +19,7 @@ import {
   AlertTriangle,
   Folder,
   Loader2,
+  RotateCw,
 } from 'lucide-react';
 
 const GroupRow: React.FC<{
@@ -26,12 +28,14 @@ const GroupRow: React.FC<{
   onCancel: () => void;
   onPause: () => void;
   onResume: () => void;
+  onRetry: () => void;
 }> = ({
   group,
   files,
   onCancel,
   onPause,
   onResume,
+  onRetry,
 }) => {
   const [showFailures, setShowFailures] = React.useState(false);
   const s = summarizeGroup(group, files);
@@ -43,6 +47,8 @@ const GroupRow: React.FC<{
       ? 100
       : 0;
   const canCancel = s.status === 'scanning' || s.status === 'queued' || s.status === 'transferring' || s.status === 'paused';
+  const retryable = group.phase === 'ready' && files.some(canRetry);
+  const reconnecting = files.some((f) => f.reconnecting && f.status === 'transferring');
 
   return (
     <div className="p-2.5 rounded bg-surface-muted/50 border border-border-subtle flex flex-col gap-2 text-xs">
@@ -92,6 +98,14 @@ const GroupRow: React.FC<{
             {s.status === 'cancelled' && <span className="text-fg-subtle line-through">Arrêté</span>}
             {(s.status === 'transferring' || s.status === 'queued' || s.status === 'paused') && (
               <span className="flex items-center gap-1.5">
+                {reconnecting && (
+                  <>
+                    <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                      <Loader2 className="w-3 h-3 animate-spin" /> Reconnexion…
+                    </span>
+                    <span className="text-fg-subtle">•</span>
+                  </>
+                )}
                 <span>
                   {s.filesDone} / {s.filesTotal} fichiers
                 </span>
@@ -120,6 +134,15 @@ const GroupRow: React.FC<{
                 title="Reprendre le transfert du dossier"
               >
                 <Play className="w-3 h-3" />
+              </button>
+            )}
+            {retryable && (
+              <button
+                onClick={onRetry}
+                className="p-1 rounded hover:bg-indigo-500/20 text-fg-muted hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors"
+                title="Réessayer les fichiers en échec"
+              >
+                <RotateCw className="w-3 h-3" />
               </button>
             )}
             {canCancel && (
@@ -187,11 +210,13 @@ export const TransferDrawer: React.FC = () => {
     pauseTransfer,
     resumeTransfer,
     cancelTransfer,
+    retryTransfer,
     clearCompletedTransfers,
     transferGroups,
     pauseTransferGroup,
     resumeTransferGroup,
     cancelTransferGroup,
+    retryTransferGroup,
   } = useOrbitStore();
 
   if (!isTransferDrawerOpen && transfers.length === 0 && transferGroups.length === 0) return null;
@@ -296,6 +321,7 @@ export const TransferDrawer: React.FC = () => {
             onCancel={() => cancelTransferGroup(group.id)}
             onPause={() => pauseTransferGroup(group.id)}
             onResume={() => resumeTransferGroup(group.id)}
+            onRetry={() => retryTransferGroup(group.id)}
           />
         ))}
         {transfers.filter((tx) => !tx.groupId).map((tx) => {
@@ -357,7 +383,16 @@ export const TransferDrawer: React.FC = () => {
                     {tx.status === 'queued' && (
                       <span className="text-fg-muted">En attente</span>
                     )}
-                    {tx.status === 'transferring' && (
+                    {tx.status === 'transferring' && tx.reconnecting && (
+                      <span
+                        className="flex items-center gap-1 text-amber-600 dark:text-amber-400"
+                        title="Connexion perdue : nouvelle tentative automatique, le transfert reprendra là où il s'est arrêté"
+                      >
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Reconnexion… · {progress}%</span>
+                      </span>
+                    )}
+                    {tx.status === 'transferring' && !tx.reconnecting && (
                       <span className="flex items-center gap-1.5">
                         <span>{formatBytes(tx.bytesTransferred)} / {formatBytes(tx.totalBytes)}</span>
                         <span className="text-fg-subtle">•</span>
@@ -385,6 +420,16 @@ export const TransferDrawer: React.FC = () => {
                         title="Reprendre"
                       >
                         <Play className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {canRetry(tx) && (
+                      <button
+                        onClick={() => retryTransfer(tx.id)}
+                        className="p-1 rounded hover:bg-indigo-500/20 text-fg-muted hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors"
+                        title="Réessayer (reprend là où le transfert s'est arrêté)"
+                      >
+                        <RotateCw className="w-3 h-3" />
                       </button>
                     )}
 

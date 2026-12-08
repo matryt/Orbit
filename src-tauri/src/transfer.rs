@@ -3,11 +3,17 @@
 //! Every transfer started by the frontend is registered in the [`TransferManager`] under an
 //! id supplied by the frontend. The provider receives a [`TransferHandle`] that it polls
 //! between chunks (`checkpoint`) and around each network operation (`guard`).
+//!
+//! When a transfer fails part-way (network loss, dropped SSH session), the provider records a
+//! [`ResumePoint`] on its handle and keeps what was already transferred (local `.part` file,
+//! remote temporary file or S3 multipart upload). The manager stores it under the transfer id,
+//! so the next attempt with the same id (automatic retry or the "Retry" button) carries on
+//! from where the previous one stopped instead of starting over.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tauri::ipc::Channel;
 use tokio::sync::{Mutex, watch};
@@ -65,6 +71,66 @@ impl TransferControl {
     }
 }
 
+/// Size and modification time of a local source file, used to tell whether it changed
+/// between two attempts of the same upload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalFileStamp {
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+impl LocalFileStamp {
+    pub fn of(meta: &std::fs::Metadata) -> Self {
+        Self {
+            size: meta.len(),
+            modified: meta.modified().ok(),
+        }
+    }
+}
+
+/// What an interrupted transfer already achieved, so a later attempt can carry on from there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResumePoint {
+    /// Download whose first `offset` bytes are already in the local `partial_path` file.
+    Download {
+        remote_path: String,
+        local_path: PathBuf,
+        partial_path: PathBuf,
+        offset: u64,
+        /// Size and version (mtime for SFTP, ETag for S3) of the remote file when it was read:
+        /// if either changed, the partial data belongs to another revision and is dropped.
+        remote_size: u64,
+        remote_version: Option<String>,
+    },
+    /// SFTP upload whose first `offset` bytes were sent to the remote temporary file `tmp_path`.
+    SftpUpload {
+        local_path: PathBuf,
+        remote_path: String,
+        tmp_path: String,
+        offset: u64,
+        source: LocalFileStamp,
+    },
+    /// S3 multipart upload: `parts` (number, ETag) are stored server-side under `upload_id`.
+    S3Multipart {
+        local_path: PathBuf,
+        remote_path: String,
+        upload_id: String,
+        part_size: u64,
+        parts: Vec<(i32, Option<String>)>,
+        source: LocalFileStamp,
+    },
+}
+
+impl ResumePoint {
+    /// Local file holding partial data that must be deleted when the point is discarded.
+    pub fn local_partial(&self) -> Option<&Path> {
+        match self {
+            ResumePoint::Download { partial_path, .. } => Some(partial_path),
+            _ => None,
+        }
+    }
+}
+
 /// Handle passed to providers: combines control and progress emission.
 pub struct TransferHandle {
     id: String,
@@ -74,6 +140,10 @@ pub struct TransferHandle {
     bytes_transferred: u64,
     last_emit: Instant,
     last_emit_bytes: u64,
+    /// Point left by a previous attempt, offered to the provider at the start of this one.
+    resume_from: Option<ResumePoint>,
+    /// Point recorded by the provider when this attempt failed.
+    resume_saved: Option<ResumePoint>,
 }
 
 impl TransferHandle {
@@ -90,11 +160,37 @@ impl TransferHandle {
             bytes_transferred: 0,
             last_emit: Instant::now(),
             last_emit_bytes: 0,
+            resume_from: None,
+            resume_saved: None,
         }
     }
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    pub fn bytes_transferred(&self) -> u64 {
+        self.bytes_transferred
+    }
+
+    /// Offers the point left by a previous attempt to the next provider call.
+    pub fn set_resume_from(&mut self, point: Option<ResumePoint>) {
+        self.resume_from = point;
+    }
+
+    /// Takes the point left by a previous attempt. The provider validates it (same paths,
+    /// unchanged source) and is responsible for discarding it when it cannot be used.
+    pub fn take_resume_from(&mut self) -> Option<ResumePoint> {
+        self.resume_from.take()
+    }
+
+    /// Records how far this attempt got, so a retry can resume from there.
+    pub fn save_resume_point(&mut self, point: ResumePoint) {
+        self.resume_saved = Some(point);
+    }
+
+    pub fn take_saved_resume_point(&mut self) -> Option<ResumePoint> {
+        self.resume_saved.take()
     }
 
     fn emit(&self, status: &str, speed_bps: u64) {
@@ -114,11 +210,30 @@ impl TransferHandle {
 
     /// Sets the total size and emits an initial progress event.
     pub fn start(&mut self, total_bytes: u64) {
+        self.start_at(total_bytes, 0);
+    }
+
+    /// Like [`start`](Self::start) for a transfer resuming with `offset` bytes already done.
+    pub fn start_at(&mut self, total_bytes: u64, offset: u64) {
         self.total_bytes = total_bytes;
-        self.bytes_transferred = 0;
-        self.last_emit_bytes = 0;
+        self.bytes_transferred = offset;
+        self.last_emit_bytes = offset;
         self.reset_speed_window();
         self.emit("transferring", 0);
+    }
+
+    /// Tells the frontend the transfer is waiting for the connection to come back.
+    pub fn emit_reconnecting(&self) {
+        self.emit("reconnecting", 0);
+    }
+
+    /// Sleeps for `delay`, returning early with `AppError::Cancelled` if the transfer is cancelled.
+    pub async fn wait(&mut self, delay: Duration) -> Result<(), AppError> {
+        self.guard(async {
+            tokio::time::sleep(delay).await;
+            Ok(())
+        })
+        .await
     }
 
     /// Records `n` transferred bytes and emits progress at most every 150 ms.
@@ -232,6 +347,77 @@ pub async fn create_partial_download_file(path: &Path) -> Result<tokio::fs::File
     Ok(file)
 }
 
+/// Reopens the partial file of an interrupted download to append to it after `offset` bytes.
+/// Returns `None` when the file is missing, is not a regular file or is shorter than `offset`:
+/// the caller then starts the download over.
+pub async fn reopen_partial_download_file(path: &Path, offset: u64) -> Option<tokio::fs::File> {
+    use tokio::io::AsyncSeekExt;
+
+    let meta = tokio::fs::symlink_metadata(path).await.ok()?;
+    if !meta.file_type().is_file() || meta.len() < offset {
+        return None;
+    }
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW);
+    let mut file = options.open(path).await.ok()?;
+    // Drop anything past the confirmed offset (a write cut short by the failure).
+    file.set_len(offset).await.ok()?;
+    file.seek(std::io::SeekFrom::Start(offset)).await.ok()?;
+    Some(file)
+}
+
+/// Opens the local `.part` file of a download: resumes it after `offset` bytes when possible,
+/// otherwise creates it empty. Returns the file and the offset the download continues from.
+pub async fn open_download_target(
+    partial_path: &Path,
+    offset: Option<u64>,
+) -> Result<(tokio::fs::File, u64), AppError> {
+    if let Some(offset) = offset.filter(|o| *o > 0) {
+        if let Some(file) = reopen_partial_download_file(partial_path, offset).await {
+            return Ok((file, offset));
+        }
+    }
+    Ok((create_partial_download_file(partial_path).await?, 0))
+}
+
+/// Byte offset a download can resume from, given the point left by a previous attempt.
+///
+/// The point is only usable when it targets the same paths and the remote file still has the
+/// same size and version; otherwise its partial file is deleted and `None` is returned.
+pub async fn download_resume_offset(
+    point: Option<ResumePoint>,
+    remote_path: &str,
+    local_path: &Path,
+    remote_size: u64,
+    remote_version: Option<&str>,
+) -> Option<u64> {
+    let point = point?;
+    if let ResumePoint::Download {
+        remote_path: rp,
+        local_path: lp,
+        offset,
+        remote_size: size,
+        remote_version: version,
+        ..
+    } = &point
+    {
+        if rp == remote_path
+            && lp == local_path
+            && *size == remote_size
+            && version.as_deref() == remote_version
+            && *offset <= remote_size
+        {
+            return Some(*offset);
+        }
+    }
+    if let Some(partial) = point.local_partial() {
+        let _ = tokio::fs::remove_file(partial).await;
+    }
+    None
+}
+
 /// Replaces `local_path` with the temporary file once the download has finished.
 ///
 /// If `local_path` already exists, its permissions are copied onto the temporary file first:
@@ -265,10 +451,17 @@ struct TransferEntry {
     tx: watch::Sender<TransferSignal>,
 }
 
+struct ResumeEntry {
+    profile_id: Option<String>,
+    point: ResumePoint,
+}
+
 /// Global registry of active transfers (Tauri state).
 #[derive(Default)]
 pub struct TransferManager {
     entries: Mutex<HashMap<String, TransferEntry>>,
+    /// Resume points of failed transfers, kept until they are retried or discarded.
+    resume_points: Mutex<HashMap<String, ResumeEntry>>,
 }
 
 impl TransferManager {
@@ -323,6 +516,53 @@ impl TransferManager {
 
     pub async fn cancel(&self, transfer_id: &str) -> Result<(), AppError> {
         self.signal(transfer_id, TransferSignal::Cancelled).await
+    }
+
+    /// Keeps the resume point of a failed transfer until it is retried or discarded.
+    pub async fn store_resume_point(
+        &self,
+        transfer_id: &str,
+        profile_id: Option<String>,
+        point: ResumePoint,
+    ) {
+        self.resume_points
+            .lock()
+            .await
+            .insert(transfer_id.to_string(), ResumeEntry { profile_id, point });
+    }
+
+    /// Removes and returns the resume point of a transfer, if any.
+    pub async fn take_resume_point(&self, transfer_id: &str) -> Option<ResumePoint> {
+        self.resume_points
+            .lock()
+            .await
+            .remove(transfer_id)
+            .map(|e| e.point)
+    }
+
+    /// Like [`take_resume_point`](Self::take_resume_point), also returning the profile.
+    pub async fn take_resume_entry(
+        &self,
+        transfer_id: &str,
+    ) -> Option<(Option<String>, ResumePoint)> {
+        self.resume_points
+            .lock()
+            .await
+            .remove(transfer_id)
+            .map(|e| (e.profile_id, e.point))
+    }
+
+    /// Deletes the local partial files of every pending resume point (used on exit: a retry
+    /// cannot outlive the app, so they would only be left behind).
+    pub fn purge_local_partials_blocking(&self) {
+        let Ok(mut points) = self.resume_points.try_lock() else {
+            return;
+        };
+        for (_, entry) in points.drain() {
+            if let Some(partial) = entry.point.local_partial() {
+                let _ = std::fs::remove_file(partial);
+            }
+        }
     }
 
     /// Cancels every transfer bound to a profile (used on disconnect).
@@ -582,6 +822,132 @@ mod tests {
                 .is_symlink()
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn download_point(partial: &Path, offset: u64) -> ResumePoint {
+        ResumePoint::Download {
+            remote_path: "/srv/big.iso".into(),
+            local_path: partial.with_file_name("big.iso"),
+            partial_path: partial.to_path_buf(),
+            offset,
+            remote_size: 100,
+            remote_version: Some("v1".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn download_resume_offset_accepts_unchanged_remote_file() {
+        let dir = scratch_dir("resume-ok");
+        let partial = dir.join(".orbit-t1.part");
+        std::fs::write(&partial, vec![0u8; 40]).unwrap();
+        let point = download_point(&partial, 40);
+
+        let offset = download_resume_offset(
+            Some(point),
+            "/srv/big.iso",
+            &dir.join("big.iso"),
+            100,
+            Some("v1"),
+        )
+        .await;
+        assert_eq!(offset, Some(40));
+        assert!(partial.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn download_resume_offset_drops_partial_when_remote_changed() {
+        let dir = scratch_dir("resume-changed");
+        let partial = dir.join(".orbit-t1.part");
+        std::fs::write(&partial, vec![0u8; 40]).unwrap();
+
+        let offset = download_resume_offset(
+            Some(download_point(&partial, 40)),
+            "/srv/big.iso",
+            &dir.join("big.iso"),
+            100,
+            Some("v2"),
+        )
+        .await;
+        assert_eq!(offset, None);
+        assert!(!partial.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn open_download_target_resumes_and_truncates_to_offset() {
+        let dir = scratch_dir("resume-reopen");
+        let partial = dir.join(".orbit-t1.part");
+        // 50 bytes on disk but only 40 confirmed: the tail must be dropped.
+        std::fs::write(&partial, vec![7u8; 50]).unwrap();
+
+        let (mut file, offset) = open_download_target(&partial, Some(40)).await.unwrap();
+        assert_eq!(offset, 40);
+        use tokio::io::AsyncWriteExt;
+        file.write_all(b"abc").await.unwrap();
+        file.flush().await.unwrap();
+        drop(file);
+
+        let content = std::fs::read(&partial).unwrap();
+        assert_eq!(content.len(), 43);
+        assert_eq!(&content[40..], b"abc");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn open_download_target_starts_over_when_partial_is_short() {
+        let dir = scratch_dir("resume-short");
+        let partial = dir.join(".orbit-t1.part");
+        std::fs::write(&partial, vec![7u8; 10]).unwrap();
+
+        let (_file, offset) = open_download_target(&partial, Some(40)).await.unwrap();
+        assert_eq!(offset, 0);
+        assert_eq!(std::fs::metadata(&partial).unwrap().len(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn resume_points_are_taken_once_and_purged_on_exit() {
+        let dir = scratch_dir("resume-store");
+        let partial = dir.join(".orbit-t1.part");
+        std::fs::write(&partial, b"data").unwrap();
+        let manager = TransferManager::new();
+
+        manager
+            .store_resume_point("t1", Some("p1".into()), download_point(&partial, 4))
+            .await;
+        assert!(manager.take_resume_point("t1").await.is_some());
+        assert!(manager.take_resume_point("t1").await.is_none());
+
+        manager
+            .store_resume_point("t1", None, download_point(&partial, 4))
+            .await;
+        manager.purge_local_partials_blocking();
+        assert!(!partial.exists());
+        assert!(manager.take_resume_point("t1").await.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn start_at_reports_resumed_offset() {
+        let manager = TransferManager::new();
+        let mut handle = test_handle(manager.register("t1", None).await.unwrap());
+        handle.start_at(100, 40);
+        assert_eq!(handle.bytes_transferred(), 40);
+        handle.advance(10);
+        assert_eq!(handle.bytes_transferred(), 50);
+    }
+
+    #[tokio::test]
+    async fn wait_is_interrupted_by_cancel() {
+        let manager = TransferManager::new();
+        let mut handle = test_handle(manager.register("t1", None).await.unwrap());
+        let cancel = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            manager.cancel("t1").await.unwrap();
+        };
+        let (res, _) = tokio::join!(handle.wait(Duration::from_secs(30)), cancel);
+        assert!(matches!(res, Err(AppError::Cancelled(_))));
     }
 
     #[tokio::test]
