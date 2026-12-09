@@ -45,7 +45,8 @@
     "permission_denied": "Permission refusée : impossible d'accéder à « {{path}} »."
   },
   "permissions": {
-    "chown_denied": "Permission refusée pour changer le propriétaire de « {{path}} » (droits administrateur / sudo requis)."
+    "chown_denied": "Permission refusée pour changer le propriétaire de « {{path}} » (droits administrateur / sudo requis).",
+    "update_denied": "Permission refusée pour modifier les attributs de « {{path}} »."
   },
   "local_edit": {
     "elevated_session": "L'édition locale est désactivée sur une session élevée (sudo)."

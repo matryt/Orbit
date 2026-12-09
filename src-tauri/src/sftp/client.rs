@@ -905,24 +905,29 @@ impl SftpProvider {
                 logs,
             )
             .await;
-            let (code, err_msg) = match outcome {
+            // Literal codes in each arm, so the frontend error-code test can find them.
+            let detail = match outcome {
                 AgentAuthOutcome::Accepted => return Ok(()),
-                AgentAuthOutcome::Unavailable(failure) => (
+                AgentAuthOutcome::Unavailable(failure) => coded(
                     failure.code(),
                     format!("{} ({target_label})", failure.message()),
                 ),
-                AgentAuthOutcome::SigningFailed => (
+                AgentAuthOutcome::SigningFailed => coded(
                     "auth.agent_signing_failed",
                     format!("L'agent SSH n'a pas signé la demande ({target_label})"),
                 ),
-                AgentAuthOutcome::Rejected => (
+                AgentAuthOutcome::Rejected => coded(
                     "auth.agent_keys_rejected",
                     format!("Le serveur ({target_label}) a refusé les clés de l'agent SSH"),
                 ),
             };
-            logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
+            logs.push(format!(
+                "[{}] [{target_label}] ❌ {}",
+                now(),
+                detail.message
+            ));
             return Err((
-                AppError::Auth(coded(code, err_msg).with("target", target_label)),
+                AppError::Auth(detail.with("target", target_label)),
                 logs.clone(),
             ));
         }
@@ -3010,7 +3015,18 @@ impl StorageProvider for SftpProvider {
             .map_err(|e| {
                 let err_str = e.to_string();
                 if err_str.to_lowercase().contains("permission denied") {
-                    AppError::PermissionDenied(coded("permissions.chown_denied", format!("Permission refusée pour modifier '{path}' (droits administrateur / sudo requis pour changer le propriétaire)")).with("path", path))
+                    let detail = if change_ownership {
+                        coded(
+                            "permissions.chown_denied",
+                            format!("Permission refusée pour modifier '{path}' (droits administrateur / sudo requis pour changer le propriétaire)"),
+                        )
+                    } else {
+                        coded(
+                            "permissions.update_denied",
+                            format!("Permission refusée pour modifier les attributs de '{path}'"),
+                        )
+                    };
+                    AppError::PermissionDenied(detail.with("path", path))
                 } else {
                     AppError::Sftp(format!(
                         "Échec de modification des attributs de '{path}': {e}"

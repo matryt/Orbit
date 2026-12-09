@@ -45,7 +45,8 @@
     "permission_denied": "Permission denied: cannot access \"{{path}}\"."
   },
   "permissions": {
-    "chown_denied": "Permission denied to change the owner of \"{{path}}\" (administrator / sudo rights required)."
+    "chown_denied": "Permission denied to change the owner of \"{{path}}\" (administrator / sudo rights required).",
+    "update_denied": "Permission denied to change the attributes of \"{{path}}\"."
   },
   "local_edit": {
     "elevated_session": "Local editing is disabled on an elevated (sudo) session."
