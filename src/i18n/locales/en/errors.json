@@ -1,0 +1,78 @@
+{
+  "ssh": {
+    "host_key_changed": "Security alert: the SSH host key of {{target}} ({{addr}}) has changed (line {{line}} of ~/.ssh/known_hosts). Connection blocked. If the server was reinstalled, remove the old key with: ssh-keygen -R {{host}}",
+    "host_key_check_failed": "SSH host key verification failed ({{target}}): {{detail}}",
+    "host_key_rejected": "Connection cancelled: the host key fingerprint of {{target}} was rejected.",
+    "handshake_failed": "SSH connection to {{target}} ({{addr}}) failed: {{detail}}",
+    "handshake_timeout": "Timed out (15 s) during the SSH handshake with {{target}} ({{addr}}).",
+    "known_hosts_write_failed": "Could not save the host key of {{target}} to ~/.ssh/known_hosts: {{detail}}",
+    "bastion_tunnel_refused": "The bastion refused to open the tunnel to {{target}}: {{detail}}",
+    "bastion_tunnel_timeout": "Timed out (15 s) while opening the bastion tunnel to {{target}}.",
+    "channel_open_failed": "Could not open the SSH channel: {{detail}}"
+  },
+  "auth": {
+    "agent_public_key_unreadable": "Could not read the public key {{path}} to select the SSH agent identity.",
+    "agent_unavailable": "No reachable SSH agent ({{target}}).",
+    "agent_empty": "The SSH agent holds no keys ({{target}}).",
+    "agent_no_matching_key": "No SSH agent holds the requested key ({{target}}).",
+    "agent_signing_failed": "The SSH agent did not sign the request ({{target}}).",
+    "agent_keys_rejected": "The server ({{target}}) rejected the SSH agent keys.",
+    "key_load_failed": "SSH key missing or unreadable ({{path}}): check the path, permissions or passphrase. Details: {{detail}}",
+    "key_rejected": "Authentication denied: the server ({{target}}) rejected the SSH key.",
+    "password_rejected": "Authentication denied: wrong username or password on {{target}}.",
+    "failed": "Authentication error on {{target}}: {{detail}}",
+    "no_credentials": "Missing credentials: provide a password or a valid SSH key for {{target}}."
+  },
+  "net": {
+    "connect_failed": "Host unreachable ({{addr}}): check the address, port and server status. Details: {{detail}}",
+    "connect_timeout": "Timed out (15 s) while connecting to {{addr}}."
+  },
+  "proxy": {
+    "connect_timeout": "Timed out (15 s) while connecting to proxy {{addr}}."
+  },
+  "config": {
+    "bastion_host_required": "The bastion host address is required."
+  },
+  "sftp": {
+    "sudo_exec_refused": "The SSH server refused to start sftp-server with sudo: {{detail}}",
+    "sudo_init_failed": "SFTP initialization under sudo failed (check your sudo / NOPASSWD rights): {{detail}}",
+    "subsystem_refused": "The server refused the SFTP subsystem (check the \"Subsystem sftp\" line in sshd_config): {{detail}}",
+    "init_failed": "SFTP protocol initialization failed: {{detail}}",
+    "permission_denied": "Permission denied: \"{{path}}\".",
+    "operation_failed": "Operation failed on \"{{path}}\": {{detail}}"
+  },
+  "fs": {
+    "permission_denied": "Permission denied: cannot access \"{{path}}\"."
+  },
+  "permissions": {
+    "chown_denied": "Permission denied to change the owner of \"{{path}}\" (administrator / sudo rights required).",
+    "update_denied": "Permission denied to change the attributes of \"{{path}}\"."
+  },
+  "local_edit": {
+    "elevated_session": "Local editing is disabled on an elevated (sudo) session."
+  },
+  "session": {
+    "not_connected": "No active connection. Connect to a profile first.",
+    "reconnect_timeout": "Reconnection failed: the server is not responding.",
+    "reconnect_cancelled": "Reconnection cancelled: the profile was disconnected in the meantime."
+  },
+  "connection": {
+    "cancelled": "Connection cancelled: the profile was disconnected while connecting.",
+    "test_timeout": "Timed out (90 s): no response from the SSH server, or validation was cancelled."
+  },
+  "transfer": {
+    "cancelled": "Transfer cancelled by the user."
+  },
+  "keyring": {
+    "unavailable": "Could not access the system keychain: {{detail}}"
+  },
+  "s3": {
+    "endpoint_invalid": "Invalid S3 endpoint ({{endpoint}}): {{detail}}",
+    "endpoint_scheme": "The S3 endpoint protocol must be http or https.",
+    "endpoint_no_host": "The S3 endpoint has no host.",
+    "endpoint_metadata_host": "The S3 endpoint targets an instance metadata service ({{host}}): refused.",
+    "bucket_required": "Enter a bucket, or enable the \"All buckets\" option.",
+    "bucket_access_failed": "Could not access bucket \"{{bucket}}\": {{detail}}",
+    "list_buckets_failed": "Could not list buckets (s3:ListAllMyBuckets permission required): {{detail}}"
+  }
+}

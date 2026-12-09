@@ -11,6 +11,7 @@ import {
 } from '../../lib/permissions';
 import { storageApi } from '../../services/storageApi';
 import { KeyRound, X, AlertTriangle, Loader2, Folder, FileText, ChevronDown, Check } from 'lucide-react';
+import { errorMessage } from '../../i18n/errors';
 
 interface ComboboxSelectProps {
   id: string;
@@ -318,7 +319,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
       );
       onClose();
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       setSubmitError(msg);
     } finally {
       setIsSubmitting(false);

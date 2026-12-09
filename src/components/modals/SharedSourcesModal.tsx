@@ -4,6 +4,7 @@ import { X, FolderOpen, Plus, Trash2, RefreshCw, AlertTriangle, CheckCircle2, Lo
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { storageApi } from '../../services/storageApi';
 import type { SharedSourcesStatus } from '../../types';
+import { errorMessage } from '../../i18n/errors';
 
 /**
  * Configures the shared profile files (e.g. `orbit-servers.json` in a git repository the user
@@ -24,7 +25,7 @@ export const SharedSourcesModal: React.FC = () => {
       setStatus(await action());
       await refreshProfiles();
     } catch (err: any) {
-      setError(String(err?.message || err));
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }

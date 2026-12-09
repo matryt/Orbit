@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, RwLock};
 
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::provider::StorageProvider;
 
 /// Future building a fresh provider for a profile whose connection was lost.
@@ -161,9 +161,10 @@ impl SessionManager {
             }
         }
 
-        Err(AppError::NotConnected(
-            "Aucune connexion active. Veuillez vous connecter à un profil serveur d'abord.".into(),
-        ))
+        Err(AppError::NotConnected(coded(
+            "session.not_connected",
+            "Aucune connexion active. Veuillez vous connecter à un profil serveur d'abord.",
+        )))
     }
 
     async fn generation(&self, profile_id: &str) -> u64 {
@@ -219,9 +220,10 @@ impl SessionManager {
         let fresh = match tokio::time::timeout(RECONNECT_TIMEOUT, reconnector()).await {
             Ok(res) => res?,
             Err(_) => {
-                return Err(AppError::Ssh(
-                    "Reconnexion impossible : le serveur ne répond pas.".into(),
-                ));
+                return Err(AppError::Ssh(coded(
+                    "session.reconnect_timeout",
+                    "Reconnexion impossible : le serveur ne répond pas.",
+                )));
             }
         };
 
@@ -233,9 +235,10 @@ impl SessionManager {
             .get(profile_id)
             .is_some_and(|p| provider_addr(p) == provider_addr(stale));
         if !still_stale || generation_now != generation {
-            return Err(AppError::Cancelled(
-                "Reconnexion annulée : le profil a été déconnecté entre-temps.".into(),
-            ));
+            return Err(AppError::Cancelled(coded(
+                "session.reconnect_cancelled",
+                "Reconnexion annulée : le profil a été déconnecté entre-temps.",
+            )));
         }
         map.insert(profile_id.to_string(), fresh.clone());
         Ok(fresh)

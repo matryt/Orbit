@@ -264,6 +264,9 @@ pub struct ConnectionTestResult {
     pub success: bool,
     pub message: String,
     pub logs: Vec<String>,
+    /// Structured failure, translated by the frontend; `message` stays the raw text.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub error: Option<crate::error::AppError>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

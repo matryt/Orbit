@@ -1,4 +1,6 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
+import { errorMessage } from '../i18n/errors';
+import { rawErrorMessage } from '../lib/backendError';
 import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
@@ -47,33 +49,20 @@ export const isTauri = () => {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 };
 
-export { isPermissionDeniedError } from '../lib/permissionError';
+export { isCancelledError, isPermissionDeniedError } from '../lib/backendError';
 
-export function isCancelledError(err: any): boolean {
-  if (err?.type === 'Cancelled') return true;
-  const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
-  return msg.includes('Connexion annulée') || msg.includes('Cancelled');
+/** Replaces the raw failure message of a connection test with its translation. */
+function withTranslatedError(res: ConnectionTestResult): ConnectionTestResult {
+  return res.error ? { ...res, message: errorMessage(res.error, res.message) } : res;
 }
 
-export function formatConnectionError(err: any): string {
-  const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
-
-  if (msg.includes('Failed to connect to host') || msg.includes('Connection refused') || msg.includes('timed out')) {
-    return 'Hôte injoignable : Vérifiez l\'adresse IP/domaine, le port et l\'état du serveur SSH.';
-  }
-  if (msg.includes('Could not load SSH key')) {
-    return 'Clé SSH introuvable ou illisible : Vérifiez le chemin du fichier et les permissions.';
-  }
-  if (msg.includes('SSH key authentication rejected') || msg.includes('Invalid username or password') || msg.includes('auth failed')) {
-    return 'Authentification refusée : Nom d\'utilisateur, clé SSH ou mot de passe incorrect.';
-  }
-  if (msg.includes('No password or valid SSH key provided')) {
-    return 'Authentification manquante : Veuillez indiquer un mot de passe ou sélectionner une clé SSH valide.';
-  }
-  if (msg.includes('Keyring error')) {
-    return 'Erreur de trousseau OS : Impossible d\'accéder au trousseau de clés du système.';
-  }
-  return msg;
+/** Connection test result for a command that failed before producing one. */
+function failedTest(err: unknown): ConnectionTestResult {
+  return {
+    success: false,
+    message: errorMessage(err),
+    logs: [`[Erreur Système] ${rawErrorMessage(err)}`],
+  };
 }
 
 export const storageApi = {
@@ -103,17 +92,9 @@ export const storageApi = {
       };
     }
     try {
-      const res = await invoke<ConnectionTestResult>('test_sftp_connection', { config: params });
-      return {
-        ...res,
-        message: res.success ? res.message : formatConnectionError(res.message),
-      };
-    } catch (err: any) {
-      return {
-        success: false,
-        message: formatConnectionError(err),
-        logs: [`[Erreur Système] ${err?.message || err}`],
-      };
+      return withTranslatedError(await invoke<ConnectionTestResult>('test_sftp_connection', { config: params }));
+    } catch (err: unknown) {
+      return failedTest(err);
     }
   },
 
@@ -126,16 +107,8 @@ export const storageApi = {
         sudo_capability: 'passwordless',
       };
     }
-    try {
-      return await invoke<SftpSessionInfo>('connect_sftp', { config: params });
-    } catch (err: any) {
-      if (isCancelledError(err)) {
-        const error = new Error('Connexion annulée : le profil a été déconnecté.');
-        (error as any).type = 'Cancelled';
-        throw error;
-      }
-      throw new Error(formatConnectionError(err));
-    }
+    // Errors keep their structure (type / code) for isCancelledError and errorMessage.
+    return await invoke<SftpSessionInfo>('connect_sftp', { config: params });
   },
 
   async testS3Connection(params: S3ConnectParams): Promise<ConnectionTestResult> {
@@ -152,13 +125,9 @@ export const storageApi = {
       };
     }
     try {
-      return await invoke<ConnectionTestResult>('test_s3_connection', { config: params });
-    } catch (err: any) {
-      return {
-        success: false,
-        message: err?.message || String(err),
-        logs: [`[Erreur Système] ${err?.message || err}`],
-      };
+      return withTranslatedError(await invoke<ConnectionTestResult>('test_s3_connection', { config: params }));
+    } catch (err: unknown) {
+      return failedTest(err);
     }
   },
 
@@ -178,16 +147,8 @@ export const storageApi = {
         sudo_capability: 'none',
       };
     }
-    try {
-      return await invoke<SftpSessionInfo>('connect_s3', { config: params });
-    } catch (err: any) {
-      if (isCancelledError(err)) {
-        const error = new Error('Connexion annulée : le profil a été déconnecté.');
-        (error as any).type = 'Cancelled';
-        throw error;
-      }
-      throw new Error(err?.message || String(err));
-    }
+    // Errors keep their structure (type / code) for isCancelledError and errorMessage.
+    return await invoke<SftpSessionInfo>('connect_s3', { config: params });
   },
 
   async getSessionInfo(profileId?: string): Promise<SftpSessionInfo | null> {

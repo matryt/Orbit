@@ -4,7 +4,7 @@ use tauri::State;
 use tauri::ipc::Channel;
 
 use crate::config_service::ConfigService;
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::keyring_service::KeyringService;
 use crate::local_edit::{LocalEditAction, LocalEditInfo, LocalEditManager};
 use crate::models::{
@@ -18,6 +18,14 @@ use crate::sftp::client::SftpProvider;
 use crate::sftp::host_key::{HostKeyPromptManager, TauriHostKeyPromptHandler};
 use crate::transfer::{ResumePoint, TransferHandle, TransferManager};
 use crate::walk::{LocalWalkResult, WalkEntry};
+
+/// The profile was disconnected while its connection was being established.
+fn connection_cancelled() -> AppError {
+    AppError::Cancelled(coded(
+        "connection.cancelled",
+        "Connexion annulée : le profil a été déconnecté pendant l'établissement.",
+    ))
+}
 
 #[tauri::command]
 pub async fn respond_host_key_prompt(
@@ -78,7 +86,7 @@ async fn resolve_sftp_credentials(
                 let profiles = ConfigService::load_profiles(app)?;
                 let b_prof =
                     ConfigService::find_usable_profile(&profiles, b_pid)?.ok_or_else(|| {
-                        AppError::Config(format!("Profil de bastion '{b_pid}' introuvable"))
+                        AppError::Config(format!("Profil de bastion '{b_pid}' introuvable").into())
                     })?;
 
                 if bastion.host.is_none() {
@@ -199,14 +207,20 @@ pub async fn test_sftp_connection(
             success: true,
             message: "Connexion SFTP établie avec succès ! Authentification et sous-système SFTP validés.".into(),
             logs,
+            error: None,
         }),
         Ok(Err((err, logs))) => Ok(ConnectionTestResult {
             success: false,
-            message: err.to_string(),
+            message: err.message().to_string(),
             logs,
+            error: Some(err),
         }),
         Err(_) => Ok(ConnectionTestResult {
             success: false,
+            error: Some(AppError::Ssh(coded(
+                "connection.test_timeout",
+                "Délai d'attente dépassé (90s) : aucune réponse reçue du serveur SSH ou validation annulée.",
+            ))),
             message: "Délai d'attente dépassé (90s) : aucune réponse reçue du serveur SSH ou validation annulée.".into(),
             logs: vec![
                 format!("[{}] ❌ Timeout : Aucune réponse après 90 secondes.", chrono::Utc::now().format("%H:%M:%S%.3f")),
@@ -264,9 +278,7 @@ pub async fn connect_sftp(
 
     tokio::select! {
         _ = cancel_rx.changed() => {
-            Err(AppError::Cancelled(
-                "Connexion annulée : le profil a été déconnecté pendant l'établissement.".into(),
-            ))
+            Err(connection_cancelled())
         }
         res = connect_task => {
             let provider = res?;
@@ -276,9 +288,7 @@ pub async fn connect_sftp(
                 .complete_connecting(&profile_id, generation, Arc::new(provider), Some(reconnector))
                 .await
             {
-                return Err(AppError::Cancelled(
-                    "Connexion annulée : le profil a été déconnecté pendant l'établissement.".into(),
-                ));
+                return Err(connection_cancelled());
             }
             Ok(crate::models::SftpSessionInfo {
                 profile_id,
@@ -309,11 +319,13 @@ pub async fn test_s3_connection(
             success: true,
             message: "Connexion S3 établie avec succès !".into(),
             logs,
+            error: None,
         }),
         Err((err, logs)) => Ok(ConnectionTestResult {
             success: false,
-            message: err.to_string(),
+            message: err.message().to_string(),
             logs,
+            error: Some(err),
         }),
     }
 }
@@ -345,9 +357,7 @@ pub async fn connect_s3(
 
     tokio::select! {
         _ = cancel_rx.changed() => {
-            Err(AppError::Cancelled(
-                "Connexion annulée : le profil a été déconnecté pendant l'établissement.".into(),
-            ))
+            Err(connection_cancelled())
         }
         res = connect_task => {
             let provider = res?;
@@ -355,9 +365,7 @@ pub async fn connect_s3(
                 .complete_connecting(&profile_id, generation, Arc::new(provider), None)
                 .await
             {
-                return Err(AppError::Cancelled(
-                    "Connexion annulée : le profil a été déconnecté pendant l'établissement.".into(),
-                ));
+                return Err(connection_cancelled());
             }
             Ok(crate::models::SftpSessionInfo {
                 profile_id,
@@ -821,7 +829,7 @@ pub async fn local_is_dir(path: String) -> Result<bool, AppError> {
 pub async fn local_walk(path: String) -> Result<LocalWalkResult, AppError> {
     tokio::task::spawn_blocking(move || crate::walk::walk_local(std::path::Path::new(&path)))
         .await
-        .map_err(|e| AppError::Io(format!("Local walk task failed: {e}")))?
+        .map_err(|e| AppError::Io(format!("Local walk task failed: {e}").into()))?
 }
 
 #[tauri::command]
@@ -859,7 +867,7 @@ pub async fn save_secret(profile_id: String, secret: String) -> Result<(), AppEr
 pub async fn has_secret(profile_id: String) -> Result<bool, AppError> {
     tokio::task::spawn_blocking(move || KeyringService::get_secret(&profile_id))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
         .map(|secret| secret.is_some())
 }
 
@@ -876,7 +884,7 @@ pub async fn copy_secret(from_profile_id: String, to_profile_id: String) -> Resu
         KeyringService::copy_secret(&from_profile_id, &to_profile_id)
     })
     .await
-    .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+    .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[tauri::command]
@@ -981,56 +989,56 @@ pub async fn local_list_dir(path: Option<String>) -> Result<LocalDirResult, AppE
         })
     })
     .await
-    .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+    .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[tauri::command]
 pub async fn local_read_preview(path: String, max_bytes: usize) -> Result<Vec<u8>, AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::read_local_preview(&path, max_bytes))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[tauri::command]
 pub async fn local_create_dir(path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::create_local_directory(&path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[tauri::command]
 pub async fn local_delete(path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::delete_local_item(&path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[tauri::command]
 pub async fn local_create_file(path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::create_local_file(&path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[tauri::command]
 pub async fn local_copy(src_path: String, dst_path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::copy_local_item(&src_path, &dst_path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[tauri::command]
 pub async fn local_dir_size(path: String) -> Result<DirSize, AppError> {
     tokio::task::spawn_blocking(move || crate::walk::dir_size_local(std::path::Path::new(&path)))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[tauri::command]
 pub async fn local_rename(old_path: String, new_path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::rename_local_item(&old_path, &new_path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[tauri::command]
@@ -1046,7 +1054,7 @@ pub async fn open_in_external_terminal(
 ) -> Result<(), AppError> {
     let profiles = ConfigService::load_profiles(&app)?;
     let profile = ConfigService::find_usable_profile(&profiles, &profile_id)?
-        .ok_or_else(|| AppError::Config(format!("Profil introuvable: {profile_id}")))?;
+        .ok_or_else(|| AppError::Config(format!("Profil introuvable: {profile_id}").into()))?;
     let profile = &profile;
     // The external terminal resolves bastions itself: refuse orphan ones here.
     if let Some(b_pid) = profile
@@ -1061,7 +1069,8 @@ pub async fn open_in_external_terminal(
     if profile.storage_type != "sftp" {
         return Err(AppError::Config(
             "L'ouverture dans un terminal externe n'est disponible que pour les profils SFTP."
-                .to_string(),
+                .to_string()
+                .into(),
         ));
     }
 
@@ -1070,7 +1079,7 @@ pub async fn open_in_external_terminal(
             .map_err(|e| format!("Impossible de lire la passphrase dans le trousseau : {e}"))
     };
     crate::terminal::launch_terminal(profile, &profiles, remote_path.as_deref(), &passphrase_for)
-        .map_err(AppError::Io)
+        .map_err(|e| AppError::Io(e.into()))
 }
 
 #[tauri::command]
@@ -1107,7 +1116,7 @@ pub async fn local_set_permissions(
         )
     })
     .await
-    .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?
+    .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
 }
 
 #[derive(serde::Serialize)]
@@ -1130,7 +1139,7 @@ pub async fn storage_list_identities(
 pub async fn local_list_identities() -> Result<SystemIdentities, AppError> {
     let (users, groups) = tokio::task::spawn_blocking(crate::local_fs::list_local_identities)
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}")))?;
+        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?;
     Ok(SystemIdentities { users, groups })
 }
 

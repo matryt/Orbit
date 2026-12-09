@@ -1,4 +1,4 @@
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use keyring::Entry;
 
 const SERVICE_NAME: &str = "com.orbit.app";
@@ -24,10 +24,16 @@ pub fn validate_secret_id(secret_id: &str) -> Result<(), AppError> {
     if valid {
         Ok(())
     } else {
-        Err(AppError::Keyring(format!(
-            "Identifiant de secret invalide : {secret_id:?}"
-        )))
+        Err(AppError::Keyring(
+            format!("Identifiant de secret invalide : {secret_id:?}").into(),
+        ))
     }
+}
+
+/// OS keychain failure: translated generically, the raw error is kept as detail.
+fn keyring_error(e: keyring::Error) -> AppError {
+    let detail = e.to_string();
+    AppError::Keyring(coded("keyring.unavailable", detail.clone()).with("detail", detail))
 }
 
 pub struct KeyringService;
@@ -35,13 +41,13 @@ pub struct KeyringService;
 impl KeyringService {
     fn entry(secret_id: &str) -> Result<Entry, AppError> {
         validate_secret_id(secret_id)?;
-        Entry::new(SERVICE_NAME, secret_id).map_err(|e| AppError::Keyring(e.to_string()))
+        Entry::new(SERVICE_NAME, secret_id).map_err(keyring_error)
     }
 
     pub fn save_secret(profile_id: &str, secret: &str) -> Result<(), AppError> {
         Self::entry(profile_id)?
             .set_password(secret)
-            .map_err(|e| AppError::Keyring(e.to_string()))?;
+            .map_err(keyring_error)?;
         Ok(())
     }
 
@@ -49,7 +55,7 @@ impl KeyringService {
         match Self::entry(profile_id)?.get_password() {
             Ok(pwd) => Ok(Some(pwd)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(AppError::Keyring(e.to_string())),
+            Err(e) => Err(keyring_error(e)),
         }
     }
 
@@ -57,7 +63,7 @@ impl KeyringService {
         match Self::entry(profile_id)?.delete_credential() {
             Ok(_) => Ok(()),
             Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(AppError::Keyring(e.to_string())),
+            Err(e) => Err(keyring_error(e)),
         }
     }
 

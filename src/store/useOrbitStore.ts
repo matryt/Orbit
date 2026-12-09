@@ -65,6 +65,7 @@ import {
   planTransferBatch,
   splitDestination,
 } from '../lib/transferConflicts';
+import { errorMessage } from '../i18n/errors';
 
 export interface ActiveDragState {
   source: 'local' | 'remote';
@@ -511,7 +512,7 @@ async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
       updateTransfer(set, tx.id, { status: 'cancelled', speedBps: 0, reconnecting: false });
     } else {
       console.error(`[Orbit] ${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
-      const errorMsg = typeof err === 'string' ? err : err?.message || 'Erreur lors du transfert';
+      const errorMsg = errorMessage(err, 'Erreur lors du transfert');
       updateTransfer(set, tx.id, { status: 'failed', speedBps: 0, error: errorMsg, reconnecting: false });
     }
   } finally {
@@ -574,7 +575,7 @@ async function copyEntriesInto(
         await storageApi.copyLocalItem(entry.path, dstPath);
       }
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       errors.push(`${entry.name} : ${msg}`);
     }
   }
@@ -997,7 +998,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         }));
         return;
       }
-      const errMsg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const errMsg = errorMessage(err);
       set((state) => ({
         profiles: state.profiles.map((p) =>
           p.id === profileId ? { ...p, status: 'error' } : p
@@ -1057,7 +1058,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
         ? `Accès refusé : permissions insuffisantes pour ouvrir « ${path} »`
-        : `Impossible d'accéder au dossier distant « ${path} » : ${err?.message || err}`;
+        : `Impossible d'accéder au dossier distant « ${path} » : ${errorMessage(err)}`;
 
       set({
         isLoadingFiles: false,
@@ -1087,7 +1088,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await storageApi.openInExternalTerminal(initiatingProfileId, targetPath);
     } catch (err: any) {
       if (get().activeProfileId !== initiatingProfileId) return;
-      const errMsg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const errMsg = errorMessage(err);
       console.error('Failed to open external terminal:', errMsg);
       set({ connectionError: `Erreur terminal : ${errMsg}` });
     }
@@ -1139,7 +1140,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await setCurrentPath(destination);
     } catch (err: any) {
       if (get().activeProfileId !== initiatingProfileId) return;
-      const errMsg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const errMsg = errorMessage(err);
       // Retain existing connected status on profile rather than destroying the session
       set({
         isConnecting: false,
@@ -1243,7 +1244,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
         ? `Accès refusé : permissions insuffisantes pour ouvrir « ${path} »`
-        : `Impossible d'accéder au dossier local « ${path} » : ${err?.message || err}`;
+        : `Impossible d'accéder au dossier local « ${path} » : ${errorMessage(err)}`;
 
       set({
         isLoadingLocalFiles: false,
@@ -1615,7 +1616,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       } catch (err: any) {
         console.error('[Orbit] Folder transfer failed:', err);
         if (!isCancelled()) {
-          setPhase('failed', typeof err === 'string' ? err : err?.message || 'Erreur lors du transfert du dossier');
+          setPhase('failed', errorMessage(err, 'Erreur lors du transfert du dossier'));
         }
       }
     };
@@ -1847,7 +1848,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const info = await storageApi.localEditOpen(activeProfileId, remotePath);
       get().applyLocalEditStatus(info);
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       set({ connectionError: `Édition locale : ${msg}` });
     }
   },
@@ -1859,7 +1860,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.localEditResolve(id, action);
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       set({ connectionError: `Édition locale : ${msg}` });
     }
   },
@@ -1941,7 +1942,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     } catch (err: any) {
       console.warn('Erreur vérification mise à jour:', err);
-      const msg = typeof err === 'string' ? err : err?.message || 'Impossible de vérifier les mises à jour';
+      const msg = errorMessage(err, 'Impossible de vérifier les mises à jour');
       set({ isCheckingUpdate: false, updateCheckError: msg });
       if (notifyIfUpToDate) {
         set({ isUpdateModalOpen: true });

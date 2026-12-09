@@ -27,7 +27,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, mpsc};
 
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::models::{RemoteFingerprint, TransferProgress};
 use crate::provider::StorageProvider;
 use crate::session::SessionManager;
@@ -121,13 +121,13 @@ impl LocalEditManager {
 
     pub async fn send(&self, id: &str, action: LocalEditAction) -> Result<(), AppError> {
         let sessions = self.sessions.lock().await;
-        let session = sessions
-            .get(id)
-            .ok_or_else(|| AppError::NotFound(format!("Session d'édition introuvable : {id}")))?;
+        let session = sessions.get(id).ok_or_else(|| {
+            AppError::NotFound(format!("Session d'édition introuvable : {id}").into())
+        })?;
         session
             .tx
             .send(Command::Action(action))
-            .map_err(|_| AppError::NotFound(format!("Session d'édition terminée : {id}")))
+            .map_err(|_| AppError::NotFound(format!("Session d'édition terminée : {id}").into()))
     }
 
     /// Stops a session and deletes its local copy.
@@ -200,10 +200,13 @@ impl LocalEditManager {
 
         let baseline = provider.fingerprint(remote_path).await?;
         if baseline.size > MAX_EDIT_SIZE {
-            return Err(AppError::Transfer(format!(
-                "Fichier trop volumineux pour l'édition locale (max {} Mo).",
-                MAX_EDIT_SIZE / (1024 * 1024)
-            )));
+            return Err(AppError::Transfer(
+                format!(
+                    "Fichier trop volumineux pour l'édition locale (max {} Mo).",
+                    MAX_EDIT_SIZE / (1024 * 1024)
+                )
+                .into(),
+            ));
         }
 
         let id = new_session_id();
@@ -273,9 +276,9 @@ impl LocalEditManager {
             .is_err()
         {
             let _ = std::fs::remove_dir_all(&dir);
-            return Err(AppError::NotFound(format!(
-                "Session déconnectée pendant la préparation : {profile_id}"
-            )));
+            return Err(AppError::NotFound(
+                format!("Session déconnectée pendant la préparation : {profile_id}").into(),
+            ));
         }
 
         let snapshot = snapshot_info(&info);
@@ -326,7 +329,7 @@ pub fn root_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
     let cache = app
         .path()
         .app_cache_dir()
-        .map_err(|e| AppError::Io(format!("Dossier de cache introuvable : {e}")))?;
+        .map_err(|e| AppError::Io(format!("Dossier de cache introuvable : {e}").into()))?;
     Ok(cache.join("local-edit"))
 }
 
@@ -675,12 +678,12 @@ fn start_watcher(
             }
         }
     })
-    .map_err(|e| AppError::Io(format!("Impossible de surveiller le fichier : {e}")))?;
+    .map_err(|e| AppError::Io(format!("Impossible de surveiller le fichier : {e}").into()))?;
     // Watch the directory, not the file: many editors save by writing a temporary file
     // and renaming it over the original, which would end a watch placed on the file itself.
     watcher
         .watch(dir, RecursiveMode::NonRecursive)
-        .map_err(|e| AppError::Io(format!("Impossible de surveiller le fichier : {e}")))?;
+        .map_err(|e| AppError::Io(format!("Impossible de surveiller le fichier : {e}").into()))?;
     Ok(watcher)
 }
 
@@ -760,9 +763,10 @@ fn resolve_linux_editor() -> Option<String> {
 /// Verifies that the storage provider is not elevated (sudo).
 pub fn ensure_not_elevated(provider: &dyn StorageProvider) -> Result<(), AppError> {
     if provider.is_elevated() {
-        return Err(AppError::PermissionDenied(
-            "L'édition locale est désactivée sur une session élevée (sudo).".into(),
-        ));
+        return Err(AppError::PermissionDenied(coded(
+            "local_edit.elevated_session",
+            "L\'édition locale est désactivée sur une session élevée (sudo).",
+        )));
     }
     Ok(())
 }
@@ -802,7 +806,7 @@ fn open_in_text_editor(path: &Path) -> Result<(), AppError> {
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| AppError::Io(format!("Impossible d'ouvrir l'éditeur : {e}")))?;
+        .map_err(|e| AppError::Io(format!("Impossible d'ouvrir l'éditeur : {e}").into()))?;
     // Reap the child so it does not linger as a zombie; its exit is not meaningful
     // (`open` returns immediately, editors may hand off to an existing instance).
     std::thread::spawn(move || {
@@ -876,10 +880,13 @@ pub fn looks_binary(content: &[u8]) -> bool {
 fn create_private_dir(path: &Path) -> Result<(), AppError> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
-            return Err(AppError::InvalidPath(format!(
-                "Chemin inattendu dans le dossier d'édition : {}",
-                path.display()
-            )));
+            return Err(AppError::InvalidPath(
+                format!(
+                    "Chemin inattendu dans le dossier d'édition : {}",
+                    path.display()
+                )
+                .into(),
+            ));
         }
         Ok(_) => {}
         Err(_) => std::fs::create_dir_all(path)?,
@@ -911,10 +918,9 @@ fn write_private_file(path: &Path, content: &[u8]) -> Result<(), AppError> {
     })();
     if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
-        return Err(AppError::Io(format!(
-            "Impossible d'écrire {} : {e}",
-            path.display()
-        )));
+        return Err(AppError::Io(
+            format!("Impossible d'écrire {} : {e}", path.display()).into(),
+        ));
     }
     Ok(())
 }
@@ -934,10 +940,9 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
     {
         if let Ok(meta) = std::fs::symlink_metadata(path) {
             if meta.file_type().is_symlink() {
-                return Err(AppError::InvalidPath(format!(
-                    "Lien symbolique refusé : {}",
-                    path.display()
-                )));
+                return Err(AppError::InvalidPath(
+                    format!("Lien symbolique refusé : {}", path.display()).into(),
+                ));
             }
         }
     }
@@ -945,34 +950,38 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
-            return Err(AppError::Io(format!(
-                "Impossible de lire {} : {e}",
-                path.display()
-            )));
+            return Err(AppError::Io(
+                format!("Impossible de lire {} : {e}", path.display()).into(),
+            ));
         }
     };
     // Checked on the open handle, so it describes exactly what is being read.
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Err(AppError::InvalidPath(format!(
-            "Ce n'est pas un fichier ordinaire : {}",
-            path.display()
-        )));
+        return Err(AppError::InvalidPath(
+            format!("Ce n'est pas un fichier ordinaire : {}", path.display()).into(),
+        ));
     }
     if meta.len() > MAX_EDIT_SIZE {
-        return Err(AppError::Transfer(format!(
-            "Fichier trop volumineux (max {} Mo).",
-            MAX_EDIT_SIZE / (1024 * 1024)
-        )));
+        return Err(AppError::Transfer(
+            format!(
+                "Fichier trop volumineux (max {} Mo).",
+                MAX_EDIT_SIZE / (1024 * 1024)
+            )
+            .into(),
+        ));
     }
     let initial_cap = (meta.len() as usize).min(MAX_EDIT_SIZE as usize);
     let mut content = Vec::with_capacity(initial_cap);
     file.take(MAX_EDIT_SIZE + 1).read_to_end(&mut content)?;
     if content.len() as u64 > MAX_EDIT_SIZE {
-        return Err(AppError::Transfer(format!(
-            "Fichier trop volumineux (max {} Mo).",
-            MAX_EDIT_SIZE / (1024 * 1024)
-        )));
+        return Err(AppError::Transfer(
+            format!(
+                "Fichier trop volumineux (max {} Mo).",
+                MAX_EDIT_SIZE / (1024 * 1024)
+            )
+            .into(),
+        ));
     }
     Ok(Some(content))
 }

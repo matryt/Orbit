@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { HostKeyPromptRequest, HostKeyDecision } from '../../types';
 import { storageApi, isTauri } from '../../services/storageApi';
 import { ShieldCheck, ShieldAlert, Copy, Check, X, AlertTriangle, KeyRound, AlertCircle } from 'lucide-react';
+import { errorMessage } from '../../i18n/errors';
 
 export const HostKeyVerificationModal: React.FC = () => {
   const [prompts, setPrompts] = useState<HostKeyPromptRequest[]>([]);
@@ -103,7 +104,7 @@ export const HostKeyVerificationModal: React.FC = () => {
     } catch (err: any) {
       console.error('Failed to respond to host key prompt:', err);
       setSubmitError(
-        err?.message || "Échec de l'envoi de la décision. La fenêtre reste ouverte pour vous permettre de réessayer."
+        errorMessage(err, "Échec de l'envoi de la décision. La fenêtre reste ouverte pour vous permettre de réessayer.")
       );
     } finally {
       setIsSubmitting(false);

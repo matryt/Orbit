@@ -146,6 +146,8 @@ export interface ConnectionTestResult {
   success: boolean;
   message: string;
   logs: string[];
+  /** Structured failure from the backend (see `src/lib/backendError.ts`). */
+  error?: import('../lib/backendError').BackendError;
 }
 
 export interface HostKeyPromptRequest {

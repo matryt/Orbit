@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { type as getOsType } from '@tauri-apps/plugin-os';
+import { errorMessage } from '../../i18n/errors';
 
 type InstallPhase =
   | { kind: 'idle' }
@@ -162,7 +163,7 @@ export const UpdateModal: React.FC = () => {
       setPhase({ kind: 'ready', version: normalizeVersion(update.version) });
     } catch (err: unknown) {
       console.warn('In-app update failed:', err);
-      const message = typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       setPhase({ kind: 'error', message: message || "L'installation de la mise à jour a échoué." });
     }
   };

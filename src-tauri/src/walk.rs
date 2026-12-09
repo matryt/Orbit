@@ -33,9 +33,10 @@ pub struct LocalWalkResult {
 }
 
 pub(crate) fn too_many_entries() -> AppError {
-    AppError::InvalidPath(format!(
-        "Le dossier contient plus de {MAX_WALK_ENTRIES} éléments, transfert refusé."
-    ))
+    AppError::InvalidPath(
+        format!("Le dossier contient plus de {MAX_WALK_ENTRIES} éléments, transfert refusé.")
+            .into(),
+    )
 }
 
 /// True when every `/`-separated segment is a plain name. Remote names come from the server
@@ -211,7 +212,7 @@ pub fn dir_size_local(root: &Path) -> Result<DirSize, AppError> {
 pub fn walk_local(root: &Path) -> Result<LocalWalkResult, AppError> {
     let meta = std::fs::metadata(root).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            AppError::NotFound(format!("Chemin introuvable : {}", root.display()))
+            AppError::NotFound(format!("Chemin introuvable : {}", root.display()).into())
         } else {
             AppError::from(e)
         }
@@ -249,10 +250,10 @@ pub fn walk_local(root: &Path) -> Result<LocalWalkResult, AppError> {
                     // Any other error (e.g. permission denied on the target) would make the
                     // upload silently incomplete: report it instead.
                     Err(e) => {
-                        return Err(AppError::Io(format!(
-                            "Lien symbolique illisible « {} » : {}",
-                            relative_path, e
-                        )));
+                        return Err(AppError::Io(
+                            format!("Lien symbolique illisible « {} » : {}", relative_path, e)
+                                .into(),
+                        ));
                     }
                 }
             } else if file_type.is_dir() {

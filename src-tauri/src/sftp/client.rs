@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::models::{
     FileEntry, HostKeyDecision, HostKeyPromptRequest, RemoteFingerprint, SftpConnectConfig,
     SudoCapability,
@@ -620,7 +620,13 @@ impl SftpProvider {
                         now()
                     ));
                     return Err((
-                        AppError::Ssh(format!("Connexion annulée : {reason}")),
+                        AppError::Ssh(
+                            coded(
+                                "ssh.host_key_rejected",
+                                format!("Connexion annulée : {reason}"),
+                            )
+                            .with("target", target_label),
+                        ),
                         logs.clone(),
                     ));
                 }
@@ -639,7 +645,16 @@ impl SftpProvider {
                         "[{}] [{target_label}] ℹ️ Si le serveur a été réinstallé, supprimez l'ancienne clé avec : ssh-keygen -R {target_spec}",
                         now()
                     ));
-                    return Err((AppError::Ssh(err_msg), logs.clone()));
+                    return Err((
+                        AppError::Ssh(
+                            coded("ssh.host_key_changed", err_msg)
+                                .with("target", target_label)
+                                .with("addr", addr)
+                                .with("line", line)
+                                .with("host", target_spec),
+                        ),
+                        logs.clone(),
+                    ));
                 }
 
                 if let Some(HostKeyStatus::CheckFailed(reason)) = recorded_status {
@@ -647,19 +662,41 @@ impl SftpProvider {
                         "Échec de vérification de la clé d'hôte SSH ({target_label}) : {reason}"
                     );
                     logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                    return Err((AppError::Ssh(err_msg), logs.clone()));
+                    return Err((
+                        AppError::Ssh(
+                            coded("ssh.host_key_check_failed", err_msg)
+                                .with("target", target_label)
+                                .with("detail", reason),
+                        ),
+                        logs.clone(),
+                    ));
                 }
 
                 let err_msg = format!("Échec de connexion SSH vers {target_label} ({addr}): {e}");
                 logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((AppError::Ssh(err_msg), logs.clone()));
+                return Err((
+                    AppError::Ssh(
+                        coded("ssh.handshake_failed", err_msg)
+                            .with("target", target_label)
+                            .with("addr", addr)
+                            .with("detail", e),
+                    ),
+                    logs.clone(),
+                ));
             }
             Err(_) => {
                 let err_msg = format!(
                     "Délai d'attente dépassé (timeout 15s) lors de la négociation SSH avec {target_label} ({addr})"
                 );
                 logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((AppError::Ssh(err_msg), logs.clone()));
+                return Err((
+                    AppError::Ssh(
+                        coded("ssh.handshake_timeout", err_msg)
+                            .with("target", target_label)
+                            .with("addr", addr),
+                    ),
+                    logs.clone(),
+                ));
             }
         };
 
@@ -850,7 +887,13 @@ impl SftpProvider {
                     p.display()
                 );
                 logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((AppError::Auth(err_msg), logs.clone()));
+                return Err((
+                    AppError::Auth(
+                        coded("auth.agent_public_key_unreadable", err_msg)
+                            .with("path", p.display()),
+                    ),
+                    logs.clone(),
+                ));
             }
             let outcome = Self::try_agent_auth(
                 handle,
@@ -862,20 +905,31 @@ impl SftpProvider {
                 logs,
             )
             .await;
-            let err_msg = match outcome {
+            // Literal codes in each arm, so the frontend error-code test can find them.
+            let detail = match outcome {
                 AgentAuthOutcome::Accepted => return Ok(()),
-                AgentAuthOutcome::Unavailable(failure) => {
-                    format!("{} ({target_label})", failure.message())
-                }
-                AgentAuthOutcome::SigningFailed => {
-                    format!("L'agent SSH n'a pas signé la demande ({target_label})")
-                }
-                AgentAuthOutcome::Rejected => {
-                    format!("Le serveur ({target_label}) a refusé les clés de l'agent SSH")
-                }
+                AgentAuthOutcome::Unavailable(failure) => coded(
+                    failure.code(),
+                    format!("{} ({target_label})", failure.message()),
+                ),
+                AgentAuthOutcome::SigningFailed => coded(
+                    "auth.agent_signing_failed",
+                    format!("L'agent SSH n'a pas signé la demande ({target_label})"),
+                ),
+                AgentAuthOutcome::Rejected => coded(
+                    "auth.agent_keys_rejected",
+                    format!("Le serveur ({target_label}) a refusé les clés de l'agent SSH"),
+                ),
             };
-            logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-            return Err((AppError::Auth(err_msg), logs.clone()));
+            logs.push(format!(
+                "[{}] [{target_label}] ❌ {}",
+                now(),
+                detail.message
+            ));
+            return Err((
+                AppError::Auth(detail.with("target", target_label)),
+                logs.clone(),
+            ));
         }
 
         if let Some(expanded_path) = key_path {
@@ -893,7 +947,7 @@ impl SftpProvider {
             .await
             .map_err(|e| {
                 (
-                    AppError::Io(format!("Thread execution error while loading key: {e}")),
+                    AppError::Io(format!("Thread execution error while loading key: {e}").into()),
                     logs.clone(),
                 )
             })?;
@@ -947,7 +1001,14 @@ impl SftpProvider {
                         "[{}] [{target_label}] ℹ️ Conseil: Vérifiez le chemin ou saisissez la passphrase si la clé est chiffrée.",
                         now()
                     ));
-                    return Err((AppError::Auth(err_msg), logs.clone()));
+                    return Err((
+                        AppError::Auth(
+                            coded("auth.key_load_failed", err_msg)
+                                .with("path", expanded_path.display())
+                                .with("detail", e),
+                        ),
+                        logs.clone(),
+                    ));
                 }
             };
 
@@ -1001,7 +1062,12 @@ impl SftpProvider {
                     "Le serveur SSH ({target_label}) a rejeté la clé publique pour tous les algorithmes (SSH_MSG_USERAUTH_FAILURE)"
                 );
                 logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((AppError::Auth(err_msg), logs.clone()));
+                return Err((
+                    AppError::Auth(
+                        coded("auth.key_rejected", err_msg).with("target", target_label),
+                    ),
+                    logs.clone(),
+                ));
             }
         } else if let Some(pwd) = req.password.filter(|p| !p.is_empty()) {
             logs.push(format!(
@@ -1019,13 +1085,25 @@ impl SftpProvider {
                     let err_msg =
                         format!("Nom d'utilisateur ou mot de passe incorrect sur {target_label}");
                     logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                    return Err((AppError::Auth(err_msg), logs.clone()));
+                    return Err((
+                        AppError::Auth(
+                            coded("auth.password_rejected", err_msg).with("target", target_label),
+                        ),
+                        logs.clone(),
+                    ));
                 }
                 Err(e) => {
                     let err_msg =
                         format!("Erreur lors de l'authentification sur {target_label}: {e}");
                     logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                    return Err((AppError::Auth(err_msg), logs.clone()));
+                    return Err((
+                        AppError::Auth(
+                            coded("auth.failed", err_msg)
+                                .with("target", target_label)
+                                .with("detail", e),
+                        ),
+                        logs.clone(),
+                    ));
                 }
             }
         } else {
@@ -1114,7 +1192,12 @@ impl SftpProvider {
                 let err_msg =
                     format!("Aucun mot de passe ni clé SSH valide fournie pour {target_label}");
                 logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((AppError::Auth(err_msg), logs.clone()));
+                return Err((
+                    AppError::Auth(
+                        coded("auth.no_credentials", err_msg).with("target", target_label),
+                    ),
+                    logs.clone(),
+                ));
             }
         }
 
@@ -1154,14 +1237,28 @@ impl SftpProvider {
                             "Échec d'enregistrement de la clé ({target_label}) dans ~/.ssh/known_hosts : {e}"
                         );
                         logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                        return Err((AppError::Io(err_msg), logs.clone()));
+                        return Err((
+                            AppError::Io(
+                                coded("ssh.known_hosts_write_failed", err_msg)
+                                    .with("target", target_label)
+                                    .with("detail", e),
+                            ),
+                            logs.clone(),
+                        ));
                     }
                     Err(e) => {
                         let err_msg = format!(
                             "Erreur système lors de l'enregistrement de la clé ({target_label}) : {e}"
                         );
                         logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                        return Err((AppError::Io(err_msg), logs.clone()));
+                        return Err((
+                            AppError::Io(
+                                coded("ssh.known_hosts_write_failed", err_msg)
+                                    .with("target", target_label)
+                                    .with("detail", e),
+                            ),
+                            logs.clone(),
+                        ));
                     }
                 }
             }
@@ -1188,14 +1285,28 @@ impl SftpProvider {
                             "Échec du remplacement de la clé ({target_label}) dans ~/.ssh/known_hosts : {e}"
                         );
                         logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                        return Err((AppError::Io(err_msg), logs.clone()));
+                        return Err((
+                            AppError::Io(
+                                coded("ssh.known_hosts_write_failed", err_msg)
+                                    .with("target", target_label)
+                                    .with("detail", e),
+                            ),
+                            logs.clone(),
+                        ));
                     }
                     Err(e) => {
                         let err_msg = format!(
                             "Erreur système lors du remplacement de la clé ({target_label}) : {e}"
                         );
                         logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                        return Err((AppError::Io(err_msg), logs.clone()));
+                        return Err((
+                            AppError::Io(
+                                coded("ssh.known_hosts_write_failed", err_msg)
+                                    .with("target", target_label)
+                                    .with("detail", e),
+                            ),
+                            logs.clone(),
+                        ));
                     }
                 }
             }
@@ -1271,7 +1382,10 @@ impl SftpProvider {
                 .as_deref()
                 .filter(|h| !h.trim().is_empty())
                 .ok_or_else(|| {
-                    let err = AppError::Config("L'adresse de l'hôte bastion est requise.".into());
+                    let err = AppError::Config(coded(
+                        "config.bastion_host_required",
+                        "L'adresse de l'hôte bastion est requise.",
+                    ));
                     logs.push(format!("[{}] ❌ {err}", now()));
                     (err, logs.clone())
                 })?;
@@ -1317,9 +1431,13 @@ impl SftpProvider {
                     return Err((e, logs));
                 }
                 Err(_) => {
-                    let err = AppError::Io(format!(
-                        "Délai d'attente dépassé (15s) lors de la connexion au proxy {p_display_addr}"
-                    ));
+                    let err = AppError::Io(
+                        coded(
+                            "proxy.connect_timeout",
+                            format!("Délai d'attente dépassé (15s) lors de la connexion au proxy {p_display_addr}"),
+                        )
+                        .with("addr", &p_display_addr),
+                    );
                     logs.push(format!("[{}] ❌ {err}", now()));
                     return Err((err, logs));
                 }
@@ -1346,14 +1464,24 @@ impl SftpProvider {
                 Ok(Err(e)) => {
                     let err_msg = format!("Échec de connexion réseau vers {addr}: {e}");
                     logs.push(format!("[{}] ❌ {err_msg}", now()));
-                    return Err((AppError::Io(err_msg), logs));
+                    return Err((
+                        AppError::Io(
+                            coded("net.connect_failed", err_msg)
+                                .with("addr", addr)
+                                .with("detail", e),
+                        ),
+                        logs,
+                    ));
                 }
                 Err(_) => {
                     let err_msg = format!(
                         "Délai d'attente dépassé (15s) lors de la connexion réseau vers {addr}"
                     );
                     logs.push(format!("[{}] ❌ {err_msg}", now()));
-                    return Err((AppError::Io(err_msg), logs));
+                    return Err((
+                        AppError::Io(coded("net.connect_timeout", err_msg).with("addr", addr)),
+                        logs,
+                    ));
                 }
             }
         };
@@ -1435,7 +1563,14 @@ impl SftpProvider {
                         config.host, config.port
                     );
                     logs.push(format!("[{}] ❌ {err_msg}", now()));
-                    return Err((AppError::Ssh(err_msg), logs));
+                    return Err((
+                        AppError::Ssh(
+                            coded("ssh.bastion_tunnel_refused", err_msg)
+                                .with("target", format!("{}:{}", config.host, config.port))
+                                .with("detail", e),
+                        ),
+                        logs,
+                    ));
                 }
                 Err(_) => {
                     let err_msg = format!(
@@ -1443,7 +1578,13 @@ impl SftpProvider {
                         config.host, config.port
                     );
                     logs.push(format!("[{}] ❌ {err_msg}", now()));
-                    return Err((AppError::Io(err_msg), logs));
+                    return Err((
+                        AppError::Io(
+                            coded("ssh.bastion_tunnel_timeout", err_msg)
+                                .with("target", format!("{}:{}", config.host, config.port)),
+                        ),
+                        logs,
+                    ));
                 }
             };
 
@@ -1497,7 +1638,10 @@ impl SftpProvider {
             Err(e) => {
                 let err_msg = format!("Impossible d'ouvrir le canal SSH: {e}");
                 logs.push(format!("[{}] ❌ {}", now(), err_msg));
-                return Err((AppError::Sftp(err_msg), logs));
+                return Err((
+                    AppError::Sftp(coded("ssh.channel_open_failed", err_msg).with("detail", e)),
+                    logs,
+                ));
             }
         };
 
@@ -1518,7 +1662,10 @@ impl SftpProvider {
                     let err_msg =
                         format!("Le serveur SSH a refusé l'exécution de sudo sftp-server: {e}");
                     logs.push(format!("[{}] ❌ {}", now(), err_msg));
-                    return Err((AppError::Sftp(err_msg), logs));
+                    return Err((
+                        AppError::Sftp(coded("sftp.sudo_exec_refused", err_msg).with("detail", e)),
+                        logs,
+                    ));
                 }
             }
 
@@ -1535,7 +1682,10 @@ impl SftpProvider {
                         "Échec d'initialisation SFTP sous sudo (vérifiez vos droits sudo / NOPASSWD): {e}"
                     );
                     logs.push(format!("[{}] ❌ {}", now(), err_msg));
-                    return Err((AppError::Sftp(err_msg), logs));
+                    return Err((
+                        AppError::Sftp(coded("sftp.sudo_init_failed", err_msg).with("detail", e)),
+                        logs,
+                    ));
                 }
             }
         } else {
@@ -1553,7 +1703,10 @@ impl SftpProvider {
                         "[{}] ℹ️ Conseil: Assurez-vous que la ligne 'Subsystem sftp' est activée dans /etc/ssh/sshd_config sur le serveur distant.",
                         now()
                     ));
-                    return Err((AppError::Sftp(err_msg), logs));
+                    return Err((
+                        AppError::Sftp(coded("sftp.subsystem_refused", err_msg).with("detail", e)),
+                        logs,
+                    ));
                 }
             }
 
@@ -1565,7 +1718,10 @@ impl SftpProvider {
                 Err(e) => {
                     let err_msg = format!("Échec d'initialisation du protocole SFTP: {e}");
                     logs.push(format!("[{}] ❌ {}", now(), err_msg));
-                    return Err((AppError::Sftp(err_msg), logs));
+                    return Err((
+                        AppError::Sftp(coded("sftp.init_failed", err_msg).with("detail", e)),
+                        logs,
+                    ));
                 }
             }
         };
@@ -1643,7 +1799,7 @@ impl SftpProvider {
                 .find(|(_, name)| name.as_str() == trimmed)
                 .map(|(gid, _)| *gid)
                 .ok_or_else(|| {
-                    AppError::NotFound(format!("Groupe distant '{trimmed}' introuvable"))
+                    AppError::NotFound(format!("Groupe distant '{trimmed}' introuvable").into())
                 })
         } else {
             identities
@@ -1652,7 +1808,9 @@ impl SftpProvider {
                 .find(|(_, name)| name.as_str() == trimmed)
                 .map(|(uid, _)| *uid)
                 .ok_or_else(|| {
-                    AppError::NotFound(format!("Utilisateur distant '{trimmed}' introuvable"))
+                    AppError::NotFound(
+                        format!("Utilisateur distant '{trimmed}' introuvable").into(),
+                    )
                 })
         }
     }
@@ -1787,7 +1945,8 @@ impl SftpProvider {
             Ok(_) => return Ok(None),
             Err(e) if is_no_such_file(&e) => return Ok(None),
             Err(e) => {
-                let err = AppError::Sftp(format!("Cannot stat temporary file {tmp_path}: {e}"));
+                let err =
+                    AppError::Sftp(format!("Cannot stat temporary file {tmp_path}: {e}").into());
                 transfer.save_resume_point(point);
                 return Err(err);
             }
@@ -1835,7 +1994,7 @@ impl SftpProvider {
             return Ok(None);
         }
         transfer.save_resume_point(point);
-        Err(AppError::Sftp(cause))
+        Err(AppError::Sftp(cause.into()))
     }
 
     async fn stream_upload(
@@ -1851,7 +2010,7 @@ impl SftpProvider {
             let n = local_file
                 .read(&mut buffer)
                 .await
-                .map_err(|e| AppError::Io(format!("Error reading local file: {e}")))?;
+                .map_err(|e| AppError::Io(format!("Error reading local file: {e}").into()))?;
             if n == 0 {
                 break;
             }
@@ -1861,7 +2020,7 @@ impl SftpProvider {
                     remote_file
                         .write_all(&buffer[..n])
                         .await
-                        .map_err(|e| AppError::Sftp(format!("Error writing to SFTP: {e}")))
+                        .map_err(|e| AppError::Sftp(format!("Error writing to SFTP: {e}").into()))
                 })
                 .await?;
 
@@ -1873,7 +2032,7 @@ impl SftpProvider {
                 remote_file
                     .close()
                     .await
-                    .map_err(|e| AppError::Sftp(format!("Error closing remote file: {e}")))
+                    .map_err(|e| AppError::Sftp(format!("Error closing remote file: {e}").into()))
             })
             .await
     }
@@ -2049,16 +2208,19 @@ fn format_mtime(mtime: Option<u32>) -> String {
 pub fn validate_path_safety(path: &str) -> Result<(), AppError> {
     if path.contains('\0') {
         return Err(AppError::InvalidPath(
-            "Chemin non sécurisé : présence d'un octet nul".to_string(),
+            "Chemin non sécurisé : présence d'un octet nul"
+                .to_string()
+                .into(),
         ));
     }
 
     let normalized = path.replace('\\', "/");
     for segment in normalized.split('/') {
         if segment == ".." {
-            return Err(AppError::InvalidPath(format!(
-                "Chemin non sécurisé (tentative de Directory Traversal '..') : {path}"
-            )));
+            return Err(AppError::InvalidPath(
+                format!("Chemin non sécurisé (tentative de Directory Traversal '..') : {path}")
+                    .into(),
+            ));
         }
     }
 
@@ -2069,10 +2231,13 @@ pub fn validate_path_safety(path: &str) -> Result<(), AppError> {
 pub fn validate_local_path_safety(path: &std::path::Path) -> Result<(), AppError> {
     for component in path.components() {
         if let std::path::Component::ParentDir = component {
-            return Err(AppError::InvalidPath(format!(
-                "Chemin local non sécurisé (tentative de Directory Traversal '..') : {}",
-                path.display()
-            )));
+            return Err(AppError::InvalidPath(
+                format!(
+                    "Chemin local non sécurisé (tentative de Directory Traversal '..') : {}",
+                    path.display()
+                )
+                .into(),
+            ));
         }
     }
     Ok(())
@@ -2081,7 +2246,7 @@ pub fn validate_local_path_safety(path: &std::path::Path) -> Result<(), AppError
 async fn remove_dir_all_sftp(session: &SftpSession, path: &str) -> Result<(), AppError> {
     validate_path_safety(path)?;
     let read_dir = session.read_dir(path).await.map_err(|e| {
-        AppError::Sftp(format!("Failed to read directory {path} for deletion: {e}"))
+        AppError::Sftp(format!("Failed to read directory {path} for deletion: {e}").into())
     })?;
 
     for entry in read_dir {
@@ -2101,22 +2266,21 @@ async fn remove_dir_all_sftp(session: &SftpSession, path: &str) -> Result<(), Ap
         if file_type.is_symlink() {
             // Never follow symlinks when deleting! A symlink (even to a directory) is removed with remove_file.
             session.remove_file(&child_path).await.map_err(|e| {
-                AppError::Sftp(format!("Failed to remove symlink {child_path}: {e}"))
+                AppError::Sftp(format!("Failed to remove symlink {child_path}: {e}").into())
             })?;
         } else if file_type.is_dir() {
             Box::pin(remove_dir_all_sftp(session, &child_path)).await?;
         } else {
-            session
-                .remove_file(&child_path)
-                .await
-                .map_err(|e| AppError::Sftp(format!("Failed to remove file {child_path}: {e}")))?;
+            session.remove_file(&child_path).await.map_err(|e| {
+                AppError::Sftp(format!("Failed to remove file {child_path}: {e}").into())
+            })?;
         }
     }
 
     session
         .remove_dir(path)
         .await
-        .map_err(|e| AppError::Sftp(format!("Failed to remove directory {path}: {e}")))?;
+        .map_err(|e| AppError::Sftp(format!("Failed to remove directory {path}: {e}").into()))?;
 
     Ok(())
 }
@@ -2124,9 +2288,22 @@ async fn remove_dir_all_sftp(session: &SftpSession, path: &str) -> Result<(), Ap
 fn sftp_err(action: &str, path: &str, e: impl std::fmt::Display) -> AppError {
     let msg = e.to_string();
     if msg.to_lowercase().contains("permission denied") {
-        AppError::PermissionDenied(format!("Permission refusée : {action} '{path}'"))
+        AppError::PermissionDenied(
+            coded(
+                "sftp.permission_denied",
+                format!("Permission refusée : {action} '{path}'"),
+            )
+            .with("path", path),
+        )
     } else {
-        AppError::Sftp(format!("Échec : {action} '{path}' : {msg}"))
+        AppError::Sftp(
+            coded(
+                "sftp.operation_failed",
+                format!("Échec : {action} '{path}' : {msg}"),
+            )
+            .with("path", path)
+            .with("detail", msg),
+        )
     }
 }
 
@@ -2264,9 +2441,15 @@ impl StorageProvider for SftpProvider {
         let read_dir = self.session.read_dir(dir_path).await.map_err(|e| {
             let err_str = e.to_string();
             if err_str.to_lowercase().contains("permission denied") {
-                AppError::PermissionDenied(format!("Permission denied: cannot access '{dir_path}'"))
+                AppError::PermissionDenied(
+                    coded(
+                        "sftp.permission_denied",
+                        format!("Permission denied: cannot access \'{dir_path}\'"),
+                    )
+                    .with("path", dir_path),
+                )
             } else {
-                AppError::Sftp(format!("Failed to list directory {dir_path}: {e}"))
+                AppError::Sftp(format!("Failed to list directory {dir_path}: {e}").into())
             }
         })?;
 
@@ -2333,10 +2516,9 @@ impl StorageProvider for SftpProvider {
 
     async fn create_dir(&self, path: &str) -> Result<(), AppError> {
         validate_path_safety(path)?;
-        self.session
-            .create_dir(path)
-            .await
-            .map_err(|e| AppError::Sftp(format!("Failed to create directory {path}: {e}")))?;
+        self.session.create_dir(path).await.map_err(|e| {
+            AppError::Sftp(format!("Failed to create directory {path}: {e}").into())
+        })?;
         Ok(())
     }
 
@@ -2348,7 +2530,7 @@ impl StorageProvider for SftpProvider {
             self.session
                 .remove_file(path)
                 .await
-                .map_err(|e| AppError::Sftp(format!("Failed to remove file {path}: {e}")))?;
+                .map_err(|e| AppError::Sftp(format!("Failed to remove file {path}: {e}").into()))?;
             Ok(())
         }
     }
@@ -2357,7 +2539,7 @@ impl StorageProvider for SftpProvider {
         validate_path_safety(old_path)?;
         validate_path_safety(new_path)?;
         self.session.rename(old_path, new_path).await.map_err(|e| {
-            AppError::Sftp(format!("Failed to rename {old_path} to {new_path}: {e}"))
+            AppError::Sftp(format!("Failed to rename {old_path} to {new_path}: {e}").into())
         })?;
         Ok(())
     }
@@ -2384,9 +2566,9 @@ impl StorageProvider for SftpProvider {
         validate_path_safety(src)?;
         validate_path_safety(dst)?;
         if self.session.symlink_metadata(dst).await.is_ok() {
-            return Err(AppError::InvalidPath(format!(
-                "Un élément nommé '{dst}' existe déjà"
-            )));
+            return Err(AppError::InvalidPath(
+                format!("Un élément nommé '{dst}' existe déjà").into(),
+            ));
         }
         let is_symlink = self
             .session
@@ -2415,13 +2597,13 @@ impl StorageProvider for SftpProvider {
             .session
             .open(path)
             .await
-            .map_err(|e| AppError::Sftp(format!("Failed to open file {path}: {e}")))?;
+            .map_err(|e| AppError::Sftp(format!("Failed to open file {path}: {e}").into()))?;
 
         let mut buffer = vec![0u8; crate::provider::clamp_preview_len(max_bytes)];
         let bytes_read = file
             .read(&mut buffer)
             .await
-            .map_err(|e| AppError::Io(format!("Failed to read preview: {e}")))?;
+            .map_err(|e| AppError::Io(format!("Failed to read preview: {e}").into()))?;
 
         buffer.truncate(bytes_read);
         Ok(buffer)
@@ -2437,16 +2619,13 @@ impl StorageProvider for SftpProvider {
         validate_path_safety(&remote_path)?;
 
         let mut local_file = tokio::fs::File::open(&local_path).await.map_err(|e| {
-            AppError::Io(format!(
-                "Cannot open local file {}: {e}",
-                local_path.display()
-            ))
+            AppError::Io(format!("Cannot open local file {}: {e}", local_path.display()).into())
         })?;
 
         let local_meta = local_file
             .metadata()
             .await
-            .map_err(|e| AppError::Io(format!("Cannot get local file size: {e}")))?;
+            .map_err(|e| AppError::Io(format!("Cannot get local file size: {e}").into()))?;
         let total_bytes = local_meta.len();
         let source = LocalFileStamp::of(&local_meta);
 
@@ -2485,7 +2664,7 @@ impl StorageProvider for SftpProvider {
             local_file
                 .seek(std::io::SeekFrom::Start(offset))
                 .await
-                .map_err(|e| AppError::Io(format!("Cannot seek local file: {e}")))?;
+                .map_err(|e| AppError::Io(format!("Cannot seek local file: {e}").into()))?;
         }
         transfer.start_at(total_bytes, offset);
 
@@ -2559,9 +2738,9 @@ impl StorageProvider for SftpProvider {
                         );
                         let _ = self.session.remove_file(&tmp_path).await;
                         if let Err(seek_err) = local_file.rewind().await {
-                            return Err(AppError::Io(format!(
-                                "Cannot rewind local file: {seek_err}"
-                            )));
+                            return Err(AppError::Io(
+                                format!("Cannot rewind local file: {seek_err}").into(),
+                            ));
                         }
                         transfer.start(total_bytes);
                     }
@@ -2575,10 +2754,9 @@ impl StorageProvider for SftpProvider {
         }
 
         // Direct upload fallback (if temp file or rename is forbidden by server)
-        let remote_file =
-            self.session.create(&remote_path).await.map_err(|e| {
-                AppError::Sftp(format!("Cannot create remote file {remote_path}: {e}"))
-            })?;
+        let remote_file = self.session.create(&remote_path).await.map_err(|e| {
+            AppError::Sftp(format!("Cannot create remote file {remote_path}: {e}").into())
+        })?;
 
         let copy_result = self
             .stream_upload(&mut local_file, remote_file, transfer)
@@ -2611,7 +2789,7 @@ impl StorageProvider for SftpProvider {
         let mut remote_file = match transfer
             .guard(async {
                 self.session.open(&remote_path).await.map_err(|e| {
-                    AppError::Sftp(format!("Cannot open remote file {remote_path}: {e}"))
+                    AppError::Sftp(format!("Cannot open remote file {remote_path}: {e}").into())
                 })
             })
             .await
@@ -2628,10 +2806,9 @@ impl StorageProvider for SftpProvider {
 
         let meta = match transfer
             .guard(async {
-                remote_file
-                    .metadata()
-                    .await
-                    .map_err(|e| AppError::Sftp(format!("Cannot get remote file metadata: {e}")))
+                remote_file.metadata().await.map_err(|e| {
+                    AppError::Sftp(format!("Cannot get remote file metadata: {e}").into())
+                })
             })
             .await
         {
@@ -2677,20 +2854,18 @@ impl StorageProvider for SftpProvider {
 
                 let n = transfer
                     .guard(async {
-                        remote_file
-                            .read(&mut buffer)
-                            .await
-                            .map_err(|e| AppError::Sftp(format!("Error reading from SFTP: {e}")))
+                        remote_file.read(&mut buffer).await.map_err(|e| {
+                            AppError::Sftp(format!("Error reading from SFTP: {e}").into())
+                        })
                     })
                     .await?;
                 if n == 0 {
                     break;
                 }
 
-                local_file
-                    .write_all(&buffer[..n])
-                    .await
-                    .map_err(|e| AppError::Io(format!("Error writing to local file: {e}")))?;
+                local_file.write_all(&buffer[..n]).await.map_err(|e| {
+                    AppError::Io(format!("Error writing to local file: {e}").into())
+                })?;
                 written += n as u64;
 
                 transfer.advance(n as u64);
@@ -2699,7 +2874,7 @@ impl StorageProvider for SftpProvider {
             local_file
                 .flush()
                 .await
-                .map_err(|e| AppError::Io(format!("Error flushing local file: {e}")))
+                .map_err(|e| AppError::Io(format!("Error flushing local file: {e}").into()))
         }
         .await;
 
@@ -2775,9 +2950,10 @@ impl StorageProvider for SftpProvider {
                     let mut c_gid = resolved_gid;
                     if c_uid.is_none() || c_gid.is_none() {
                         let meta = self.session.metadata(&child_path).await.map_err(|e| {
-                            AppError::Sftp(format!(
-                                "Échec de lecture des métadonnées de '{child_path}': {e}"
-                            ))
+                            AppError::Sftp(
+                                format!("Échec de lecture des métadonnées de '{child_path}': {e}")
+                                    .into(),
+                            )
                         })?;
                         if c_uid.is_none() {
                             c_uid = meta.uid;
@@ -2797,9 +2973,10 @@ impl StorageProvider for SftpProvider {
                     .set_metadata(&child_path, child_attrs)
                     .await
                     .map_err(|e| {
-                        AppError::Sftp(format!(
-                            "Échec de modification des attributs de '{child_path}': {e}"
-                        ))
+                        AppError::Sftp(
+                            format!("Échec de modification des attributs de '{child_path}': {e}")
+                                .into(),
+                        )
                     })?;
             }
         }
@@ -2813,7 +2990,9 @@ impl StorageProvider for SftpProvider {
             let mut r_gid = resolved_gid;
             if r_uid.is_none() || r_gid.is_none() {
                 let meta = self.session.metadata(path).await.map_err(|e| {
-                    AppError::Sftp(format!("Échec de lecture des métadonnées de '{path}': {e}"))
+                    AppError::Sftp(
+                        format!("Échec de lecture des métadonnées de '{path}': {e}").into(),
+                    )
                 })?;
                 if r_uid.is_none() {
                     r_uid = meta.uid;
@@ -2836,11 +3015,22 @@ impl StorageProvider for SftpProvider {
             .map_err(|e| {
                 let err_str = e.to_string();
                 if err_str.to_lowercase().contains("permission denied") {
-                    AppError::PermissionDenied(format!("Permission refusée pour modifier '{path}' (droits administrateur / sudo requis pour changer le propriétaire)"))
+                    let detail = if change_ownership {
+                        coded(
+                            "permissions.chown_denied",
+                            format!("Permission refusée pour modifier '{path}' (droits administrateur / sudo requis pour changer le propriétaire)"),
+                        )
+                    } else {
+                        coded(
+                            "permissions.update_denied",
+                            format!("Permission refusée pour modifier les attributs de '{path}'"),
+                        )
+                    };
+                    AppError::PermissionDenied(detail.with("path", path))
                 } else {
                     AppError::Sftp(format!(
                         "Échec de modification des attributs de '{path}': {e}"
-                    ))
+                    ).into())
                 }
             })?;
 
@@ -2852,18 +3042,20 @@ impl StorageProvider for SftpProvider {
         let meta = self.session.metadata(path).await.map_err(|e| {
             let msg = e.to_string();
             if msg.to_lowercase().contains("no such file") {
-                AppError::NotFound(format!("Fichier distant introuvable : {path}"))
+                AppError::NotFound(format!("Fichier distant introuvable : {path}").into())
             } else {
-                AppError::Sftp(format!("Cannot stat {path}: {e}"))
+                AppError::Sftp(format!("Cannot stat {path}: {e}").into())
             }
         })?;
         if meta.is_dir() {
-            return Err(AppError::InvalidPath(format!("{path} est un dossier")));
+            return Err(AppError::InvalidPath(
+                format!("{path} est un dossier").into(),
+            ));
         }
         if !meta.is_regular() {
-            return Err(AppError::InvalidPath(format!(
-                "{path} n'est pas un fichier ordinaire"
-            )));
+            return Err(AppError::InvalidPath(
+                format!("{path} n'est pas un fichier ordinaire").into(),
+            ));
         }
         Ok(RemoteFingerprint {
             size: meta.size.unwrap_or(0),

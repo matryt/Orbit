@@ -10,6 +10,7 @@ import {
   parseDuration,
 } from '../../lib/presignDuration';
 import { isInsecureRemoteEndpoint } from '../../lib/s3Utils';
+import { errorMessage } from '../../i18n/errors';
 
 interface ShareLinkModalProps {
   file: FileEntry | null;
@@ -86,7 +87,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
       const url = await storageApi.presignedUrl(profileId, file.path, parsed.seconds);
       setLink({ url, seconds: parsed.seconds, expiresAt: new Date(Date.now() + parsed.seconds * 1000) });
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       setError(msg);
     } finally {
       setIsGenerating(false);
