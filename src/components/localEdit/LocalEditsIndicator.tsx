@@ -5,6 +5,7 @@ import { unsyncedLocalEdits } from '../../lib/localEdits';
 import type { LocalEditInfo } from '../../types';
 import { formatDate } from '../../lib/utils';
 import { ask } from '@tauri-apps/plugin-dialog';
+import { errorMessage } from '../../i18n/errors';
 
 const STATUS_LABEL: Record<LocalEditInfo['status'], string> = {
   synced: 'Synchronisé',
@@ -84,7 +85,7 @@ export const LocalEditsIndicator: React.FC = () => {
                 </div>
                 {edit.message && (
                   <div className={`mt-1 text-[11px] ${edit.status === 'synced' ? 'text-fg-muted' : 'text-amber-700 dark:text-amber-300'}`}>
-                    {edit.message}
+                    {errorMessage(edit.message)}
                   </div>
                 )}
                 {edit.last_synced_at && edit.status === 'synced' && !edit.message && (

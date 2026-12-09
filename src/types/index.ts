@@ -105,13 +105,22 @@ export type LocalEditStatus = 'synced' | 'uploading' | 'conflict' | 'error';
 /** User decision for a local edit in conflict or in error. */
 export type LocalEditAction = 'overwrite' | 'reload' | 'retry';
 
+export interface LocalEditMessage {
+  /** Raw technical text, shown when there is no code or no translation. */
+  message: string;
+  /** Translation key under the `errors` namespace, e.g. 'local_edit.remote_modified'. */
+  code?: string;
+  params?: Record<string, string>;
+}
+
 export interface LocalEditInfo {
   id: string;
   profile_id: string;
   remote_path: string;
   file_name: string;
   status: LocalEditStatus;
-  message: string | null;
+  /** Status note, translated like a backend error (`errorMessage`): code under `errors`, raw text as fallback. */
+  message: LocalEditMessage | null;
   /** RFC 3339 timestamp of the last successful upload. */
   last_synced_at: string | null;
 }
@@ -145,7 +154,7 @@ export interface TransferItem {
 export interface ConnectionTestResult {
   success: boolean;
   message: string;
-  logs: string[];
+  logs: import('../lib/connectionLog').ConnectionLogLine[];
   /** Structured failure from the backend (see `src/lib/backendError.ts`). */
   error?: import('../lib/backendError').BackendError;
 }

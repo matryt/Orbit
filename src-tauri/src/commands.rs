@@ -4,6 +4,7 @@ use tauri::State;
 use tauri::ipc::Channel;
 
 use crate::config_service::ConfigService;
+use crate::connection_log::LogLine;
 use crate::error::{AppError, coded};
 use crate::keyring_service::KeyringService;
 use crate::local_edit::{LocalEditAction, LocalEditInfo, LocalEditManager};
@@ -190,14 +191,8 @@ pub async fn test_sftp_connection(
     let app_clone = app.clone();
     let test_task = async move {
         if let Err(e) = resolve_sftp_credentials(&app_clone, &mut config).await {
-            let err_msg = e.to_string();
-            return Err((
-                e,
-                vec![format!(
-                    "[{}] ❌ Erreur de configuration : {err_msg}",
-                    chrono::Utc::now().format("%H:%M:%S%.3f")
-                )],
-            ));
+            let logs = vec![LogLine::error(&e)];
+            return Err((e, logs));
         }
         SftpProvider::connect_with_logs_and_prompt(config, Some(prompt_handler)).await
     };
@@ -205,7 +200,8 @@ pub async fn test_sftp_connection(
     match tokio::time::timeout(std::time::Duration::from_secs(90), test_task).await {
         Ok(Ok((_provider, logs))) => Ok(ConnectionTestResult {
             success: true,
-            message: "Connexion SFTP établie avec succès ! Authentification et sous-système SFTP validés.".into(),
+            message: "SFTP connection established: authentication and SFTP subsystem validated."
+                .into(),
             logs,
             error: None,
         }),
@@ -215,18 +211,21 @@ pub async fn test_sftp_connection(
             logs,
             error: Some(err),
         }),
-        Err(_) => Ok(ConnectionTestResult {
-            success: false,
-            error: Some(AppError::Ssh(coded(
+        Err(_) => {
+            let err = AppError::Ssh(coded(
                 "connection.test_timeout",
-                "Délai d'attente dépassé (90s) : aucune réponse reçue du serveur SSH ou validation annulée.",
-            ))),
-            message: "Délai d'attente dépassé (90s) : aucune réponse reçue du serveur SSH ou validation annulée.".into(),
-            logs: vec![
-                format!("[{}] ❌ Timeout : Aucune réponse après 90 secondes.", chrono::Utc::now().format("%H:%M:%S%.3f")),
-                "ℹ️ Conseil: Vérifiez l'adresse IP / domaine et le port, ou assurez-vous que le serveur SSH est bien démarré.".into(),
-            ],
-        }),
+                "Timeout (90s): no answer from the SSH server, or validation cancelled.",
+            ));
+            Ok(ConnectionTestResult {
+                success: false,
+                message: err.message().to_string(),
+                logs: vec![
+                    LogLine::error(&err),
+                    LogLine::hint("connection.hint_timeout"),
+                ],
+                error: Some(err),
+            })
+        }
     }
 }
 
@@ -317,7 +316,7 @@ pub async fn test_s3_connection(
     match S3Provider::test_connection(config).await {
         Ok((_provider, logs)) => Ok(ConnectionTestResult {
             success: true,
-            message: "Connexion S3 établie avec succès !".into(),
+            message: "S3 connection established.".into(),
             logs,
             error: None,
         }),

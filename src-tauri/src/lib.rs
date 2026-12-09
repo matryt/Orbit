@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod config_service;
+pub mod connection_log;
 pub mod error;
 pub mod keyring_service;
 pub mod local_edit;

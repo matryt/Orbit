@@ -13,6 +13,7 @@ use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 
+use crate::connection_log::{LogLine, Logs};
 use crate::error::{AppError, coded};
 use crate::models::{DirSize, FileEntry, RemoteFingerprint, S3ConnectConfig};
 use crate::provider::StorageProvider;
@@ -271,101 +272,74 @@ impl S3Provider {
 
     pub async fn test_connection(
         config: S3ConnectConfig,
-    ) -> Result<(Self, Vec<String>), (AppError, Vec<String>)> {
-        let mut logs = Vec::new();
-        let now_fmt = || chrono::Utc::now().format("%H:%M:%S%.3f").to_string();
+    ) -> Result<(Self, Logs), (AppError, Logs)> {
+        let mut logs = Logs::new();
 
-        logs.push(format!("[{}] 🚀 Initialisation du client S3...", now_fmt()));
+        logs.push(LogLine::info("s3.init"));
         if config.all_buckets {
-            logs.push(format!(
-                "[{}] Mode : tous les buckets accessibles",
-                now_fmt()
-            ));
+            logs.push(LogLine::info("s3.all_buckets_mode"));
         } else {
-            logs.push(format!(
-                "[{}] Bucket cible : '{}'",
-                now_fmt(),
-                config.bucket
-            ));
+            logs.push(LogLine::info("s3.target_bucket").with("bucket", &config.bucket));
         }
-        logs.push(format!(
-            "[{}] Région configurée : '{}'",
-            now_fmt(),
-            config.region.as_deref().unwrap_or("auto")
-        ));
+        logs.push(
+            LogLine::info("s3.region").with("region", config.region.as_deref().unwrap_or("auto")),
+        );
         if let Some(ref ep) = config.endpoint {
             if ep.starts_with("http://") {
                 let is_loopback =
                     ep.contains("localhost") || ep.contains("127.0.0.1") || ep.contains("[::1]");
                 if !is_loopback {
-                    logs.push(format!(
-                        "[{}] ⚠️ Avertissement : endpoint HTTP distant non chiffré ('{}'). Les données transitent en clair.",
-                        now_fmt(),
-                        ep
-                    ));
+                    logs.push(LogLine::warn("s3.plain_http").with("endpoint", ep));
                 }
             }
-            logs.push(format!("[{}] Endpoint personnalisé : '{}'", now_fmt(), ep));
+            logs.push(LogLine::info("s3.custom_endpoint").with("endpoint", ep));
         } else {
-            logs.push(format!("[{}] Endpoint : AWS S3 Standard", now_fmt()));
+            logs.push(LogLine::info("s3.default_endpoint"));
         }
 
         let provider = match Self::new(config).await {
             Ok(p) => p,
             Err(e) => {
-                logs.push(format!(
-                    "[{}] ❌ Échec de création du client S3 : {}",
-                    now_fmt(),
-                    e
-                ));
+                logs.push(LogLine::error(&e));
                 return Err((e, logs));
             }
         };
 
         let Some(bucket) = provider.bucket.clone() else {
-            logs.push(format!(
-                "[{}] Envoi d'une requête de vérification (ListBuckets)...",
-                now_fmt()
-            ));
+            logs.push(LogLine::info("s3.checking_buckets"));
             return match provider.list_buckets().await {
                 Ok(buckets) => {
-                    logs.push(format!(
-                        "[{}] ✅ {} bucket(s) accessible(s) : {}",
-                        now_fmt(),
-                        buckets.len(),
-                        buckets
-                            .iter()
-                            .map(|b| b.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
+                    logs.push(
+                        LogLine::ok("s3.buckets_listed")
+                            .with("count", buckets.len())
+                            .with(
+                                "buckets",
+                                buckets
+                                    .iter()
+                                    .map(|b| b.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                            ),
+                    );
                     Ok((provider, logs))
                 }
                 Err(e) => {
-                    logs.push(format!("[{}] ❌ {}", now_fmt(), e));
+                    logs.push(LogLine::error(&e));
                     Err((e, logs))
                 }
             };
         };
 
-        logs.push(format!(
-            "[{}] Envoi d'une requête de vérification (HeadBucket / ListObjects)...",
-            now_fmt()
-        ));
+        logs.push(LogLine::info("s3.checking_bucket"));
 
         // Test listing with max_keys=1 to verify access
         match provider.validate_access().await {
             Ok(_) => {
-                logs.push(format!(
-                    "[{}] ✅ Accès au bucket '{}' validé avec succès !",
-                    now_fmt(),
-                    bucket
-                ));
+                logs.push(LogLine::ok("s3.bucket_ok").with("bucket", bucket));
                 Ok((provider, logs))
             }
             Err(e) => {
-                let err_msg = e.to_string();
-                logs.push(format!("[{}] ❌ {}", now_fmt(), err_msg));
+                logs.push(LogLine::error(&e));
                 Err((e, logs))
             }
         }

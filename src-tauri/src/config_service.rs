@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::models::ConnectionProfile;
 use crate::shared_config::{
     self, MergeOutcome, OverridesFile, SharedSourceLoad, SharedSourceStatus, SharedSourcesConfig,
@@ -12,8 +12,6 @@ use crate::shared_config::{
 
 static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
-const SHARED_PROFILE_DELETE_ERROR: &str = "Ce profil provient d'une source partagée : retirez-le du fichier partagé, ou utilisez « Réinitialiser » pour annuler vos personnalisations.";
-
 pub struct ConfigService;
 
 fn read_env(name: &str) -> Option<String> {
@@ -21,13 +19,12 @@ fn read_env(name: &str) -> Option<String> {
 }
 
 fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
-    // Écriture atomique via un fichier temporaire pour éviter toute troncature observable par les lectures concurrentes
+    // Atomic write through a temporary file so concurrent readers never observe a truncated file
     let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, content).map_err(|e| {
-        AppError::Io(format!("Erreur d'écriture dans {}: {e}", tmp_path.display()).into())
-    })?;
+    fs::write(&tmp_path, content)
+        .map_err(|e| AppError::Io(format!("Failed to write {}: {e}", tmp_path.display()).into()))?;
     fs::rename(&tmp_path, path).map_err(|e| {
-        AppError::Io(format!("Erreur de renommage atomique vers {}: {e}", path.display()).into())
+        AppError::Io(format!("Failed to atomically rename to {}: {e}", path.display()).into())
     })
 }
 
@@ -38,32 +35,30 @@ fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(
     if !path.exists() {
         return Ok(T::default());
     }
-    let content = fs::read_to_string(path).map_err(|e| {
-        AppError::Io(format!("Erreur de lecture de {}: {e}", path.display()).into())
-    })?;
+    let content = fs::read_to_string(path)
+        .map_err(|e| AppError::Io(format!("Failed to read {}: {e}", path.display()).into()))?;
     if content.trim().is_empty() {
         return Ok(T::default());
     }
-    serde_json::from_str(&content).map_err(|e| {
-        AppError::Io(format!("Erreur de désérialisation de {}: {e}", path.display()).into())
-    })
+    serde_json::from_str(&content)
+        .map_err(|e| AppError::Io(format!("Failed to parse {}: {e}", path.display()).into()))
 }
 
 fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), AppError> {
     let json = serde_json::to_string_pretty(value)
-        .map_err(|e| AppError::Io(format!("Erreur de sérialisation JSON: {e}").into()))?;
+        .map_err(|e| AppError::Io(format!("JSON serialization failed: {e}").into()))?;
     write_atomic(path, &json)
 }
 
 impl ConfigService {
     fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, AppError> {
         let config_dir = app.path().app_config_dir().map_err(|e| {
-            AppError::Io(format!("Impossible d'accéder au dossier de config: {e}").into())
+            AppError::Io(format!("Cannot resolve the config directory: {e}").into())
         })?;
 
         if !config_dir.exists() {
             fs::create_dir_all(&config_dir).map_err(|e| {
-                AppError::Io(format!("Impossible de créer le dossier de config: {e}").into())
+                AppError::Io(format!("Cannot create the config directory: {e}").into())
             })?;
         }
 
@@ -116,9 +111,15 @@ impl ConfigService {
         // Reads are lenient (a corrupt file shows as "no source"), so the UI may hold an empty
         // list: never overwrite a file we cannot parse, the user may want to repair it.
         Self::load_shared_sources_config(app).map_err(|e| {
-            AppError::Config(format!(
-                "shared_sources.json est illisible, corrigez-le ou supprimez-le avant de modifier les sources ({e})"
-            ).into())
+            AppError::Config(
+                coded(
+                    "config.shared_sources_unreadable",
+                    format!(
+                        "shared_sources.json is unreadable; fix or delete it before changing sources ({e})"
+                    ),
+                )
+                .with("detail", e.message()),
+            )
         })?;
         let mut cleaned: Vec<String> = Vec::new();
         for s in sources {
@@ -206,14 +207,26 @@ impl ConfigService {
         profile_id: &str,
     ) -> Result<Option<ConnectionProfile>, AppError> {
         match profiles.iter().find(|p| p.id == profile_id) {
-            Some(p) if p.orphan => Err(AppError::Config(format!(
-                "Le profil '{}' est orphelin : il n'existe plus dans la source partagée{}. Supprimez-le pour nettoyer vos personnalisations.",
-                p.name,
-                p.shared_source
-                    .as_deref()
-                    .map(|s| format!(" ({s})"))
-                    .unwrap_or_default()
-            ).into())),
+            Some(p) if p.orphan => {
+                let detail = match p.shared_source.as_deref() {
+                    Some(source) => coded(
+                        "config.profile_orphan_source",
+                        format!(
+                            "Profile '{}' is orphaned: it no longer exists in shared source {source}",
+                            p.name
+                        ),
+                    )
+                    .with("source", source),
+                    None => coded(
+                        "config.profile_orphan",
+                        format!(
+                            "Profile '{}' is orphaned: it no longer exists in its shared source",
+                            p.name
+                        ),
+                    ),
+                };
+                Err(AppError::Config(detail.with("name", &p.name)))
+            }
             other => Ok(other.cloned()),
         }
     }
@@ -253,10 +266,10 @@ impl ConfigService {
             }
             // Profile known as shared but without a current definition: never fall back to
             // saving it as a local profile.
-            if let Some(msg) =
+            if let Some(detail) =
                 shared_config::stale_shared_save_error(&profile, &overrides, &sources)
             {
-                return Err(AppError::Config(msg.into()));
+                return Err(AppError::Config(detail));
             }
         }
 
@@ -345,9 +358,10 @@ impl ConfigService {
         let sources = Self::read_shared_sources(app)?;
         let shared = shared_config::shared_base_profiles(&sources, &read_env);
         if shared.iter().any(|p| p.id == profile_id) {
-            return Err(AppError::Config(
-                SHARED_PROFILE_DELETE_ERROR.to_string().into(),
-            ));
+            return Err(AppError::Config(coded(
+                "config.shared_profile_delete",
+                "Shared profiles cannot be deleted; remove it from the shared file or reset the local customisations",
+            )));
         }
 
         let mut overrides = Self::load_overrides(app)?;
@@ -423,6 +437,6 @@ mod tests {
                 .is_none()
         );
         let err = ConfigService::find_usable_profile(&profiles, "o").unwrap_err();
-        assert!(err.to_string().contains("orphelin"), "{err}");
+        assert_eq!(err.code(), Some("config.profile_orphan_source"));
     }
 }

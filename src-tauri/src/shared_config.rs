@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{ErrorDetail, coded};
 use crate::models::{ConnectionProfile, normalize_folder_name};
 
 /// Fields of a shared profile a user may customise locally.
@@ -467,7 +468,7 @@ pub fn stale_shared_save_error(
     profile: &ConnectionProfile,
     overrides: &OverridesFile,
     sources: &[SharedSourceLoad],
-) -> Option<String> {
+) -> Option<ErrorDetail> {
     let source = profile.shared_source.clone().or_else(|| {
         overrides
             .get(&profile.id)
@@ -478,14 +479,25 @@ pub fn stale_shared_save_error(
         .find(|s| s.path == source)
         .and_then(|s| s.result.as_ref().err())
     {
-        return Some(format!(
-            "La source partagée '{source}' est illisible ({err}) : modification impossible pour le moment."
-        ));
+        return Some(
+            coded(
+                "config.shared_source_unreadable",
+                format!("Shared source '{source}' is unreadable ({err}): cannot edit for now."),
+            )
+            .with("source", &source)
+            .with("detail", err),
+        );
     }
-    Some(format!(
-        "Le profil '{}' n'existe plus dans sa source partagée et ne peut plus être modifié.",
-        profile.name
-    ))
+    Some(
+        coded(
+            "config.shared_profile_gone",
+            format!(
+                "Profile '{}' no longer exists in its shared source and cannot be edited.",
+                profile.name
+            ),
+        )
+        .with("name", &profile.name),
+    )
 }
 
 fn orphan_profile(id: &str, ov: &ProfileOverride) -> ConnectionProfile {
@@ -969,17 +981,17 @@ mod tests {
         let none = OverridesFile::new();
 
         // Brand new local profile: allowed.
-        assert_eq!(stale_shared_save_error(&profile("new"), &none, &ok), None);
+        assert!(stale_shared_save_error(&profile("new"), &none, &ok).is_none());
 
         // Form still carries shared metadata, definition gone from a readable source.
         let mut stale = profile("web");
         stale.shared_source = Some("s".into());
-        let msg = stale_shared_save_error(&stale, &none, &ok).unwrap();
-        assert!(msg.contains("n'existe plus"), "{msg}");
+        let err = stale_shared_save_error(&stale, &none, &ok).unwrap();
+        assert_eq!(err.code, Some("config.shared_profile_gone"));
 
         // Same but the source is unreadable: report the read error, not an orphan.
-        let msg = stale_shared_save_error(&stale, &none, &broken).unwrap();
-        assert!(msg.contains("illisible"), "{msg}");
+        let err = stale_shared_save_error(&stale, &none, &broken).unwrap();
+        assert_eq!(err.code, Some("config.shared_source_unreadable"));
 
         // No metadata but an existing override (orphan): refused too.
         let mut overrides = OverridesFile::new();

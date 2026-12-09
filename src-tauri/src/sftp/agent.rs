@@ -10,6 +10,8 @@ use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{PrivateKey, PublicKey, load_public_key};
 use std::path::{Path, PathBuf};
 
+use crate::connection_log::{LogLine, Logs};
+
 /// Type-erased agent client, so Unix sockets, Windows named pipes and Pageant share one type.
 pub type DynAgentClient = AgentClient<Box<dyn AgentStream + Send + Unpin + 'static>>;
 
@@ -69,11 +71,12 @@ impl AgentLookupFailure {
         }
     }
 
+    /// Technical description (raw error message, stderr).
     pub fn message(self) -> &'static str {
         match self {
-            Self::NoAgent => "Aucun agent SSH joignable",
-            Self::Empty => "L'agent SSH ne contient aucune clé",
-            Self::NoMatchingKey => "Aucun agent SSH ne détient la clé demandée",
+            Self::NoAgent => "no SSH agent reachable",
+            Self::Empty => "the SSH agent holds no key",
+            Self::NoMatchingKey => "no SSH agent holds the requested key",
         }
     }
 
@@ -86,22 +89,27 @@ impl AgentLookupFailure {
         }
     }
 
-    /// Actionable advice shown in the connection logs.
-    pub fn hint(self) -> &'static str {
+    /// Connection log line explaining that no key was sent (`connection:logs.<code>`).
+    pub fn log_code(self) -> &'static str {
         match self {
-            Self::NoAgent => {
-                "Activez l'agent SSH (ssh-agent, 1Password, Secretive…) ou indiquez son socket dans le profil."
-            }
+            Self::NoAgent => "agent.lookup_no_agent",
+            Self::Empty => "agent.lookup_empty",
+            Self::NoMatchingKey => "agent.lookup_no_matching_key",
+        }
+    }
+
+    /// Actionable advice shown in the connection logs (`connection:logs.<code>`).
+    pub fn hint_code(self) -> &'static str {
+        match self {
+            Self::NoAgent => "agent.hint_no_agent",
             Self::Empty => {
                 if cfg!(target_os = "macos") {
-                    "Chargez votre clé avec « ssh-add --apple-use-keychain ~/.ssh/<clé> » ou activez l'agent SSH de 1Password / Secretive."
+                    "agent.hint_empty_macos"
                 } else {
-                    "Chargez votre clé avec « ssh-add ~/.ssh/<clé> » ou activez l'agent SSH de 1Password."
+                    "agent.hint_empty"
                 }
             }
-            Self::NoMatchingKey => {
-                "Chargez cette clé dans l'agent (ssh-add) ou vérifiez le fichier indiqué dans le profil."
-            }
+            Self::NoMatchingKey => "agent.hint_no_matching_key",
         }
     }
 }
@@ -178,7 +186,7 @@ pub fn candidate_endpoints(
         // Shared by the Windows OpenSSH agent service and 1Password for Windows.
         push(
             AgentEndpoint::Socket(PathBuf::from(r"\\.\pipe\openssh-ssh-agent")),
-            "Agent OpenSSH Windows",
+            "Windows OpenSSH agent",
         );
         push(AgentEndpoint::Pageant, "Pageant");
     }
@@ -213,7 +221,7 @@ async fn open_endpoint(endpoint: &AgentEndpoint) -> Result<DynAgentClient, Strin
             #[cfg(not(any(unix, windows)))]
             {
                 let _ = path;
-                Err("Agent SSH non supporté sur cette plateforme".into())
+                Err("SSH agent not supported on this platform".into())
             }
         }
         AgentEndpoint::Pageant => {
@@ -226,7 +234,7 @@ async fn open_endpoint(endpoint: &AgentEndpoint) -> Result<DynAgentClient, Strin
             }
             #[cfg(not(windows))]
             {
-                Err("Pageant n'est disponible que sous Windows".into())
+                Err("Pageant is only available on Windows".into())
             }
         }
     }
@@ -265,7 +273,7 @@ pub fn select_keys(keys: Vec<PublicKey>, wanted: Option<&PublicKey>) -> Vec<Publ
 pub async fn connect_agent(
     candidates: &[AgentCandidate],
     wanted: Option<&PublicKey>,
-    logs: &mut Vec<String>,
+    logs: &mut Logs,
 ) -> Result<ConnectedAgent, AgentLookupFailure> {
     let mut any_reachable = false;
     let mut any_key = false;
@@ -280,7 +288,11 @@ pub async fn connect_agent(
         let mut client = match open_endpoint(&candidate.endpoint).await {
             Ok(c) => c,
             Err(e) => {
-                logs.push(format!("Agent {} injoignable : {e}", candidate.describe()));
+                logs.push(
+                    LogLine::warn("agent.unreachable")
+                        .with("agent", candidate.describe())
+                        .with("detail", e),
+                );
                 continue;
             }
         };
@@ -293,17 +305,17 @@ pub async fn connect_agent(
         {
             Ok(Ok(ids)) => ids,
             Ok(Err(e)) => {
-                logs.push(format!(
-                    "Agent {} : lecture des identités impossible ({e})",
-                    candidate.describe()
-                ));
+                logs.push(
+                    LogLine::warn("agent.identities_failed")
+                        .with("agent", candidate.describe())
+                        .with("detail", e),
+                );
                 continue;
             }
             Err(_) => {
-                logs.push(format!(
-                    "Agent {} : délai d'attente dépassé (3s) lors de la lecture des identités",
-                    candidate.describe()
-                ));
+                logs.push(
+                    LogLine::warn("agent.identities_timeout").with("agent", candidate.describe()),
+                );
                 continue;
             }
         };
@@ -314,25 +326,23 @@ pub async fn connect_agent(
         any_key |= !all_keys.is_empty();
         let keys = select_keys(all_keys, wanted);
         if keys.is_empty() {
-            logs.push(if wanted.is_some() {
-                format!(
-                    "Agent {} : {total} identité(s), aucune ne correspond à la clé demandée",
-                    candidate.describe()
-                )
+            let line = if wanted.is_some() {
+                LogLine::info("agent.no_matching_identity")
             } else {
-                format!(
-                    "Agent {} : aucune clé utilisable ({total} identité(s))",
-                    candidate.describe()
-                )
-            });
+                LogLine::info("agent.no_usable_key")
+            };
+            logs.push(
+                line.with("agent", candidate.describe())
+                    .with("count", total),
+            );
             continue;
         }
 
-        logs.push(format!(
-            "Agent {} : {} clé(s) utilisable(s)",
-            candidate.describe(),
-            keys.len()
-        ));
+        logs.push(
+            LogLine::info("agent.keys_found")
+                .with("agent", candidate.describe())
+                .with("count", keys.len()),
+        );
         return Ok(ConnectedAgent {
             client,
             candidate: candidate.clone(),

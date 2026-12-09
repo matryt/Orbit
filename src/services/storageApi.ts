@@ -1,6 +1,8 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
+import i18n from '../i18n';
 import { errorMessage } from '../i18n/errors';
 import { rawErrorMessage } from '../lib/backendError';
+import { localLogLine } from '../lib/connectionLog';
 import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
@@ -51,8 +53,12 @@ export const isTauri = () => {
 
 export { isCancelledError, isPermissionDeniedError } from '../lib/backendError';
 
-/** Replaces the raw failure message of a connection test with its translation. */
-function withTranslatedError(res: ConnectionTestResult): ConnectionTestResult {
+/** Replaces the raw message of a connection test with its translation. */
+function withTranslatedMessage(
+  res: ConnectionTestResult,
+  successKey: 'connection:test.sftp_success' | 'connection:test.s3_success'
+): ConnectionTestResult {
+  if (res.success) return { ...res, message: i18n.t(successKey) };
   return res.error ? { ...res, message: errorMessage(res.error, res.message) } : res;
 }
 
@@ -61,7 +67,7 @@ function failedTest(err: unknown): ConnectionTestResult {
   return {
     success: false,
     message: errorMessage(err),
-    logs: [`[Erreur Système] ${rawErrorMessage(err)}`],
+    logs: [localLogLine('error', 'unexpected_error', { detail: rawErrorMessage(err) })],
   };
 }
 
@@ -73,26 +79,27 @@ export const storageApi = {
         return {
           success: false,
           message: 'Veuillez renseigner une adresse d\'hôte valide.',
-          logs: [
-            `[${new Date().toLocaleTimeString()}] Validation des paramètres...`,
-            `[${new Date().toLocaleTimeString()}] ❌ Erreur : Hôte manquant`,
-          ],
+          logs: [localLogLine('error', 'validation.host_required')],
         };
       }
+      const addr = `${params.host}:${params.port}`;
       return {
         success: true,
-        message: 'Test réussi (mode simulé) : Serveur accessible et authentification validée.',
+        message: i18n.t('connection:test.sftp_success'),
         logs: [
-          `[${new Date().toLocaleTimeString()}] Démarrage de la séquence de test...`,
-          `[${new Date().toLocaleTimeString()}] Connexion socket TCP vers ${params.host}:${params.port}...`,
-          `[${new Date().toLocaleTimeString()}] Socket connecté. Négociation SSH KEX réussie.`,
-          `[${new Date().toLocaleTimeString()}] Authentification utilisateur '${params.username}' validée.`,
-          `[${new Date().toLocaleTimeString()}] ✅ Sous-système SFTP ouvert avec succès.`,
+          localLogLine('info', 'sftp.start'),
+          localLogLine('ok', 'tcp.connected', { addr }),
+          localLogLine('ok', 'ssh.established', { addr }),
+          localLogLine('ok', 'password.accepted'),
+          localLogLine('ok', 'sftp.ready'),
         ],
       };
     }
     try {
-      return withTranslatedError(await invoke<ConnectionTestResult>('test_sftp_connection', { config: params }));
+      return withTranslatedMessage(
+        await invoke<ConnectionTestResult>('test_sftp_connection', { config: params }),
+        'connection:test.sftp_success'
+      );
     } catch (err: unknown) {
       return failedTest(err);
     }
@@ -115,17 +122,22 @@ export const storageApi = {
     if (!isTauri()) {
       return {
         success: true,
-        message: 'Connexion S3 établie avec succès ! Accès au bucket validé.',
+        message: i18n.t('connection:test.s3_success'),
         logs: [
-          `[${new Date().toLocaleTimeString()}] Résolution du bucket '${params.bucket}'`,
-          `[${new Date().toLocaleTimeString()}] Endpoint : ${params.endpoint || 'AWS S3 Standard'}`,
-          `[${new Date().toLocaleTimeString()}] Région : ${params.region || 'auto'}`,
-          `[${new Date().toLocaleTimeString()}] ✅ Accès au bucket validé avec succès.`,
+          localLogLine('info', 's3.target_bucket', { bucket: params.bucket }),
+          params.endpoint
+            ? localLogLine('info', 's3.custom_endpoint', { endpoint: params.endpoint })
+            : localLogLine('info', 's3.default_endpoint'),
+          localLogLine('info', 's3.region', { region: params.region || 'auto' }),
+          localLogLine('ok', 's3.bucket_ok', { bucket: params.bucket }),
         ],
       };
     }
     try {
-      return withTranslatedError(await invoke<ConnectionTestResult>('test_s3_connection', { config: params }));
+      return withTranslatedMessage(
+        await invoke<ConnectionTestResult>('test_s3_connection', { config: params }),
+        'connection:test.s3_success'
+      );
     } catch (err: unknown) {
       return failedTest(err);
     }

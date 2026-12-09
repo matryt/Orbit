@@ -259,13 +259,13 @@ pub struct SftpSessionInfo {
     pub sudo_capability: SudoCapability,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ConnectionTestResult {
     pub success: bool,
     pub message: String,
-    pub logs: Vec<String>,
+    pub logs: Vec<crate::connection_log::LogLine>,
     /// Structured failure, translated by the frontend; `message` stays the raw text.
-    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<crate::error::AppError>,
 }
 

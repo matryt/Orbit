@@ -1,37 +1,79 @@
 {
   "ssh": {
-    "host_key_changed": "Security alert: the SSH host key of {{target}} ({{addr}}) has changed (line {{line}} of ~/.ssh/known_hosts). Connection blocked. If the server was reinstalled, remove the old key with: ssh-keygen -R {{host}}",
-    "host_key_check_failed": "SSH host key verification failed ({{target}}): {{detail}}",
-    "host_key_rejected": "Connection cancelled: the host key fingerprint of {{target}} was rejected.",
-    "handshake_failed": "SSH connection to {{target}} ({{addr}}) failed: {{detail}}",
-    "handshake_timeout": "Timed out (15 s) during the SSH handshake with {{target}} ({{addr}}).",
-    "known_hosts_write_failed": "Could not save the host key of {{target}} to ~/.ssh/known_hosts: {{detail}}",
+    "host_key_changed": "Security alert: the SSH host key of the {{role}} ({{addr}}) has changed (line {{line}} of ~/.ssh/known_hosts). Connection blocked. If the server was reinstalled, remove the old key with: ssh-keygen -R {{host}}",
+    "host_key_check_failed": "SSH host key verification failed for the {{role}}: {{detail}}",
+    "host_key_rejected": "Connection cancelled: the host key fingerprint of the {{role}} was rejected.",
+    "handshake_failed": "SSH connection to the {{role}} ({{addr}}) failed: {{detail}}",
+    "handshake_timeout": "Timed out (15 s) during the SSH handshake with the {{role}} ({{addr}}).",
+    "known_hosts_write_failed": "Could not save the host key of the {{role}} to ~/.ssh/known_hosts: {{detail}}",
     "bastion_tunnel_refused": "The bastion refused to open the tunnel to {{target}}: {{detail}}",
     "bastion_tunnel_timeout": "Timed out (15 s) while opening the bastion tunnel to {{target}}.",
     "channel_open_failed": "Could not open the SSH channel: {{detail}}"
   },
   "auth": {
     "agent_public_key_unreadable": "Could not read the public key {{path}} to select the SSH agent identity.",
-    "agent_unavailable": "No reachable SSH agent ({{target}}).",
-    "agent_empty": "The SSH agent holds no keys ({{target}}).",
-    "agent_no_matching_key": "No SSH agent holds the requested key ({{target}}).",
-    "agent_signing_failed": "The SSH agent did not sign the request ({{target}}).",
-    "agent_keys_rejected": "The server ({{target}}) rejected the SSH agent keys.",
+    "agent_unavailable": "No reachable SSH agent ({{role}}).",
+    "agent_empty": "The SSH agent holds no keys ({{role}}).",
+    "agent_no_matching_key": "No SSH agent holds the requested key ({{role}}).",
+    "agent_signing_failed": "The SSH agent did not sign the request ({{role}}).",
+    "agent_keys_rejected": "The {{role}} rejected the SSH agent keys.",
     "key_load_failed": "SSH key missing or unreadable ({{path}}): check the path, permissions or passphrase. Details: {{detail}}",
-    "key_rejected": "Authentication denied: the server ({{target}}) rejected the SSH key.",
-    "password_rejected": "Authentication denied: wrong username or password on {{target}}.",
-    "failed": "Authentication error on {{target}}: {{detail}}",
-    "no_credentials": "Missing credentials: provide a password or a valid SSH key for {{target}}."
+    "key_rejected": "Authentication denied: the {{role}} rejected the SSH key.",
+    "password_rejected": "Authentication denied: wrong username or password on the {{role}}.",
+    "failed": "Authentication error on the {{role}}: {{detail}}",
+    "no_credentials": "Missing credentials: provide a password or a valid SSH key for the {{role}}."
   },
   "net": {
     "connect_failed": "Host unreachable ({{addr}}): check the address, port and server status. Details: {{detail}}",
     "connect_timeout": "Timed out (15 s) while connecting to {{addr}}."
   },
   "proxy": {
-    "connect_timeout": "Timed out (15 s) while connecting to proxy {{addr}}."
+    "connect_timeout": "Timed out (15 s) while connecting to proxy {{addr}}.",
+    "host_missing": "The proxy server address is missing.",
+    "connect_failed": "Cannot connect to proxy server {{addr}}: {{detail}}",
+    "https_unsupported": "HTTPS (TLS) proxies are not supported yet. Use \"http\" (HTTP CONNECT) or \"socks5\".",
+    "type_unsupported": "Unsupported proxy type: \"{{type}}\". Use \"socks5\" or \"http\".",
+    "socks5_read_failed": "Failed to read the SOCKS5 proxy response: {{detail}}",
+    "socks5_invalid_response": "Invalid SOCKS5 proxy response ({{detail}}).",
+    "socks5_credentials_required": "The SOCKS5 proxy requires authentication, but no username is configured.",
+    "socks5_username_missing": "The SOCKS5 proxy username is missing.",
+    "socks5_credentials_too_long": "SOCKS5 proxy credentials are too long (255 characters maximum).",
+    "socks5_auth_rejected": "The SOCKS5 proxy rejected the authentication: check the proxy credentials.",
+    "socks5_no_acceptable_method": "The SOCKS5 proxy offers no compatible authentication method.",
+    "socks5_unsupported_method": "Unsupported SOCKS5 authentication method ({{method}}).",
+    "socks5_host_too_long": "Target host name is too long for SOCKS5 (255 characters maximum).",
+    "socks5_general_failure": "The SOCKS5 proxy rejected the connection to {{addr}}: general proxy server failure.",
+    "socks5_not_allowed": "The SOCKS5 proxy rejected the connection to {{addr}}: connection not allowed by the proxy rules.",
+    "socks5_network_unreachable": "The SOCKS5 proxy rejected the connection to {{addr}}: network unreachable.",
+    "socks5_host_unreachable": "The SOCKS5 proxy rejected the connection to {{addr}}: target host unreachable.",
+    "socks5_connection_refused": "The SOCKS5 proxy rejected the connection to {{addr}}: connection refused by the target host.",
+    "socks5_ttl_expired": "The SOCKS5 proxy rejected the connection to {{addr}}: TTL expired.",
+    "socks5_command_unsupported": "The SOCKS5 proxy rejected the connection to {{addr}}: command not supported.",
+    "socks5_address_type_unsupported": "The SOCKS5 proxy rejected the connection to {{addr}}: address type not supported.",
+    "socks5_error": "The SOCKS5 proxy rejected the connection to {{addr}} (error code {{code}}).",
+    "http_invalid_target": "Invalid target host for the HTTP CONNECT request (forbidden characters).",
+    "invalid_username": "Invalid proxy username (line breaks are not allowed).",
+    "invalid_password": "Invalid proxy password (line breaks are not allowed).",
+    "http_read_failed": "Failed to read the HTTP proxy response: {{detail}}",
+    "http_invalid_response": "Invalid HTTP proxy response ({{detail}}).",
+    "http_auth_required": "The HTTP proxy requires authentication (407): check the proxy credentials.",
+    "http_rejected": "The HTTP proxy rejected the connection to {{addr}} ({{status}})."
   },
   "config": {
-    "bastion_host_required": "The bastion host address is required."
+    "bastion_host_required": "The bastion host address is required.",
+    "shared_sources_unreadable": "shared_sources.json is unreadable: fix or delete it before changing the sources ({{detail}}).",
+    "profile_orphan": "Profile \"{{name}}\" is orphaned: it no longer exists in its shared source. Delete it to clean up your customizations.",
+    "profile_orphan_source": "Profile \"{{name}}\" is orphaned: it no longer exists in the shared source ({{source}}). Delete it to clean up your customizations.",
+    "shared_profile_delete": "This profile comes from a shared source: remove it from the shared file, or use \"Reset\" to discard your customizations.",
+    "host_empty": "The host address is empty.",
+    "host_too_long": "The host address exceeds {{max}} characters.",
+    "host_invalid_char": "Invalid host address: forbidden character {{char}}.",
+    "host_leading_dash": "Invalid host address: it cannot start with “-”.",
+    "username_too_long": "The username exceeds {{max}} characters.",
+    "username_control_char": "Invalid username: control characters are not allowed.",
+    "username_leading_dash": "Invalid username: it cannot start with “-”.",
+    "shared_source_unreadable": "The shared source “{{source}}” is unreadable ({{detail}}): it cannot be edited for now.",
+    "shared_profile_gone": "The profile “{{name}}” no longer exists in its shared source and can no longer be edited."
   },
   "sftp": {
     "sudo_exec_refused": "The SSH server refused to start sftp-server with sudo: {{detail}}",
@@ -42,14 +84,43 @@
     "operation_failed": "Operation failed on \"{{path}}\": {{detail}}"
   },
   "fs": {
-    "permission_denied": "Permission denied: cannot access \"{{path}}\"."
+    "permission_denied": "Permission denied: cannot access \"{{path}}\".",
+    "home_not_found": "User home directory not found.",
+    "dir_not_found": "Local folder \"{{path}}\" does not exist.",
+    "not_a_directory": "\"{{path}}\" is not a folder.",
+    "not_found": "\"{{path}}\" was not found.",
+    "preview_directory": "Cannot preview a folder as a file.",
+    "already_exists": "An item named \"{{path}}\" already exists.",
+    "source_not_found": "Source item not found: \"{{path}}\".",
+    "invalid_destination": "Invalid destination: \"{{path}}\".",
+    "copy_into_itself": "Cannot copy a folder into itself.",
+    "symlink_unreadable": "Unreadable symbolic link \"{{path}}\": {{detail}}"
   },
   "permissions": {
     "chown_denied": "Permission denied to change the owner of \"{{path}}\" (administrator / sudo rights required).",
-    "update_denied": "Permission denied to change the attributes of \"{{path}}\"."
+    "update_denied": "Permission denied to change the attributes of \"{{path}}\".",
+    "invalid_user": "Invalid user name: \"{{name}}\".",
+    "invalid_group": "Invalid group name: \"{{name}}\".",
+    "user_not_found": "Local user \"{{name}}\" not found.",
+    "group_not_found": "Local group \"{{name}}\" not found.",
+    "chmod_failed": "Failed to change the permissions of \"{{path}}\": {{detail}}",
+    "unsupported": "Changing POSIX permissions and owners is not supported on this system."
   },
   "local_edit": {
-    "elevated_session": "Local editing is disabled on an elevated (sudo) session."
+    "elevated_session": "Local editing is disabled on an elevated (sudo) session.",
+    "session_not_found": "This local edit session was not found or has ended.",
+    "already_opening": "This file is already being opened.",
+    "too_large": "File too large for local editing ({{max}} MB maximum).",
+    "changed_during_download": "The file was modified on the server during the download, please try again.",
+    "disconnected": "Session disconnected: reconnect, then try again.",
+    "binary_file": "Binary file: only text files can be edited.",
+    "elevated_upload_blocked": "The session switched to sudo mode: upload blocked.",
+    "remote_deleted": "The file was deleted on the server.",
+    "remote_modified": "The file was modified on the server since it was opened.",
+    "reloaded": "Server version reloaded: reopen the file in your editor.",
+    "watch_failed": "Cannot watch the file: {{detail}}",
+    "no_editor": "No text editor found. Install an editor (e.g. gedit, kate) or set the $VISUAL environment variable.",
+    "editor_failed": "Cannot open the editor: {{detail}}"
   },
   "session": {
     "not_connected": "No active connection. Connect to a profile first.",
@@ -61,7 +132,11 @@
     "test_timeout": "Timed out (90 s): no response from the SSH server, or validation was cancelled."
   },
   "transfer": {
-    "cancelled": "Transfer cancelled by the user."
+    "cancelled": "Transfer cancelled by the user.",
+    "partial_file_failed": "Cannot create the temporary file \"{{path}}\": {{detail}}",
+    "finalize_failed": "Cannot finalize the download to \"{{path}}\": {{detail}}",
+    "not_found": "Transfer not found (it may have already finished).",
+    "too_many_entries": "The folder contains more than {{max}} items: transfer refused."
   },
   "keyring": {
     "unavailable": "Could not access the system keychain: {{detail}}"
@@ -74,5 +149,18 @@
     "bucket_required": "Enter a bucket, or enable the \"All buckets\" option.",
     "bucket_access_failed": "Could not access bucket \"{{bucket}}\": {{detail}}",
     "list_buckets_failed": "Could not list buckets (s3:ListAllMyBuckets permission required): {{detail}}"
+  },
+  "remote": {
+    "not_found": "Remote file not found: \"{{path}}\".",
+    "is_directory": "\"{{path}}\" is a folder."
+  },
+  "share": {
+    "s3_only": "Share links are only available for S3 connections."
+  },
+  "update": {
+    "network_error": "Cannot check for updates (network error): {{detail}}",
+    "http_status": "Cannot check for updates: GitHub responded with status {{status}}.",
+    "invalid_response": "Cannot check for updates: invalid response from GitHub ({{detail}}).",
+    "untrusted_link": "GitHub response rejected: unexpected release link ({{url}})."
   }
 }

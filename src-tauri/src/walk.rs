@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::models::DirSize;
 use crate::provider::StorageProvider;
 
@@ -34,8 +34,11 @@ pub struct LocalWalkResult {
 
 pub(crate) fn too_many_entries() -> AppError {
     AppError::InvalidPath(
-        format!("Le dossier contient plus de {MAX_WALK_ENTRIES} éléments, transfert refusé.")
-            .into(),
+        coded(
+            "transfer.too_many_entries",
+            format!("Folder contains more than {MAX_WALK_ENTRIES} entries, transfer refused"),
+        )
+        .with("max", MAX_WALK_ENTRIES),
     )
 }
 
@@ -212,7 +215,13 @@ pub fn dir_size_local(root: &Path) -> Result<DirSize, AppError> {
 pub fn walk_local(root: &Path) -> Result<LocalWalkResult, AppError> {
     let meta = std::fs::metadata(root).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            AppError::NotFound(format!("Chemin introuvable : {}", root.display()).into())
+            AppError::NotFound(
+                coded(
+                    "fs.not_found",
+                    format!("Path not found: {}", root.display()),
+                )
+                .with("path", root.display()),
+            )
         } else {
             AppError::from(e)
         }
@@ -251,8 +260,12 @@ pub fn walk_local(root: &Path) -> Result<LocalWalkResult, AppError> {
                     // upload silently incomplete: report it instead.
                     Err(e) => {
                         return Err(AppError::Io(
-                            format!("Lien symbolique illisible « {} » : {}", relative_path, e)
-                                .into(),
+                            coded(
+                                "fs.symlink_unreadable",
+                                format!("Unreadable symbolic link '{relative_path}': {e}"),
+                            )
+                            .with("path", &relative_path)
+                            .with("detail", &e),
                         ));
                     }
                 }

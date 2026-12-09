@@ -2,10 +2,10 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::error::AppError;
+use crate::error::{AppError, ErrorDetail, coded};
 use crate::models::ProxyConfig;
 
-/// Formate une adresse hôte et port, en encadrant les adresses IPv6 littérales de crochets si nécessaire.
+/// Formats a host and port, wrapping literal IPv6 addresses in brackets when needed.
 pub fn format_host_port(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') && !host.ends_with(']') {
         format!("[{host}]:{port}")
@@ -14,7 +14,7 @@ pub fn format_host_port(host: &str, port: u16) -> String {
     }
 }
 
-/// Encode une chaîne ou séquence d'octets en Base64 standard (RFC 4648).
+/// Encodes a byte sequence as standard Base64 (RFC 4648).
 pub fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -39,7 +39,7 @@ pub fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-/// Établit une connexion TCP vers un proxy (SOCKS5 ou HTTP CONNECT) et négocie le tunnel vers la cible.
+/// Opens a TCP connection to a proxy (SOCKS5 or HTTP CONNECT) and negotiates the tunnel to the target.
 pub async fn connect_via_proxy(
     proxy: &ProxyConfig,
     target_host: &str,
@@ -49,7 +49,7 @@ pub async fn connect_via_proxy(
         .host
         .as_deref()
         .filter(|h| !h.trim().is_empty())
-        .ok_or_else(|| AppError::Io("Hôte du proxy manquant".into()))?;
+        .ok_or_else(|| AppError::Io(coded("proxy.host_missing", "Proxy host is missing")))?;
     let proxy_type = proxy
         .proxy_type
         .as_deref()
@@ -65,13 +65,22 @@ pub async fn connect_via_proxy(
     let mut stream = tokio::time::timeout(Duration::from_secs(15), connect_future)
         .await
         .map_err(|_| {
-            AppError::Io(format!(
-                "Délai d'attente dépassé (15s) lors de la connexion au serveur proxy {proxy_addr}"
-            ).into())
+            AppError::Io(
+                coded(
+                    "proxy.connect_timeout",
+                    format!("Timed out (15s) connecting to proxy server {proxy_addr}"),
+                )
+                .with("addr", &proxy_addr),
+            )
         })?
         .map_err(|e| {
             AppError::Io(
-                format!("Impossible de se connecter au serveur proxy {proxy_addr}: {e}").into(),
+                coded(
+                    "proxy.connect_failed",
+                    format!("Cannot connect to proxy server {proxy_addr}: {e}"),
+                )
+                .with("addr", &proxy_addr)
+                .with("detail", &e),
             )
         })?;
 
@@ -87,16 +96,18 @@ pub async fn connect_via_proxy(
                 .await?;
         }
         "https" => {
-            return Err(AppError::Io(
-                "Les proxys HTTPS (TLS) ne sont pas encore pris en charge. Utilisez 'http' (HTTP CONNECT) ou 'socks5'.".into(),
-            ));
+            return Err(AppError::Io(coded(
+                "proxy.https_unsupported",
+                "HTTPS (TLS) proxies are not supported yet; use 'http' (HTTP CONNECT) or 'socks5'",
+            )));
         }
         other => {
             return Err(AppError::Io(
-                format!(
-                    "Type de proxy non pris en charge : '{other}'. Utilisez 'socks5' ou 'http'."
+                coded(
+                    "proxy.type_unsupported",
+                    format!("Unsupported proxy type '{other}'; use 'socks5' or 'http'"),
                 )
-                .into(),
+                .with("type", other),
             ));
         }
     }
@@ -104,7 +115,36 @@ pub async fn connect_via_proxy(
     Ok(stream)
 }
 
-/// Négociation SOCKS5 (RFC 1928 & RFC 1929).
+/// Error for a non-success SOCKS5 CONNECT reply code (RFC 1928 §6).
+fn socks5_reply_error(rep: u8, target: &str) -> ErrorDetail {
+    let detail = match rep {
+        0x01 => coded(
+            "proxy.socks5_general_failure",
+            "general SOCKS server failure",
+        ),
+        0x02 => coded(
+            "proxy.socks5_not_allowed",
+            "connection not allowed by ruleset",
+        ),
+        0x03 => coded("proxy.socks5_network_unreachable", "network unreachable"),
+        0x04 => coded("proxy.socks5_host_unreachable", "host unreachable"),
+        0x05 => coded("proxy.socks5_connection_refused", "connection refused"),
+        0x06 => coded("proxy.socks5_ttl_expired", "TTL expired"),
+        0x07 => coded("proxy.socks5_command_unsupported", "command not supported"),
+        0x08 => coded(
+            "proxy.socks5_address_type_unsupported",
+            "address type not supported",
+        ),
+        other => coded("proxy.socks5_error", format!("error code {other}")).with("code", other),
+    };
+    let message = format!(
+        "SOCKS5 proxy rejected the connection to {target}: {}",
+        detail.message
+    );
+    ErrorDetail { message, ..detail }.with("addr", target)
+}
+
+/// SOCKS5 negotiation (RFC 1928 & RFC 1929).
 pub async fn socks5_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     username: Option<&str>,
@@ -112,51 +152,73 @@ pub async fn socks5_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     target_host: &str,
     target_port: u16,
 ) -> Result<(), AppError> {
+    let read_failed = |e: std::io::Error| {
+        AppError::Io(
+            coded(
+                "proxy.socks5_read_failed",
+                format!("Failed to read the SOCKS5 proxy response: {e}"),
+            )
+            .with("detail", &e),
+        )
+    };
+    let invalid_response = |detail: String| {
+        AppError::Io(
+            coded(
+                "proxy.socks5_invalid_response",
+                format!("Invalid SOCKS5 proxy response: {detail}"),
+            )
+            .with("detail", detail),
+        )
+    };
+
     // 1. Initial greeting
     if username.is_some() {
-        // Support NO AUTH (0x00) et USER/PASS (0x02)
+        // Offer NO AUTH (0x00) and USER/PASS (0x02)
         stream.write_all(&[0x05, 0x02, 0x00, 0x02]).await?;
     } else {
-        // Uniquement NO AUTH (0x00)
+        // Offer NO AUTH (0x00) only
         stream.write_all(&[0x05, 0x01, 0x00]).await?;
     }
     stream.flush().await?;
 
     let mut greeting_resp = [0u8; 2];
-    stream.read_exact(&mut greeting_resp).await.map_err(|e| {
-        AppError::Io(format!("Erreur de lecture lors de la salutation SOCKS5: {e}").into())
-    })?;
+    stream
+        .read_exact(&mut greeting_resp)
+        .await
+        .map_err(read_failed)?;
 
     if greeting_resp[0] != 0x05 {
-        return Err(AppError::Io(
-            format!(
-                "Réponse proxy SOCKS5 invalide (version reçue: 0x{:02x}, attendue: 0x05)",
-                greeting_resp[0]
-            )
-            .into(),
-        ));
+        return Err(invalid_response(format!(
+            "version 0x{:02x}, expected 0x05",
+            greeting_resp[0]
+        )));
     }
 
     match greeting_resp[1] {
         0x00 => {
-            // Pas d'authentification requise
+            // No authentication required
         }
         0x02 => {
-            // Authentification Username / Password (RFC 1929)
+            // Username / password authentication (RFC 1929)
             if username.is_none() {
-                return Err(AppError::Auth(
-                    "Le serveur proxy SOCKS5 a sélectionné l'authentification par identifiants alors qu'aucun utilisateur n'a été configuré".into(),
-                ));
+                return Err(AppError::Auth(coded(
+                    "proxy.socks5_credentials_required",
+                    "SOCKS5 proxy selected username/password authentication but no username is configured",
+                )));
             }
             let user = username.unwrap_or_default();
             let pass = password.unwrap_or_default();
             if user.is_empty() {
-                return Err(AppError::Auth("Nom d'utilisateur SOCKS5 manquant".into()));
+                return Err(AppError::Auth(coded(
+                    "proxy.socks5_username_missing",
+                    "SOCKS5 username is missing",
+                )));
             }
             if user.len() > 255 || pass.len() > 255 {
-                return Err(AppError::Auth(
-                    "Identifiants de proxy SOCKS5 trop longs (max 255 caractères)".into(),
-                ));
+                return Err(AppError::Auth(coded(
+                    "proxy.socks5_credentials_too_long",
+                    "SOCKS5 proxy credentials are too long (max 255 bytes)",
+                )));
             }
 
             let mut auth_req = Vec::with_capacity(3 + user.len() + pass.len());
@@ -171,30 +233,41 @@ pub async fn socks5_handshake<S: AsyncRead + AsyncWrite + Unpin>(
 
             let mut auth_resp = [0u8; 2];
             stream.read_exact(&mut auth_resp).await.map_err(|e| {
-                AppError::Auth(format!("Erreur de réponse d'authentification SOCKS5: {e}").into())
+                AppError::Auth(
+                    coded(
+                        "proxy.socks5_read_failed",
+                        format!("Failed to read the SOCKS5 authentication response: {e}"),
+                    )
+                    .with("detail", &e),
+                )
             })?;
 
             if auth_resp[0] != 0x01 || auth_resp[1] != 0x00 {
-                return Err(AppError::Auth(
-                    "Authentification refusée par le serveur proxy SOCKS5".into(),
-                ));
+                return Err(AppError::Auth(coded(
+                    "proxy.socks5_auth_rejected",
+                    "SOCKS5 proxy rejected the credentials",
+                )));
             }
         }
         0xFF => {
-            return Err(AppError::Auth(
-                "Le serveur proxy SOCKS5 ne propose aucune méthode d'authentification compatible"
-                    .into(),
-            ));
+            return Err(AppError::Auth(coded(
+                "proxy.socks5_no_acceptable_method",
+                "SOCKS5 proxy offers no acceptable authentication method",
+            )));
         }
         other => {
+            let method = format!("0x{other:02x}");
             return Err(AppError::Auth(
-                format!("Méthode d'authentification SOCKS5 non supportée (code 0x{other:02x})")
-                    .into(),
+                coded(
+                    "proxy.socks5_unsupported_method",
+                    format!("Unsupported SOCKS5 authentication method ({method})"),
+                )
+                .with("method", method),
             ));
         }
     }
 
-    // 2. Request CONNECT
+    // 2. CONNECT request
     let mut req = Vec::new();
     req.push(0x05); // Version
     req.push(0x01); // CMD: CONNECT
@@ -207,11 +280,12 @@ pub async fn socks5_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         req.push(0x04); // IPv6
         req.extend_from_slice(&ipv6.octets());
     } else {
-        // Nom de domaine (résolu par le proxy)
+        // Domain name (resolved by the proxy)
         if target_host.len() > 255 {
-            return Err(AppError::Io(
-                "Nom d'hôte cible trop long pour SOCKS5 (max 255 caractères)".into(),
-            ));
+            return Err(AppError::Io(coded(
+                "proxy.socks5_host_too_long",
+                "Target host name is too long for SOCKS5 (max 255 bytes)",
+            )));
         }
         req.push(0x03); // Domain name
         req.push(target_host.len() as u8);
@@ -224,58 +298,37 @@ pub async fn socks5_handshake<S: AsyncRead + AsyncWrite + Unpin>(
 
     // 3. Response
     let mut resp_header = [0u8; 4];
-    stream.read_exact(&mut resp_header).await.map_err(|e| {
-        AppError::Io(format!("Erreur de lecture de la réponse CONNECT du proxy SOCKS5: {e}").into())
-    })?;
+    stream
+        .read_exact(&mut resp_header)
+        .await
+        .map_err(read_failed)?;
 
     if resp_header[0] != 0x05 {
-        return Err(AppError::Io(
-            format!(
-                "Réponse CONNECT SOCKS5 invalide (version 0x{:02x})",
-                resp_header[0]
-            )
-            .into(),
-        ));
+        return Err(invalid_response(format!(
+            "CONNECT reply version 0x{:02x}",
+            resp_header[0]
+        )));
     }
 
     if resp_header[1] != 0x00 {
-        let reason = match resp_header[1] {
-            0x01 => "Échec général du serveur proxy",
-            0x02 => "Connexion non autorisée par les règles du proxy",
-            0x03 => "Réseau inaccessible",
-            0x04 => "Hôte cible inaccessible",
-            0x05 => "Connexion refusée par l'hôte cible",
-            0x06 => "Délai d'attente (TTL) expiré",
-            0x07 => "Commande SOCKS5 non supportée",
-            0x08 => "Type d'adresse non supporté",
-            code => {
-                return Err(AppError::Io(
-                    format!("Erreur proxy SOCKS5 (code {code})").into(),
-                ));
-            }
-        };
-        return Err(AppError::Io(
-            format!(
-                "Le proxy SOCKS5 a rejeté la connexion vers {target_host}:{target_port} : {reason}"
-            )
-            .into(),
-        ));
+        let target = format_host_port(target_host, target_port);
+        return Err(AppError::Io(socks5_reply_error(resp_header[1], &target)));
     }
 
-    // Lire l'adresse et le port liés (bound address) pour vider la réponse
+    // Read the bound address and port to drain the reply
     match resp_header[3] {
         0x01 => {
-            // IPv4 : 4 octets + 2 octets port
+            // IPv4: 4 bytes + 2 bytes port
             let mut buf = [0u8; 6];
             stream.read_exact(&mut buf).await?;
         }
         0x04 => {
-            // IPv6 : 16 octets + 2 octets port
+            // IPv6: 16 bytes + 2 bytes port
             let mut buf = [0u8; 18];
             stream.read_exact(&mut buf).await?;
         }
         0x03 => {
-            // Domain : 1 octet len + domain + 2 octets port
+            // Domain: 1 length byte + domain + 2 bytes port
             let mut len_buf = [0u8; 1];
             stream.read_exact(&mut len_buf).await?;
             let domain_len = len_buf[0] as usize;
@@ -283,17 +336,16 @@ pub async fn socks5_handshake<S: AsyncRead + AsyncWrite + Unpin>(
             stream.read_exact(&mut rest).await?;
         }
         atyp => {
-            return Err(AppError::Io(
-                format!("Type d'adresse SOCKS5 non pris en charge dans la réponse : 0x{atyp:02x}")
-                    .into(),
-            ));
+            return Err(invalid_response(format!(
+                "unsupported address type 0x{atyp:02x} in reply"
+            )));
         }
     }
 
     Ok(())
 }
 
-/// Négociation HTTP CONNECT (tunnel transparent).
+/// HTTP CONNECT negotiation (transparent tunnel).
 pub async fn http_connect_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     username: Option<&str>,
@@ -305,22 +357,25 @@ pub async fn http_connect_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         .chars()
         .any(|c| c == '\r' || c == '\n' || c == ' ')
     {
-        return Err(AppError::Io(
-            "Hôte cible invalide pour la requête HTTP CONNECT (caractères interdits)".into(),
-        ));
+        return Err(AppError::Io(coded(
+            "proxy.http_invalid_target",
+            "Invalid target host for HTTP CONNECT (forbidden characters)",
+        )));
     }
     if let Some(user) = username {
         if user.chars().any(|c| c == '\r' || c == '\n') {
-            return Err(AppError::Io(
-                "Nom d'utilisateur proxy invalide (caractères de saut de ligne interdits)".into(),
-            ));
+            return Err(AppError::Io(coded(
+                "proxy.invalid_username",
+                "Invalid proxy username (line breaks are not allowed)",
+            )));
         }
     }
     if let Some(pass) = password {
         if pass.chars().any(|c| c == '\r' || c == '\n') {
-            return Err(AppError::Io(
-                "Mot de passe proxy invalide (caractères de saut de ligne interdits)".into(),
-            ));
+            return Err(AppError::Io(coded(
+                "proxy.invalid_password",
+                "Invalid proxy password (line breaks are not allowed)",
+            )));
         }
     }
 
@@ -341,7 +396,17 @@ pub async fn http_connect_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream.write_all(request.as_bytes()).await?;
     stream.flush().await?;
 
-    // Lecture de la réponse HTTP (boucle pour ignorer d'éventuelles réponses d'information 1xx)
+    let invalid_response = |detail: String| {
+        AppError::Io(
+            coded(
+                "proxy.http_invalid_response",
+                format!("Invalid HTTP proxy response: {detail}"),
+            )
+            .with("detail", detail),
+        )
+    };
+
+    // Read the HTTP response (loop to skip 1xx informational responses)
     loop {
         let mut response_buf = Vec::new();
         let mut byte = [0u8; 1];
@@ -350,7 +415,11 @@ pub async fn http_connect_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         while response_buf.len() < max_header_len {
             stream.read_exact(&mut byte).await.map_err(|e| {
                 AppError::Io(
-                    format!("Erreur de lecture lors de la réponse HTTP CONNECT: {e}").into(),
+                    coded(
+                        "proxy.http_read_failed",
+                        format!("Failed to read the HTTP CONNECT response: {e}"),
+                    )
+                    .with("detail", &e),
                 )
             })?;
             response_buf.push(byte[0]);
@@ -361,8 +430,9 @@ pub async fn http_connect_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         }
 
         if !response_buf.ends_with(b"\r\n\r\n") {
-            return Err(AppError::Io(
-                "En-tête de réponse HTTP du proxy trop volumineux ou incomplet (dépasse 8 KiB sans CRLF final)".into(),
+            return Err(invalid_response(
+                "response header too large or incomplete (over 8 KiB without final CRLF)"
+                    .to_string(),
             ));
         }
 
@@ -370,38 +440,41 @@ pub async fn http_connect_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         let first_line = response_str
             .lines()
             .next()
-            .ok_or_else(|| AppError::Io("Réponse HTTP vide du proxy".into()))?;
+            .ok_or_else(|| invalid_response("empty response".to_string()))?;
 
-        // Ex: "HTTP/1.1 200 Connection established"
+        // e.g. "HTTP/1.1 200 Connection established"
         let parts: Vec<&str> = first_line.split_whitespace().collect();
         if parts.len() < 2 {
-            return Err(AppError::Io(
-                format!("Réponse HTTP du proxy malformée : '{first_line}'").into(),
-            ));
+            return Err(invalid_response(format!(
+                "malformed status line '{first_line}'"
+            )));
         }
 
-        let status_code: u16 = parts[1].parse().map_err(|_| {
-            AppError::Io(
-                format!("Code statut HTTP invalide dans la réponse du proxy : '{first_line}'")
-                    .into(),
-            )
-        })?;
+        let status_code: u16 = parts[1]
+            .parse()
+            .map_err(|_| invalid_response(format!("invalid status code in '{first_line}'")))?;
 
-        // 1xx Informational (ex: 103 Early Hints, 100 Continue) : ignorer et lire la réponse finale
+        // 1xx Informational (e.g. 103 Early Hints, 100 Continue): skip and read the final response
         if (100..=199).contains(&status_code) {
             continue;
         }
 
         if status_code == 407 {
-            return Err(AppError::Auth(
-                "Authentification proxy HTTP requise (407 Proxy Authentication Required). Vérifiez les identifiants du proxy.".into(),
-            ));
+            return Err(AppError::Auth(coded(
+                "proxy.http_auth_required",
+                "HTTP proxy authentication required (407 Proxy Authentication Required)",
+            )));
         }
 
         if !(200..=299).contains(&status_code) {
-            return Err(AppError::Io(format!(
-                "Le proxy HTTP a rejeté la requête CONNECT vers {target_host}:{target_port} ({first_line})"
-            ).into()));
+            return Err(AppError::Io(
+                coded(
+                    "proxy.http_rejected",
+                    format!("HTTP proxy rejected CONNECT to {host_authority} ({first_line})"),
+                )
+                .with("addr", &host_authority)
+                .with("status", first_line),
+            ));
         }
 
         break;
@@ -412,6 +485,7 @@ pub async fn http_connect_handshake<S: AsyncRead + AsyncWrite + Unpin>(
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use tokio::io::duplex;
 
@@ -556,7 +630,8 @@ mod tests {
             let err = socks5_handshake(&mut client, None, None, "10.0.0.1", 22)
                 .await
                 .unwrap_err();
-            assert!(err.to_string().contains("Connexion refusée"));
+            assert_eq!(err.code(), Some("proxy.socks5_connection_refused"));
+            assert!(err.to_string().contains("10.0.0.1:22"));
         });
 
         let (s_res, c_res) = tokio::join!(server_task, client_task);
@@ -623,6 +698,7 @@ mod tests {
             let err = http_connect_handshake(&mut client, None, None, "target.lan", 22)
                 .await
                 .unwrap_err();
+            assert_eq!(err.code(), Some("proxy.http_auth_required"));
             assert!(err.to_string().contains("407"));
         });
 
