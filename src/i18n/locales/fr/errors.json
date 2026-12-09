@@ -1,37 +1,79 @@
 {
   "ssh": {
-    "host_key_changed": "Alerte de sécurité : la clé d'hôte SSH de {{target}} ({{addr}}) a changé (ligne {{line}} de ~/.ssh/known_hosts). Connexion bloquée. Si le serveur a été réinstallé, supprimez l'ancienne clé avec : ssh-keygen -R {{host}}",
-    "host_key_check_failed": "Échec de la vérification de la clé d'hôte SSH ({{target}}) : {{detail}}",
-    "host_key_rejected": "Connexion annulée : l'empreinte de la clé d'hôte de {{target}} a été refusée.",
-    "handshake_failed": "Échec de la connexion SSH vers {{target}} ({{addr}}) : {{detail}}",
-    "handshake_timeout": "Délai dépassé (15 s) lors de la négociation SSH avec {{target}} ({{addr}}).",
-    "known_hosts_write_failed": "Impossible d'enregistrer la clé d'hôte de {{target}} dans ~/.ssh/known_hosts : {{detail}}",
+    "host_key_changed": "Alerte de sécurité : la clé d'hôte SSH du {{role}} ({{addr}}) a changé (ligne {{line}} de ~/.ssh/known_hosts). Connexion bloquée. Si le serveur a été réinstallé, supprimez l'ancienne clé avec : ssh-keygen -R {{host}}",
+    "host_key_check_failed": "Échec de la vérification de la clé d'hôte SSH du {{role}} : {{detail}}",
+    "host_key_rejected": "Connexion annulée : l'empreinte de la clé d'hôte du {{role}} a été refusée.",
+    "handshake_failed": "Échec de la connexion SSH vers le {{role}} ({{addr}}) : {{detail}}",
+    "handshake_timeout": "Délai dépassé (15 s) lors de la négociation SSH avec le {{role}} ({{addr}}).",
+    "known_hosts_write_failed": "Impossible d'enregistrer la clé d'hôte du {{role}} dans ~/.ssh/known_hosts : {{detail}}",
     "bastion_tunnel_refused": "Le bastion a refusé d'ouvrir le tunnel vers {{target}} : {{detail}}",
     "bastion_tunnel_timeout": "Délai dépassé (15 s) lors de l'ouverture du tunnel bastion vers {{target}}.",
     "channel_open_failed": "Impossible d'ouvrir le canal SSH : {{detail}}"
   },
   "auth": {
     "agent_public_key_unreadable": "Impossible de lire la clé publique {{path}} pour cibler l'identité de l'agent SSH.",
-    "agent_unavailable": "Aucun agent SSH joignable ({{target}}).",
-    "agent_empty": "L'agent SSH ne contient aucune clé ({{target}}).",
-    "agent_no_matching_key": "Aucun agent SSH ne détient la clé demandée ({{target}}).",
-    "agent_signing_failed": "L'agent SSH n'a pas signé la demande ({{target}}).",
-    "agent_keys_rejected": "Le serveur ({{target}}) a refusé les clés de l'agent SSH.",
+    "agent_unavailable": "Aucun agent SSH joignable ({{role}}).",
+    "agent_empty": "L'agent SSH ne contient aucune clé ({{role}}).",
+    "agent_no_matching_key": "Aucun agent SSH ne détient la clé demandée ({{role}}).",
+    "agent_signing_failed": "L'agent SSH n'a pas signé la demande ({{role}}).",
+    "agent_keys_rejected": "Le {{role}} a refusé les clés de l'agent SSH.",
     "key_load_failed": "Clé SSH introuvable ou illisible ({{path}}) : vérifiez le chemin, les permissions ou la passphrase. Détail : {{detail}}",
-    "key_rejected": "Authentification refusée : le serveur ({{target}}) a rejeté la clé SSH.",
-    "password_rejected": "Authentification refusée : nom d'utilisateur ou mot de passe incorrect sur {{target}}.",
-    "failed": "Erreur lors de l'authentification sur {{target}} : {{detail}}",
-    "no_credentials": "Authentification manquante : indiquez un mot de passe ou une clé SSH valide pour {{target}}."
+    "key_rejected": "Authentification refusée : le {{role}} a rejeté la clé SSH.",
+    "password_rejected": "Authentification refusée : nom d'utilisateur ou mot de passe incorrect sur le {{role}}.",
+    "failed": "Erreur lors de l'authentification sur le {{role}} : {{detail}}",
+    "no_credentials": "Authentification manquante : indiquez un mot de passe ou une clé SSH valide pour le {{role}}."
   },
   "net": {
     "connect_failed": "Hôte injoignable ({{addr}}) : vérifiez l'adresse, le port et l'état du serveur. Détail : {{detail}}",
     "connect_timeout": "Délai dépassé (15 s) lors de la connexion réseau vers {{addr}}."
   },
   "proxy": {
-    "connect_timeout": "Délai dépassé (15 s) lors de la connexion au proxy {{addr}}."
+    "connect_timeout": "Délai dépassé (15 s) lors de la connexion au proxy {{addr}}.",
+    "host_missing": "L'adresse du serveur proxy est manquante.",
+    "connect_failed": "Impossible de se connecter au serveur proxy {{addr}} : {{detail}}",
+    "https_unsupported": "Les proxys HTTPS (TLS) ne sont pas encore pris en charge. Utilisez « http » (HTTP CONNECT) ou « socks5 ».",
+    "type_unsupported": "Type de proxy non pris en charge : « {{type}} ». Utilisez « socks5 » ou « http ».",
+    "socks5_read_failed": "Erreur de lecture de la réponse du proxy SOCKS5 : {{detail}}",
+    "socks5_invalid_response": "Réponse invalide du proxy SOCKS5 ({{detail}}).",
+    "socks5_credentials_required": "Le proxy SOCKS5 exige une authentification, mais aucun nom d'utilisateur n'est configuré.",
+    "socks5_username_missing": "Nom d'utilisateur du proxy SOCKS5 manquant.",
+    "socks5_credentials_too_long": "Identifiants du proxy SOCKS5 trop longs (255 caractères maximum).",
+    "socks5_auth_rejected": "Authentification refusée par le proxy SOCKS5 : vérifiez les identifiants du proxy.",
+    "socks5_no_acceptable_method": "Le proxy SOCKS5 ne propose aucune méthode d'authentification compatible.",
+    "socks5_unsupported_method": "Méthode d'authentification SOCKS5 non prise en charge ({{method}}).",
+    "socks5_host_too_long": "Nom d'hôte cible trop long pour SOCKS5 (255 caractères maximum).",
+    "socks5_general_failure": "Le proxy SOCKS5 a rejeté la connexion vers {{addr}} : échec général du serveur proxy.",
+    "socks5_not_allowed": "Le proxy SOCKS5 a rejeté la connexion vers {{addr}} : connexion interdite par les règles du proxy.",
+    "socks5_network_unreachable": "Le proxy SOCKS5 a rejeté la connexion vers {{addr}} : réseau inaccessible.",
+    "socks5_host_unreachable": "Le proxy SOCKS5 a rejeté la connexion vers {{addr}} : hôte cible inaccessible.",
+    "socks5_connection_refused": "Le proxy SOCKS5 a rejeté la connexion vers {{addr}} : connexion refusée par l'hôte cible.",
+    "socks5_ttl_expired": "Le proxy SOCKS5 a rejeté la connexion vers {{addr}} : délai (TTL) expiré.",
+    "socks5_command_unsupported": "Le proxy SOCKS5 a rejeté la connexion vers {{addr}} : commande non prise en charge.",
+    "socks5_address_type_unsupported": "Le proxy SOCKS5 a rejeté la connexion vers {{addr}} : type d'adresse non pris en charge.",
+    "socks5_error": "Le proxy SOCKS5 a rejeté la connexion vers {{addr}} (code d'erreur {{code}}).",
+    "http_invalid_target": "Hôte cible invalide pour la requête HTTP CONNECT (caractères interdits).",
+    "invalid_username": "Nom d'utilisateur du proxy invalide (les sauts de ligne sont interdits).",
+    "invalid_password": "Mot de passe du proxy invalide (les sauts de ligne sont interdits).",
+    "http_read_failed": "Erreur de lecture de la réponse du proxy HTTP : {{detail}}",
+    "http_invalid_response": "Réponse invalide du proxy HTTP ({{detail}}).",
+    "http_auth_required": "Le proxy HTTP exige une authentification (407) : vérifiez les identifiants du proxy.",
+    "http_rejected": "Le proxy HTTP a rejeté la connexion vers {{addr}} ({{status}})."
   },
   "config": {
-    "bastion_host_required": "L'adresse de l'hôte bastion est requise."
+    "bastion_host_required": "L'adresse de l'hôte bastion est requise.",
+    "shared_sources_unreadable": "Le fichier shared_sources.json est illisible : corrigez-le ou supprimez-le avant de modifier les sources ({{detail}}).",
+    "profile_orphan": "Le profil « {{name}} » est orphelin : il n'existe plus dans sa source partagée. Supprimez-le pour nettoyer vos personnalisations.",
+    "profile_orphan_source": "Le profil « {{name}} » est orphelin : il n'existe plus dans la source partagée ({{source}}). Supprimez-le pour nettoyer vos personnalisations.",
+    "shared_profile_delete": "Ce profil provient d'une source partagée : retirez-le du fichier partagé, ou utilisez « Réinitialiser » pour annuler vos personnalisations.",
+    "host_empty": "L'adresse de l'hôte est vide.",
+    "host_too_long": "L'adresse de l'hôte dépasse {{max}} caractères.",
+    "host_invalid_char": "Adresse d'hôte invalide : caractère interdit {{char}}.",
+    "host_leading_dash": "Adresse d'hôte invalide : elle ne peut pas commencer par « - ».",
+    "username_too_long": "Le nom d'utilisateur dépasse {{max}} caractères.",
+    "username_control_char": "Nom d'utilisateur invalide : caractère de contrôle interdit.",
+    "username_leading_dash": "Nom d'utilisateur invalide : il ne peut pas commencer par « - ».",
+    "shared_source_unreadable": "La source partagée « {{source}} » est illisible ({{detail}}) : modification impossible pour le moment.",
+    "shared_profile_gone": "Le profil « {{name}} » n'existe plus dans sa source partagée et ne peut plus être modifié."
   },
   "sftp": {
     "sudo_exec_refused": "Le serveur SSH a refusé de lancer sftp-server avec sudo : {{detail}}",
@@ -42,14 +84,43 @@
     "operation_failed": "Échec de l'opération sur « {{path}} » : {{detail}}"
   },
   "fs": {
-    "permission_denied": "Permission refusée : impossible d'accéder à « {{path}} »."
+    "permission_denied": "Permission refusée : impossible d'accéder à « {{path}} ».",
+    "home_not_found": "Répertoire personnel de l'utilisateur introuvable.",
+    "dir_not_found": "Le dossier local « {{path}} » n'existe pas.",
+    "not_a_directory": "« {{path}} » n'est pas un dossier.",
+    "not_found": "« {{path}} » est introuvable.",
+    "preview_directory": "Impossible d'afficher un dossier comme un fichier.",
+    "already_exists": "Un élément nommé « {{path}} » existe déjà.",
+    "source_not_found": "Élément source introuvable : « {{path}} ».",
+    "invalid_destination": "Destination invalide : « {{path}} ».",
+    "copy_into_itself": "Impossible de copier un dossier dans lui-même.",
+    "symlink_unreadable": "Lien symbolique illisible « {{path}} » : {{detail}}"
   },
   "permissions": {
     "chown_denied": "Permission refusée pour changer le propriétaire de « {{path}} » (droits administrateur / sudo requis).",
-    "update_denied": "Permission refusée pour modifier les attributs de « {{path}} »."
+    "update_denied": "Permission refusée pour modifier les attributs de « {{path}} ».",
+    "invalid_user": "Nom d'utilisateur invalide : « {{name}} ».",
+    "invalid_group": "Nom de groupe invalide : « {{name}} ».",
+    "user_not_found": "Utilisateur local « {{name}} » introuvable.",
+    "group_not_found": "Groupe local « {{name}} » introuvable.",
+    "chmod_failed": "Échec de la modification des permissions de « {{path}} » : {{detail}}",
+    "unsupported": "La modification des permissions et propriétaires POSIX n'est pas prise en charge sur ce système."
   },
   "local_edit": {
-    "elevated_session": "L'édition locale est désactivée sur une session élevée (sudo)."
+    "elevated_session": "L'édition locale est désactivée sur une session élevée (sudo).",
+    "session_not_found": "Cette session d'édition locale est introuvable ou terminée.",
+    "already_opening": "Ce fichier est déjà en cours d'ouverture.",
+    "too_large": "Fichier trop volumineux pour l'édition locale ({{max}} Mo maximum).",
+    "changed_during_download": "Le fichier a été modifié sur le serveur pendant le téléchargement, réessayez.",
+    "disconnected": "Session déconnectée : reconnectez-vous puis réessayez.",
+    "binary_file": "Fichier binaire : seule l'édition de fichiers texte est prise en charge.",
+    "elevated_upload_blocked": "La session est passée en mode sudo : envoi bloqué.",
+    "remote_deleted": "Le fichier a été supprimé sur le serveur.",
+    "remote_modified": "Le fichier a été modifié sur le serveur depuis son ouverture.",
+    "reloaded": "Version du serveur rechargée : rouvrez le fichier dans l'éditeur.",
+    "watch_failed": "Impossible de surveiller le fichier : {{detail}}",
+    "no_editor": "Aucun éditeur de texte détecté. Installez un éditeur (par ex. gedit, kate) ou définissez la variable d'environnement $VISUAL.",
+    "editor_failed": "Impossible d'ouvrir l'éditeur : {{detail}}"
   },
   "session": {
     "not_connected": "Aucune connexion active. Connectez-vous d'abord à un profil.",
@@ -61,7 +132,11 @@
     "test_timeout": "Délai dépassé (90 s) : aucune réponse du serveur SSH, ou validation annulée."
   },
   "transfer": {
-    "cancelled": "Transfert annulé par l'utilisateur."
+    "cancelled": "Transfert annulé par l'utilisateur.",
+    "partial_file_failed": "Impossible de créer le fichier temporaire « {{path}} » : {{detail}}",
+    "finalize_failed": "Impossible de finaliser le téléchargement vers « {{path}} » : {{detail}}",
+    "not_found": "Transfert introuvable (il est peut-être déjà terminé).",
+    "too_many_entries": "Le dossier contient plus de {{max}} éléments : transfert refusé."
   },
   "keyring": {
     "unavailable": "Impossible d'accéder au trousseau de clés du système : {{detail}}"
@@ -74,5 +149,18 @@
     "bucket_required": "Indiquez un bucket, ou activez l'option « Tous les buckets ».",
     "bucket_access_failed": "Impossible d'accéder au bucket « {{bucket}} » : {{detail}}",
     "list_buckets_failed": "Impossible de lister les buckets (droit s3:ListAllMyBuckets requis) : {{detail}}"
+  },
+  "remote": {
+    "not_found": "Fichier distant introuvable : « {{path}} ».",
+    "is_directory": "« {{path}} » est un dossier."
+  },
+  "share": {
+    "s3_only": "Les liens de partage ne sont disponibles que pour les connexions S3."
+  },
+  "update": {
+    "network_error": "Impossible de vérifier les mises à jour (erreur réseau) : {{detail}}",
+    "http_status": "Impossible de vérifier les mises à jour : GitHub a répondu avec le statut {{status}}.",
+    "invalid_response": "Impossible de vérifier les mises à jour : réponse de GitHub invalide ({{detail}}).",
+    "untrusted_link": "Réponse de GitHub refusée : lien de version inattendu ({{url}})."
   }
 }

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
+use crate::connection_log::{LogLine, Logs, Role};
 use crate::error::{AppError, coded};
 use crate::models::{
     FileEntry, HostKeyDecision, HostKeyPromptRequest, RemoteFingerprint, SftpConnectConfig,
@@ -72,6 +73,12 @@ enum AgentAuthOutcome {
     SigningFailed,
     /// The server refused every offered key.
     Rejected,
+}
+
+/// Logs `err` as a failure line and returns it with the logs, for the `Err` of a connection.
+fn fail(logs: &mut Logs, role: Option<Role>, err: AppError) -> (AppError, Logs) {
+    logs.push(LogLine::error(&err).role_opt(role));
+    (err, logs.clone())
 }
 
 static KNOWN_HOSTS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -207,7 +214,7 @@ impl Handler for SshHandler {
         if is_key_revoked(&known_hosts, &host, port, pubkey.key_data()) {
             let mut status = key_status.lock().await;
             *status = Some(HostKeyStatus::CheckFailed(format!(
-                "La clé d'hôte de {host} est révoquée dans known_hosts (@revoked)."
+                "the host key of {host} is revoked in known_hosts (@revoked)"
             )));
             return Ok(false);
         }
@@ -264,8 +271,7 @@ impl Handler for SshHandler {
                         HostKeyDecision::Reject => {
                             let mut status = key_status.lock().await;
                             *status = Some(HostKeyStatus::Rejected(
-                                "Connexion annulée : l'empreinte de la clé d'hôte a été refusée."
-                                    .into(),
+                                "the host key fingerprint was refused".into(),
                             ));
                             Ok(false)
                         }
@@ -274,8 +280,7 @@ impl Handler for SshHandler {
                     // Mode sans invite (ex: appel programmatique sans UI) : rejet strict par sécurité
                     let mut status = key_status.lock().await;
                     *status = Some(HostKeyStatus::Rejected(
-                        "Clé d'hôte SSH inconnue et aucun gestionnaire d'approbation disponible."
-                            .into(),
+                        "unknown SSH host key and no approval handler available".into(),
                     ));
                     Ok(false)
                 }
@@ -510,7 +515,7 @@ impl SftpProvider {
 
     pub async fn connect_with_logs(
         config: SftpConnectConfig,
-    ) -> Result<(Self, Vec<String>), (AppError, Vec<String>)> {
+    ) -> Result<(Self, Logs), (AppError, Logs)> {
         Self::connect_with_logs_and_prompt(config, None).await
     }
 
@@ -520,16 +525,15 @@ impl SftpProvider {
         port: u16,
         ssh_config: Arc<client::Config>,
         prompt_handler: Option<Arc<dyn HostKeyPromptHandler + Send + Sync>>,
-        target_label: &str,
-        logs: &mut Vec<String>,
+        role: Role,
+        logs: &mut Logs,
     ) -> Result<
         (
             Handle<SshHandler>,
             Arc<tokio::sync::Mutex<Option<HostKeyStatus>>>,
         ),
-        (AppError, Vec<String>),
+        (AppError, Logs),
     > {
-        let now = || Utc::now().format("%H:%M:%S%.3f").to_string();
         let addr = format!("{host}:{port}");
         let key_status = Arc::new(tokio::sync::Mutex::new(None));
         let prompt_active = Arc::new(AtomicBool::new(false));
@@ -566,68 +570,47 @@ impl SftpProvider {
 
         let handle = match connect_res {
             Ok(Ok(h)) => {
-                logs.push(format!(
-                    "[{}] [{target_label}] Connexion SSH établie avec succès vers {addr}.",
-                    now()
-                ));
+                logs.push(
+                    LogLine::ok("ssh.established")
+                        .role(role)
+                        .with("addr", &addr),
+                );
                 let recorded_status = key_status.lock().await.clone();
-                match recorded_status {
-                    Some(HostKeyStatus::Verified) => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] 🛡️ Empreinte de clé d'hôte validée via ~/.ssh/known_hosts.",
-                            now()
-                        ));
-                    }
+                let status_line = match recorded_status {
+                    Some(HostKeyStatus::Verified) => Some(LogLine::ok("host_key.verified")),
                     Some(HostKeyStatus::PendingEnrollment(_)) => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] 🔑 Empreinte approuvée par l'utilisateur (sera enregistrée sur disque après authentification).",
-                            now()
-                        ));
+                        Some(LogLine::info("host_key.approved_pending"))
                     }
                     Some(HostKeyStatus::PendingReplacement { .. }) => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] 🔄 Remplacement de l'empreinte approuvé par l'utilisateur.",
-                            now()
-                        ));
+                        Some(LogLine::info("host_key.replacement_approved"))
                     }
                     Some(HostKeyStatus::AcceptedOnce) => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] ⚠️ Clé d'hôte approuvée pour cette session uniquement.",
-                            now()
-                        ));
+                        Some(LogLine::warn("host_key.accepted_once"))
                     }
-                    Some(HostKeyStatus::Learned) => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] 🔑 Nouvel hôte approuvé : clé enregistrée dans ~/.ssh/known_hosts.",
-                            now()
-                        ));
-                    }
+                    Some(HostKeyStatus::Learned) => Some(LogLine::ok("host_key.learned")),
                     Some(HostKeyStatus::CheckFailed(reason)) => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] ⚠️ Avertissement known_hosts : {reason}",
-                            now()
-                        ));
+                        Some(LogLine::warn("host_key.check_warning").with("detail", reason))
                     }
-                    _ => {}
+                    _ => None,
+                };
+                if let Some(line) = status_line {
+                    logs.push(line.role(role));
                 }
                 h
             }
             Ok(Err(e)) => {
                 let recorded_status = key_status.lock().await.clone();
                 if let Some(HostKeyStatus::Rejected(ref reason)) = recorded_status {
-                    logs.push(format!(
-                        "[{}] [{target_label}] ❌ Connexion annulée : {reason}",
-                        now()
-                    ));
-                    return Err((
+                    return Err(fail(
+                        logs,
+                        Some(role),
                         AppError::Ssh(
                             coded(
                                 "ssh.host_key_rejected",
-                                format!("Connexion annulée : {reason}"),
+                                format!("Connection cancelled: {reason}"),
                             )
-                            .with("target", target_label),
+                            .with("role", role),
                         ),
-                        logs.clone(),
                     ));
                 }
 
@@ -637,65 +620,68 @@ impl SftpProvider {
                     } else {
                         format!("[{host}]:{port}")
                     };
-                    let err_msg = format!(
-                        "ALERTE DE SÉCURITÉ MITM : La clé d'hôte SSH pour {target_label} ({addr}) a CHANGÉ (ligne {line} dans ~/.ssh/known_hosts) ! Connexion bloquée."
+                    let err = AppError::Ssh(
+                        coded(
+                            "ssh.host_key_changed",
+                            format!(
+                                "SECURITY ALERT: the SSH host key of {role} ({addr}) CHANGED (line {line} of ~/.ssh/known_hosts); connection blocked"
+                            ),
+                        )
+                        .with("role", role)
+                        .with("addr", &addr)
+                        .with("line", line)
+                        .with("host", &target_spec),
                     );
-                    logs.push(format!("[{}] [{target_label}] 🚨 {err_msg}", now()));
-                    logs.push(format!(
-                        "[{}] [{target_label}] ℹ️ Si le serveur a été réinstallé, supprimez l'ancienne clé avec : ssh-keygen -R {target_spec}",
-                        now()
-                    ));
-                    return Err((
-                        AppError::Ssh(
-                            coded("ssh.host_key_changed", err_msg)
-                                .with("target", target_label)
-                                .with("addr", addr)
-                                .with("line", line)
-                                .with("host", target_spec),
-                        ),
-                        logs.clone(),
-                    ));
+                    logs.push(LogLine::error(&err).role(role));
+                    logs.push(
+                        LogLine::hint("host_key.remove_old_key")
+                            .role(role)
+                            .with("host", target_spec),
+                    );
+                    return Err((err, logs.clone()));
                 }
 
                 if let Some(HostKeyStatus::CheckFailed(reason)) = recorded_status {
-                    let err_msg = format!(
-                        "Échec de vérification de la clé d'hôte SSH ({target_label}) : {reason}"
-                    );
-                    logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                    return Err((
+                    return Err(fail(
+                        logs,
+                        Some(role),
                         AppError::Ssh(
-                            coded("ssh.host_key_check_failed", err_msg)
-                                .with("target", target_label)
-                                .with("detail", reason),
+                            coded(
+                                "ssh.host_key_check_failed",
+                                format!("SSH host key check failed ({role}): {reason}"),
+                            )
+                            .with("role", role)
+                            .with("detail", reason),
                         ),
-                        logs.clone(),
                     ));
                 }
 
-                let err_msg = format!("Échec de connexion SSH vers {target_label} ({addr}): {e}");
-                logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((
+                return Err(fail(
+                    logs,
+                    Some(role),
                     AppError::Ssh(
-                        coded("ssh.handshake_failed", err_msg)
-                            .with("target", target_label)
-                            .with("addr", addr)
-                            .with("detail", e),
+                        coded(
+                            "ssh.handshake_failed",
+                            format!("SSH connection to {role} ({addr}) failed: {e}"),
+                        )
+                        .with("role", role)
+                        .with("addr", addr)
+                        .with("detail", e),
                     ),
-                    logs.clone(),
                 ));
             }
             Err(_) => {
-                let err_msg = format!(
-                    "Délai d'attente dépassé (timeout 15s) lors de la négociation SSH avec {target_label} ({addr})"
-                );
-                logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((
+                return Err(fail(
+                    logs,
+                    Some(role),
                     AppError::Ssh(
-                        coded("ssh.handshake_timeout", err_msg)
-                            .with("target", target_label)
-                            .with("addr", addr),
+                        coded(
+                            "ssh.handshake_timeout",
+                            format!("Timeout (15s) during SSH negotiation with {role} ({addr})"),
+                        )
+                        .with("role", role)
+                        .with("addr", addr),
                     ),
-                    logs.clone(),
                 ));
             }
         };
@@ -713,40 +699,26 @@ impl SftpProvider {
         username: &str,
         agent_socket: Option<&str>,
         wanted: Option<&russh::keys::PublicKey>,
-        target_label: &str,
+        role: Role,
         limit_keys: bool,
-        logs: &mut Vec<String>,
+        logs: &mut Logs,
     ) -> AgentAuthOutcome {
-        let now = || Utc::now().format("%H:%M:%S%.3f").to_string();
-        logs.push(format!(
-            "[{}] [{target_label}] Méthode : Agent SSH{}",
-            now(),
-            if wanted.is_some() {
-                " (identité ciblée par la clé publique)"
-            } else {
-                ""
-            }
-        ));
+        let method = if wanted.is_some() {
+            LogLine::info("agent.method_targeted")
+        } else {
+            LogLine::info("agent.method")
+        };
+        logs.push(method.role(role));
 
         let candidates = agent::default_candidates(agent_socket);
-        let mut probe_logs = Vec::new();
+        let mut probe_logs = Logs::new();
         let connected = agent::connect_agent(&candidates, wanted, &mut probe_logs).await;
-        for line in probe_logs {
-            logs.push(format!("[{}] [{target_label}] {line}", now()));
-        }
+        logs.extend(probe_logs.into_iter().map(|line| line.role(role)));
         let mut connected = match connected {
             Ok(c) => c,
             Err(failure) => {
-                logs.push(format!(
-                    "[{}] [{target_label}] {} (aucune clé envoyée au serveur).",
-                    now(),
-                    failure.message()
-                ));
-                logs.push(format!(
-                    "[{}] [{target_label}] ℹ️ Conseil : {}",
-                    now(),
-                    failure.hint()
-                ));
+                logs.push(LogLine::fail(failure.log_code()).role(role));
+                logs.push(LogLine::hint(failure.hint_code()).role(role));
                 return AgentAuthOutcome::Unavailable(failure);
             }
         };
@@ -758,10 +730,12 @@ impl SftpProvider {
         // attempts to 4 so the server's MaxAuthTries budget (default 6) leaves room for default key files.
         // Explicit agent auth does not truncate keys.
         let (keys_to_try, key_count) = if limit_keys && wanted.is_none() && total_keys > 4 {
-            logs.push(format!(
-                "[{}] [{target_label}] {total_keys} clés dans l'agent : limitation à 4 tentatives pour préserver le budget MaxAuthTries",
-                now()
-            ));
+            logs.push(
+                LogLine::info("agent.keys_limited")
+                    .role(role)
+                    .with("count", total_keys)
+                    .with("limit", 4),
+            );
             (connected.keys.into_iter().take(4).collect::<Vec<_>>(), 4)
         } else {
             (connected.keys.clone(), total_keys)
@@ -792,10 +766,11 @@ impl SftpProvider {
                 vec![None]
             };
 
-            logs.push(format!(
-                "[{}] [{target_label}] Essai de la clé de l'agent {label}...",
-                now()
-            ));
+            logs.push(
+                LogLine::info("agent.trying_key")
+                    .role(role)
+                    .with("key", &label),
+            );
             for hash_alg in hashes {
                 match handle
                     .authenticate_publickey_with(
@@ -807,19 +782,18 @@ impl SftpProvider {
                     .await
                 {
                     Ok(res) if res.success() => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] Authentification par agent acceptée ({label}) !",
-                            now()
-                        ));
+                        logs.push(LogLine::ok("agent.accepted").role(role).with("key", &label));
                         return AgentAuthOutcome::Accepted;
                     }
                     Ok(_) => server_rejected = true,
                     Err(e) => {
                         // Typically the user dismissed the 1Password / Touch ID prompt.
-                        logs.push(format!(
-                            "[{}] [{target_label}] L'agent n'a pas signé avec {label} : {e}",
-                            now()
-                        ));
+                        logs.push(
+                            LogLine::warn("agent.sign_failed")
+                                .role(role)
+                                .with("key", &label)
+                                .with("detail", e),
+                        );
                         break;
                     }
                 }
@@ -827,44 +801,42 @@ impl SftpProvider {
         }
 
         if !server_rejected {
-            logs.push(format!(
-                "[{}] [{target_label}] L'agent {} n'a signé avec aucune clé (autorisation refusée ou annulée ?).",
-                now(),
-                connected.candidate.describe()
-            ));
+            logs.push(
+                LogLine::fail("agent.no_signature")
+                    .role(role)
+                    .with("agent", connected.candidate.describe()),
+            );
             return AgentAuthOutcome::SigningFailed;
         }
 
-        logs.push(format!(
-            "[{}] [{target_label}] Le serveur a refusé les {key_count} clé(s) de l'agent {}.",
-            now(),
-            connected.candidate.describe()
-        ));
-        logs.push(format!(
-            "[{}] [{target_label}] ℹ️ Conseil : {}",
-            now(),
-            if wanted.is_none() && key_count > 3 {
-                "indiquez la clé à utiliser dans le profil pour éviter « Too many authentication failures »."
-            } else {
-                "vérifiez que la clé publique figure dans ~/.ssh/authorized_keys de cet utilisateur sur le serveur."
-            }
-        ));
+        logs.push(
+            LogLine::fail("agent.keys_rejected")
+                .role(role)
+                .with("count", key_count)
+                .with("agent", connected.candidate.describe()),
+        );
+        let hint = if wanted.is_none() && key_count > 3 {
+            LogLine::hint("agent.hint_specify_key")
+        } else {
+            LogLine::hint("agent.hint_authorized_keys")
+        };
+        logs.push(hint.role(role));
         AgentAuthOutcome::Rejected
     }
 
     async fn authenticate_session(
         handle: &mut Handle<SshHandler>,
         req: &AuthRequest<'_>,
-        target_label: &str,
-        logs: &mut Vec<String>,
-    ) -> Result<(), (AppError, Vec<String>)> {
-        let now = || Utc::now().format("%H:%M:%S%.3f").to_string();
+        role: Role,
+        logs: &mut Logs,
+    ) -> Result<(), (AppError, Logs)> {
         let username = req.username;
         let passphrase = req.passphrase;
-        logs.push(format!(
-            "[{}] [{target_label}] Début de l'authentification pour l'utilisateur '{username}'...",
-            now()
-        ));
+        logs.push(
+            LogLine::info("auth.start")
+                .role(role)
+                .with("user", username),
+        );
 
         let key_path = req
             .key_path
@@ -882,17 +854,19 @@ impl SftpProvider {
                 None => None,
             };
             if let (Some(p), None) = (key_path.as_ref(), wanted.as_ref()) {
-                let err_msg = format!(
-                    "Impossible de lire la clé publique {} pour cibler l'identité de l'agent",
-                    p.display()
-                );
-                logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((
+                return Err(fail(
+                    logs,
+                    Some(role),
                     AppError::Auth(
-                        coded("auth.agent_public_key_unreadable", err_msg)
-                            .with("path", p.display()),
+                        coded(
+                            "auth.agent_public_key_unreadable",
+                            format!(
+                                "Cannot read public key {} to select the agent identity",
+                                p.display()
+                            ),
+                        )
+                        .with("path", p.display()),
                     ),
-                    logs.clone(),
                 ));
             }
             let outcome = Self::try_agent_auth(
@@ -900,7 +874,7 @@ impl SftpProvider {
                 username,
                 req.agent_socket,
                 wanted.as_ref(),
-                target_label,
+                role,
                 false,
                 logs,
             )
@@ -908,36 +882,31 @@ impl SftpProvider {
             // Literal codes in each arm, so the frontend error-code test can find them.
             let detail = match outcome {
                 AgentAuthOutcome::Accepted => return Ok(()),
-                AgentAuthOutcome::Unavailable(failure) => coded(
-                    failure.code(),
-                    format!("{} ({target_label})", failure.message()),
-                ),
+                AgentAuthOutcome::Unavailable(failure) => {
+                    coded(failure.code(), format!("{} ({role})", failure.message()))
+                }
                 AgentAuthOutcome::SigningFailed => coded(
                     "auth.agent_signing_failed",
-                    format!("L'agent SSH n'a pas signé la demande ({target_label})"),
+                    format!("The SSH agent did not sign the request ({role})"),
                 ),
                 AgentAuthOutcome::Rejected => coded(
                     "auth.agent_keys_rejected",
-                    format!("Le serveur ({target_label}) a refusé les clés de l'agent SSH"),
+                    format!("The server ({role}) refused the SSH agent keys"),
                 ),
             };
-            logs.push(format!(
-                "[{}] [{target_label}] ❌ {}",
-                now(),
-                detail.message
-            ));
-            return Err((
-                AppError::Auth(detail.with("target", target_label)),
-                logs.clone(),
+            return Err(fail(
+                logs,
+                Some(role),
+                AppError::Auth(detail.with("role", role)),
             ));
         }
 
         if let Some(expanded_path) = key_path {
-            logs.push(format!(
-                "[{}] [{target_label}] Méthode : Clé privée SSH ({})",
-                now(),
-                expanded_path.display()
-            ));
+            logs.push(
+                LogLine::info("key.method")
+                    .role(role)
+                    .with("path", expanded_path.display()),
+            );
 
             let p_clone = expanded_path.clone();
             let pass_clone = passphrase.map(String::from);
@@ -954,19 +923,23 @@ impl SftpProvider {
 
             let secret_key = match secret_key_res {
                 Ok(k) => {
-                    logs.push(format!(
-                        "[{}] [{target_label}] Clé privée chargée et déchiffrée avec succès (type: {:?}).",
-                        now(),
-                        k.algorithm()
-                    ));
+                    logs.push(
+                        LogLine::ok("key.loaded")
+                            .role(role)
+                            .with("algorithm", format!("{:?}", k.algorithm())),
+                    );
                     k
                 }
                 Err(e) => {
-                    let err_msg = format!(
-                        "Impossible de charger la clé {}: {e}",
-                        expanded_path.display()
+                    let err = AppError::Auth(
+                        coded(
+                            "auth.key_load_failed",
+                            format!("Cannot load key {}: {e}", expanded_path.display()),
+                        )
+                        .with("path", expanded_path.display())
+                        .with("detail", e),
                     );
-                    logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
+                    logs.push(LogLine::error(&err).role(role));
 
                     // An encrypted key without passphrase is often loaded in an agent already:
                     // retry through the agent, restricted to this exact key.
@@ -977,16 +950,13 @@ impl SftpProvider {
                             .ok()
                             .flatten();
                     if let Some(wanted) = wanted {
-                        logs.push(format!(
-                            "[{}] [{target_label}] Nouvel essai via l'agent SSH avec la même clé...",
-                            now()
-                        ));
+                        logs.push(LogLine::info("key.retry_with_agent").role(role));
                         if Self::try_agent_auth(
                             handle,
                             username,
                             req.agent_socket,
                             Some(&wanted),
-                            target_label,
+                            role,
                             false,
                             logs,
                         )
@@ -997,18 +967,8 @@ impl SftpProvider {
                         }
                     }
 
-                    logs.push(format!(
-                        "[{}] [{target_label}] ℹ️ Conseil: Vérifiez le chemin ou saisissez la passphrase si la clé est chiffrée.",
-                        now()
-                    ));
-                    return Err((
-                        AppError::Auth(
-                            coded("auth.key_load_failed", err_msg)
-                                .with("path", expanded_path.display())
-                                .with("detail", e),
-                        ),
-                        logs.clone(),
-                    ));
+                    logs.push(LogLine::hint("key.hint_passphrase").role(role));
+                    return Err((err, logs.clone()));
                 }
             };
 
@@ -1027,106 +987,100 @@ impl SftpProvider {
                 };
 
             for (hash_alg, alg_name) in hash_candidates {
-                logs.push(format!(
-                    "[{}] [{target_label}] Négociation de signature avec l'algorithme : {alg_name}...",
-                    now()
-                ));
+                logs.push(
+                    LogLine::info("key.trying_algorithm")
+                        .role(role)
+                        .with("algorithm", alg_name),
+                );
                 let key_with_alg = PrivateKeyWithHashAlg::new(key_arc.clone(), hash_alg);
 
                 match handle.authenticate_publickey(username, key_with_alg).await {
                     Ok(res) if res.success() => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] Authentification par clé SSH acceptée ({alg_name}) !",
-                            now()
-                        ));
+                        logs.push(
+                            LogLine::ok("key.accepted")
+                                .role(role)
+                                .with("algorithm", alg_name),
+                        );
                         authenticated = true;
                         break;
                     }
                     Ok(_) => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] Algorithme {alg_name} refusé par le serveur, essai du suivant...",
-                            now()
-                        ));
+                        logs.push(
+                            LogLine::warn("key.algorithm_rejected")
+                                .role(role)
+                                .with("algorithm", alg_name),
+                        );
                     }
                     Err(e) => {
-                        logs.push(format!(
-                            "[{}] [{target_label}] Erreur technique avec algorithme {alg_name}: {e}",
-                            now()
-                        ));
+                        logs.push(
+                            LogLine::warn("key.algorithm_error")
+                                .role(role)
+                                .with("algorithm", alg_name)
+                                .with("detail", e),
+                        );
                     }
                 }
             }
 
             if !authenticated {
-                let err_msg = format!(
-                    "Le serveur SSH ({target_label}) a rejeté la clé publique pour tous les algorithmes (SSH_MSG_USERAUTH_FAILURE)"
-                );
-                logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((
+                return Err(fail(
+                    logs,
+                    Some(role),
                     AppError::Auth(
-                        coded("auth.key_rejected", err_msg).with("target", target_label),
+                        coded(
+                            "auth.key_rejected",
+                            format!(
+                                "The SSH server ({role}) rejected the public key for every algorithm (SSH_MSG_USERAUTH_FAILURE)"
+                            ),
+                        )
+                        .with("role", role),
                     ),
-                    logs.clone(),
                 ));
             }
         } else if let Some(pwd) = req.password.filter(|p| !p.is_empty()) {
-            logs.push(format!(
-                "[{}] [{target_label}] Méthode : Mot de passe",
-                now()
-            ));
+            logs.push(LogLine::info("password.method").role(role));
             match handle.authenticate_password(username, pwd).await {
                 Ok(res) if res.success() => {
-                    logs.push(format!(
-                        "[{}] [{target_label}] Authentification par mot de passe acceptée !",
-                        now()
-                    ));
+                    logs.push(LogLine::ok("password.accepted").role(role));
                 }
                 Ok(_) => {
-                    let err_msg =
-                        format!("Nom d'utilisateur ou mot de passe incorrect sur {target_label}");
-                    logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                    return Err((
+                    return Err(fail(
+                        logs,
+                        Some(role),
                         AppError::Auth(
-                            coded("auth.password_rejected", err_msg).with("target", target_label),
+                            coded(
+                                "auth.password_rejected",
+                                format!("Wrong username or password on {role}"),
+                            )
+                            .with("role", role),
                         ),
-                        logs.clone(),
                     ));
                 }
                 Err(e) => {
-                    let err_msg =
-                        format!("Erreur lors de l'authentification sur {target_label}: {e}");
-                    logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                    return Err((
+                    return Err(fail(
+                        logs,
+                        Some(role),
                         AppError::Auth(
-                            coded("auth.failed", err_msg)
-                                .with("target", target_label)
-                                .with("detail", e),
+                            coded(
+                                "auth.failed",
+                                format!("Authentication error on {role}: {e}"),
+                            )
+                            .with("role", role)
+                            .with("detail", e),
                         ),
-                        logs.clone(),
                     ));
                 }
             }
         } else {
             // Same order as OpenSSH: agent identities first, then the default key files.
-            if Self::try_agent_auth(
-                handle,
-                username,
-                req.agent_socket,
-                None,
-                target_label,
-                true,
-                logs,
-            )
-            .await
+            if Self::try_agent_auth(handle, username, req.agent_socket, None, role, true, logs)
+                .await
                 == AgentAuthOutcome::Accepted
             {
                 return Ok(());
             }
 
-            logs.push(format!(
-                "[{}] [{target_label}] Recherche des clés SSH standard (~/.ssh/id_ed25519, ~/.ssh/id_rsa)...",
-                now()
-            ));
+            logs.push(LogLine::info("default_keys.searching").role(role));
             let mut authenticated = false;
             if let Some(home) = dirs::home_dir() {
                 let default_keys = [home.join(".ssh/id_ed25519"), home.join(".ssh/id_rsa")];
@@ -1136,11 +1090,11 @@ impl SftpProvider {
                         .await
                         .unwrap_or(false);
                     if exists {
-                        logs.push(format!(
-                            "[{}] [{target_label}] Tentative avec {}",
-                            now(),
-                            key_p.display()
-                        ));
+                        logs.push(
+                            LogLine::info("default_keys.trying")
+                                .role(role)
+                                .with("path", key_p.display()),
+                        );
                         let p = key_p.clone();
                         let pass = passphrase.map(String::from);
                         let loaded = tokio::task::spawn_blocking(move || {
@@ -1170,11 +1124,11 @@ impl SftpProvider {
                                     handle.authenticate_publickey(username, key_with_alg).await
                                 {
                                     if res.success() {
-                                        logs.push(format!(
-                                            "[{}] [{target_label}] Authentification réussie avec {}",
-                                            now(),
-                                            key_p.display()
-                                        ));
+                                        logs.push(
+                                            LogLine::ok("default_keys.accepted")
+                                                .role(role)
+                                                .with("path", key_p.display()),
+                                        );
                                         authenticated = true;
                                         break;
                                     }
@@ -1189,14 +1143,16 @@ impl SftpProvider {
             }
 
             if !authenticated {
-                let err_msg =
-                    format!("Aucun mot de passe ni clé SSH valide fournie pour {target_label}");
-                logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                return Err((
+                return Err(fail(
+                    logs,
+                    Some(role),
                     AppError::Auth(
-                        coded("auth.no_credentials", err_msg).with("target", target_label),
+                        coded(
+                            "auth.no_credentials",
+                            format!("No valid password or SSH key provided for {role}"),
+                        )
+                        .with("role", role),
                     ),
-                    logs.clone(),
                 ));
             }
         }
@@ -1208,135 +1164,72 @@ impl SftpProvider {
         key_status: Arc<tokio::sync::Mutex<Option<HostKeyStatus>>>,
         host: &str,
         port: u16,
-        target_label: &str,
-        logs: &mut Vec<String>,
-    ) -> Result<(), (AppError, Vec<String>)> {
-        let now = || Utc::now().format("%H:%M:%S%.3f").to_string();
+        role: Role,
+        logs: &mut Logs,
+    ) -> Result<(), (AppError, Logs)> {
         let recorded_status = key_status.lock().await.clone();
-        match recorded_status {
+        // (result of the known_hosts write, line logged on success)
+        let (write_res, success_line) = match recorded_status {
             Some(HostKeyStatus::PendingEnrollment(ref pubkey)) => {
                 let host_s = host.to_string();
                 let pubkey_clone = pubkey.clone();
                 let _lock = KNOWN_HOSTS_LOCK.lock().await;
-                let learn_res = tokio::task::spawn_blocking(move || {
+                let res = tokio::task::spawn_blocking(move || {
                     russh::keys::known_hosts::learn_known_hosts(&host_s, port, &pubkey_clone)
+                        .map_err(|e| e.to_string())
                 })
                 .await;
-
-                match learn_res {
-                    Ok(Ok(())) => {
-                        let mut status = key_status.lock().await;
-                        *status = Some(HostKeyStatus::Learned);
-                        logs.push(format!(
-                            "[{}] [{target_label}] 🔑 Nouvel hôte approuvé : clé publique enregistrée dans ~/.ssh/known_hosts.",
-                            now()
-                        ));
-                    }
-                    Ok(Err(e)) => {
-                        let err_msg = format!(
-                            "Échec d'enregistrement de la clé ({target_label}) dans ~/.ssh/known_hosts : {e}"
-                        );
-                        logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                        return Err((
-                            AppError::Io(
-                                coded("ssh.known_hosts_write_failed", err_msg)
-                                    .with("target", target_label)
-                                    .with("detail", e),
-                            ),
-                            logs.clone(),
-                        ));
-                    }
-                    Err(e) => {
-                        let err_msg = format!(
-                            "Erreur système lors de l'enregistrement de la clé ({target_label}) : {e}"
-                        );
-                        logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                        return Err((
-                            AppError::Io(
-                                coded("ssh.known_hosts_write_failed", err_msg)
-                                    .with("target", target_label)
-                                    .with("detail", e),
-                            ),
-                            logs.clone(),
-                        ));
-                    }
-                }
+                (res, LogLine::ok("host_key.saved"))
             }
             Some(HostKeyStatus::PendingReplacement { ref pubkey, line }) => {
                 let host_s = host.to_string();
                 let pubkey_clone = pubkey.clone();
                 let _lock = KNOWN_HOSTS_LOCK.lock().await;
-                let replace_res = tokio::task::spawn_blocking(move || {
+                let res = tokio::task::spawn_blocking(move || {
                     replace_known_hosts_entry_atomic(&host_s, port, &pubkey_clone, Some(line))
+                        .map_err(|e| e.to_string())
                 })
                 .await;
-
-                match replace_res {
-                    Ok(Ok(())) => {
-                        let mut status = key_status.lock().await;
-                        *status = Some(HostKeyStatus::Learned);
-                        logs.push(format!(
-                            "[{}] [{target_label}] 🔄 Clé d'hôte SSH remplacée atomiquement dans ~/.ssh/known_hosts.",
-                            now()
-                        ));
-                    }
-                    Ok(Err(e)) => {
-                        let err_msg = format!(
-                            "Échec du remplacement de la clé ({target_label}) dans ~/.ssh/known_hosts : {e}"
-                        );
-                        logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                        return Err((
-                            AppError::Io(
-                                coded("ssh.known_hosts_write_failed", err_msg)
-                                    .with("target", target_label)
-                                    .with("detail", e),
-                            ),
-                            logs.clone(),
-                        ));
-                    }
-                    Err(e) => {
-                        let err_msg = format!(
-                            "Erreur système lors du remplacement de la clé ({target_label}) : {e}"
-                        );
-                        logs.push(format!("[{}] [{target_label}] ❌ {err_msg}", now()));
-                        return Err((
-                            AppError::Io(
-                                coded("ssh.known_hosts_write_failed", err_msg)
-                                    .with("target", target_label)
-                                    .with("detail", e),
-                            ),
-                            logs.clone(),
-                        ));
-                    }
-                }
+                (res, LogLine::ok("host_key.replaced"))
             }
-            _ => {}
-        }
-        Ok(())
+            _ => return Ok(()),
+        };
+
+        let detail = match write_res {
+            Ok(Ok(())) => {
+                *key_status.lock().await = Some(HostKeyStatus::Learned);
+                logs.push(success_line.role(role));
+                return Ok(());
+            }
+            Ok(Err(e)) => e,
+            Err(e) => format!("task failed: {e}"),
+        };
+        Err(fail(
+            logs,
+            Some(role),
+            AppError::Io(
+                coded(
+                    "ssh.known_hosts_write_failed",
+                    format!("Cannot write the {role} host key to ~/.ssh/known_hosts: {detail}"),
+                )
+                .with("role", role)
+                .with("detail", detail),
+            ),
+        ))
     }
 
     pub async fn connect_with_logs_and_prompt(
         config: SftpConnectConfig,
         prompt_handler: Option<Arc<dyn HostKeyPromptHandler + Send + Sync>>,
-    ) -> Result<(Self, Vec<String>), (AppError, Vec<String>)> {
-        let mut logs = Vec::new();
-        let now = || Utc::now().format("%H:%M:%S%.3f").to_string();
+    ) -> Result<(Self, Logs), (AppError, Logs)> {
+        let mut logs = Logs::new();
 
-        logs.push(format!(
-            "[{}] Démarrage de la séquence de connexion SFTP...",
-            now()
-        ));
-        logs.push(format!(
-            "[{}] Cible finale : {}:{}",
-            now(),
-            config.host,
-            config.port
-        ));
-        logs.push(format!(
-            "[{}] Utilisateur SSH : '{}'",
-            now(),
-            config.username
-        ));
+        logs.push(LogLine::info("sftp.start"));
+        logs.push(
+            LogLine::info("sftp.final_target")
+                .with("addr", format!("{}:{}", config.host, config.port)),
+        );
+        logs.push(LogLine::info("sftp.ssh_user").with("user", &config.username));
 
         let ssh_config = Arc::new(client::Config {
             inactivity_timeout: None,
@@ -1351,51 +1244,47 @@ impl SftpProvider {
 
         // Both hosts are written into ~/.ssh/known_hosts once their key is accepted.
         let bastion_host = bastion_opt.as_ref().and_then(|b| b.host.as_deref());
-        for (label, host) in [
-            ("Serveur Cible", Some(config.host.as_str())),
-            ("Bastion SSH", bastion_host.filter(|h| !h.trim().is_empty())),
+        for (role, host) in [
+            (Role::Target, Some(config.host.as_str())),
+            (Role::Bastion, bastion_host.filter(|h| !h.trim().is_empty())),
         ] {
             if let Some(host) = host {
                 if let Err(err) = validate_ssh_host(host) {
-                    logs.push(format!("[{}] ❌ [{label}] {err}", now()));
-                    return Err((err, logs));
+                    return Err(fail(&mut logs, Some(role), err));
                 }
             }
         }
         let bastion_user = bastion_opt.as_ref().and_then(|b| b.username.as_deref());
-        for (label, user) in [
-            ("Serveur Cible", Some(config.username.as_str())),
-            ("Bastion SSH", bastion_user),
+        for (role, user) in [
+            (Role::Target, Some(config.username.as_str())),
+            (Role::Bastion, bastion_user),
         ] {
             if let Some(user) = user {
                 if let Err(err) = validate_ssh_username(user) {
-                    logs.push(format!("[{}] ❌ [{label}] {err}", now()));
-                    return Err((err, logs));
+                    return Err(fail(&mut logs, Some(role), err));
                 }
             }
         }
 
-        // Premier point d'atterrissage réseau (Bastion si activé, sinon Cible finale)
-        let (initial_host, initial_port, initial_label) = if let Some(ref bastion) = bastion_opt {
-            let b_host = bastion
-                .host
-                .as_deref()
-                .filter(|h| !h.trim().is_empty())
-                .ok_or_else(|| {
-                    let err = AppError::Config(coded(
+        // First network hop: the bastion when enabled, the final target otherwise.
+        let (initial_host, initial_port, initial_role) = if let Some(ref bastion) = bastion_opt {
+            let Some(b_host) = bastion.host.as_deref().filter(|h| !h.trim().is_empty()) else {
+                return Err(fail(
+                    &mut logs,
+                    None,
+                    AppError::Config(coded(
                         "config.bastion_host_required",
-                        "L'adresse de l'hôte bastion est requise.",
-                    ));
-                    logs.push(format!("[{}] ❌ {err}", now()));
-                    (err, logs.clone())
-                })?;
+                        "The bastion host address is required.",
+                    )),
+                ));
+            };
             let b_port = bastion.port.unwrap_or(22);
-            (b_host.to_string(), b_port, "Bastion SSH")
+            (b_host.to_string(), b_port, Role::Bastion)
         } else {
-            (config.host.clone(), config.port, "Serveur Cible")
+            (config.host.clone(), config.port, Role::Target)
         };
 
-        // 1. Établissement du flux TCP initial (direct ou via Proxy)
+        // 1. Initial TCP stream (direct or through a proxy)
         let tcp_stream = if let Some(ref proxy) = proxy_opt {
             let p_type = proxy.proxy_type.as_deref().unwrap_or("socks5");
             let p_host = proxy.host.as_deref().unwrap_or("");
@@ -1405,10 +1294,13 @@ impl SftpProvider {
             let p_display_addr = crate::sftp::proxy::format_host_port(p_host, p_port);
             let target_display_addr =
                 crate::sftp::proxy::format_host_port(&initial_host, initial_port);
-            logs.push(format!(
-                "[{}] 🌐 Connexion au proxy {p_type} ({p_display_addr}) pour joindre {initial_label} ({target_display_addr})...",
-                now()
-            ));
+            logs.push(
+                LogLine::info("proxy.connecting")
+                    .with("type", p_type)
+                    .with("proxy", &p_display_addr)
+                    .with("role", initial_role)
+                    .with("addr", &target_display_addr),
+            );
 
             match tokio::time::timeout(
                 Duration::from_secs(15),
@@ -1417,37 +1309,36 @@ impl SftpProvider {
             .await
             {
                 Ok(Ok(s)) => {
-                    logs.push(format!(
-                        "[{}] ✅ Tunnel proxy {p_type} établi avec succès vers {initial_label} ({target_display_addr}).",
-                        now()
-                    ));
+                    logs.push(
+                        LogLine::ok("proxy.established")
+                            .with("type", p_type)
+                            .with("role", initial_role)
+                            .with("addr", &target_display_addr),
+                    );
                     s
                 }
-                Ok(Err(e)) => {
-                    logs.push(format!(
-                        "[{}] ❌ Échec de négociation avec le proxy : {e}",
-                        now()
-                    ));
-                    return Err((e, logs));
-                }
+                Ok(Err(e)) => return Err(fail(&mut logs, None, e)),
                 Err(_) => {
-                    let err = AppError::Io(
-                        coded(
-                            "proxy.connect_timeout",
-                            format!("Délai d'attente dépassé (15s) lors de la connexion au proxy {p_display_addr}"),
-                        )
-                        .with("addr", &p_display_addr),
-                    );
-                    logs.push(format!("[{}] ❌ {err}", now()));
-                    return Err((err, logs));
+                    return Err(fail(
+                        &mut logs,
+                        None,
+                        AppError::Io(
+                            coded(
+                                "proxy.connect_timeout",
+                                format!("Timeout (15s) while connecting to proxy {p_display_addr}"),
+                            )
+                            .with("addr", &p_display_addr),
+                        ),
+                    ));
                 }
             }
         } else {
             let addr = crate::sftp::proxy::format_host_port(&initial_host, initial_port);
-            logs.push(format!(
-                "[{}] 🔌 Connexion socket TCP directe vers {initial_label} ({addr})...",
-                now()
-            ));
+            logs.push(
+                LogLine::info("tcp.connecting")
+                    .with("role", initial_role)
+                    .with("addr", &addr),
+            );
             match tokio::time::timeout(
                 Duration::from_secs(15),
                 tokio::net::TcpStream::connect(&addr),
@@ -1455,43 +1346,45 @@ impl SftpProvider {
             .await
             {
                 Ok(Ok(s)) => {
-                    logs.push(format!(
-                        "[{}] Connexion socket TCP établie avec succès vers {addr}.",
-                        now()
-                    ));
+                    logs.push(LogLine::ok("tcp.connected").with("addr", &addr));
                     s
                 }
                 Ok(Err(e)) => {
-                    let err_msg = format!("Échec de connexion réseau vers {addr}: {e}");
-                    logs.push(format!("[{}] ❌ {err_msg}", now()));
-                    return Err((
+                    return Err(fail(
+                        &mut logs,
+                        None,
                         AppError::Io(
-                            coded("net.connect_failed", err_msg)
-                                .with("addr", addr)
-                                .with("detail", e),
+                            coded(
+                                "net.connect_failed",
+                                format!("Network connection to {addr} failed: {e}"),
+                            )
+                            .with("addr", addr)
+                            .with("detail", e),
                         ),
-                        logs,
                     ));
                 }
                 Err(_) => {
-                    let err_msg = format!(
-                        "Délai d'attente dépassé (15s) lors de la connexion réseau vers {addr}"
-                    );
-                    logs.push(format!("[{}] ❌ {err_msg}", now()));
-                    return Err((
-                        AppError::Io(coded("net.connect_timeout", err_msg).with("addr", addr)),
-                        logs,
+                    return Err(fail(
+                        &mut logs,
+                        None,
+                        AppError::Io(
+                            coded(
+                                "net.connect_timeout",
+                                format!("Timeout (15s) during network connection to {addr}"),
+                            )
+                            .with("addr", addr),
+                        ),
                     ));
                 }
             }
         };
 
-        // 2. Saut Bastion SSH (si activé)
+        // 2. SSH hop through the bastion (when enabled)
         let (target_stream, bastion_handle_opt) = if let Some(ref bastion) = bastion_opt {
-            logs.push(format!(
-                "[{}] 🏰 Négociation SSH avec le Bastion ({initial_host}:{initial_port})...",
-                now()
-            ));
+            logs.push(
+                LogLine::info("bastion.negotiating")
+                    .with("addr", format!("{initial_host}:{initial_port}")),
+            );
 
             let (mut b_handle, b_key_status) = Self::connect_ssh_over_stream(
                 SshStream::Tcp(tcp_stream),
@@ -1499,7 +1392,7 @@ impl SftpProvider {
                 initial_port,
                 Arc::clone(&ssh_config),
                 prompt_handler.clone(),
-                "Bastion",
+                Role::Bastion,
                 &mut logs,
             )
             .await?;
@@ -1520,7 +1413,7 @@ impl SftpProvider {
                     password: bastion.password.as_deref(),
                     agent_socket: bastion.agent_socket.as_deref(),
                 },
-                "Bastion",
+                Role::Bastion,
                 &mut logs,
             )
             .await?;
@@ -1529,17 +1422,13 @@ impl SftpProvider {
                 b_key_status,
                 &initial_host,
                 initial_port,
-                "Bastion",
+                Role::Bastion,
                 &mut logs,
             )
             .await?;
 
-            logs.push(format!(
-                "[{}] 🌉 Ouverture du tunnel direct-tcpip à travers le Bastion vers {}:{}...",
-                now(),
-                config.host,
-                config.port
-            ));
+            let target_addr = format!("{}:{}", config.host, config.port);
+            logs.push(LogLine::info("bastion.tunnel_opening").with("addr", &target_addr));
 
             let channel_fut = b_handle.channel_open_direct_tcpip(
                 &config.host,
@@ -1551,39 +1440,38 @@ impl SftpProvider {
                 .await
             {
                 Ok(Ok(c)) => {
-                    logs.push(format!(
-                        "[{}] ✅ Tunnel direct-tcpip Bastion ➔ Cible ouvert avec succès.",
-                        now()
-                    ));
+                    logs.push(LogLine::ok("bastion.tunnel_opened"));
                     c
                 }
                 Ok(Err(e)) => {
-                    let err_msg = format!(
-                        "Le Bastion a refusé l'ouverture du tunnel direct-tcpip vers {}:{}: {e}",
-                        config.host, config.port
-                    );
-                    logs.push(format!("[{}] ❌ {err_msg}", now()));
-                    return Err((
+                    return Err(fail(
+                        &mut logs,
+                        Some(Role::Bastion),
                         AppError::Ssh(
-                            coded("ssh.bastion_tunnel_refused", err_msg)
-                                .with("target", format!("{}:{}", config.host, config.port))
-                                .with("detail", e),
+                            coded(
+                                "ssh.bastion_tunnel_refused",
+                                format!(
+                                    "The bastion refused the direct-tcpip tunnel to {target_addr}: {e}"
+                                ),
+                            )
+                            .with("target", &target_addr)
+                            .with("detail", e),
                         ),
-                        logs,
                     ));
                 }
                 Err(_) => {
-                    let err_msg = format!(
-                        "Délai d'attente dépassé (15s) lors de l'ouverture du tunnel direct-tcpip Bastion vers {}:{}",
-                        config.host, config.port
-                    );
-                    logs.push(format!("[{}] ❌ {err_msg}", now()));
-                    return Err((
+                    return Err(fail(
+                        &mut logs,
+                        Some(Role::Bastion),
                         AppError::Io(
-                            coded("ssh.bastion_tunnel_timeout", err_msg)
-                                .with("target", format!("{}:{}", config.host, config.port)),
+                            coded(
+                                "ssh.bastion_tunnel_timeout",
+                                format!(
+                                    "Timeout (15s) while opening the bastion direct-tcpip tunnel to {target_addr}"
+                                ),
+                            )
+                            .with("target", &target_addr),
                         ),
-                        logs,
                     ));
                 }
             };
@@ -1594,13 +1482,11 @@ impl SftpProvider {
             (SshStream::Tcp(tcp_stream), None)
         };
 
-        // 3. Négociation SSH avec le Serveur Cible
-        logs.push(format!(
-            "[{}] 🎯 Négociation SSH avec le serveur cible ({}:{})...",
-            now(),
-            config.host,
-            config.port
-        ));
+        // 3. SSH negotiation with the target server
+        logs.push(
+            LogLine::info("target.negotiating")
+                .with("addr", format!("{}:{}", config.host, config.port)),
+        );
 
         let (mut handle, key_status) = Self::connect_ssh_over_stream(
             target_stream,
@@ -1608,7 +1494,7 @@ impl SftpProvider {
             config.port,
             Arc::clone(&ssh_config),
             prompt_handler,
-            "Serveur Cible",
+            Role::Target,
             &mut logs,
         )
         .await?;
@@ -1623,115 +1509,119 @@ impl SftpProvider {
                 password: config.password.as_deref(),
                 agent_socket: config.agent_socket.as_deref(),
             },
-            "Serveur Cible",
+            Role::Target,
             &mut logs,
         )
         .await?;
 
-        // 4. Ouverture du canal SFTP
-        logs.push(format!(
-            "[{}] Ouverture du canal SSH et du sous-système SFTP...",
-            now()
-        ));
+        // 4. SFTP channel
+        logs.push(LogLine::info("sftp.opening_channel"));
         let channel = match handle.channel_open_session().await {
             Ok(c) => c,
             Err(e) => {
-                let err_msg = format!("Impossible d'ouvrir le canal SSH: {e}");
-                logs.push(format!("[{}] ❌ {}", now(), err_msg));
-                return Err((
-                    AppError::Sftp(coded("ssh.channel_open_failed", err_msg).with("detail", e)),
-                    logs,
+                return Err(fail(
+                    &mut logs,
+                    None,
+                    AppError::Sftp(
+                        coded(
+                            "ssh.channel_open_failed",
+                            format!("Cannot open the SSH channel: {e}"),
+                        )
+                        .with("detail", e),
+                    ),
                 ));
             }
         };
 
         let sftp_session = if config.use_sudo {
-            logs.push(format!(
-                "[{}] 🛡️ Mode Privilèges Élevés (Sudo) activé : lancement du serveur SFTP sous sudo...",
-                now()
-            ));
+            logs.push(LogLine::warn("sftp.sudo_mode"));
             let sudo_cmd = "sudo -n sh -c 'for p in /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server /usr/lib/ssh/sftp-server /usr/libexec/sftp-server; do [ -x \"$p\" ] && exec \"$p\"; done; exec sftp-server'";
             match channel.exec(true, sudo_cmd).await {
                 Ok(_) => {
-                    logs.push(format!(
-                        "[{}] Commande sudo sftp-server lancée avec succès.",
-                        now()
-                    ));
+                    logs.push(LogLine::ok("sftp.sudo_started"));
                 }
                 Err(e) => {
-                    let err_msg =
-                        format!("Le serveur SSH a refusé l'exécution de sudo sftp-server: {e}");
-                    logs.push(format!("[{}] ❌ {}", now(), err_msg));
-                    return Err((
-                        AppError::Sftp(coded("sftp.sudo_exec_refused", err_msg).with("detail", e)),
-                        logs,
+                    return Err(fail(
+                        &mut logs,
+                        None,
+                        AppError::Sftp(
+                            coded(
+                                "sftp.sudo_exec_refused",
+                                format!("The SSH server refused to run sudo sftp-server: {e}"),
+                            )
+                            .with("detail", e),
+                        ),
                     ));
                 }
             }
 
             match SftpSession::new(channel.into_stream()).await {
                 Ok(s) => {
-                    logs.push(format!(
-                        "[{}] ✅ Session SFTP Root initialisée avec succès ! Privilèges administrateur actifs.",
-                        now()
-                    ));
+                    logs.push(LogLine::ok("sftp.sudo_ready"));
                     s
                 }
                 Err(e) => {
-                    let err_msg = format!(
-                        "Échec d'initialisation SFTP sous sudo (vérifiez vos droits sudo / NOPASSWD): {e}"
-                    );
-                    logs.push(format!("[{}] ❌ {}", now(), err_msg));
-                    return Err((
-                        AppError::Sftp(coded("sftp.sudo_init_failed", err_msg).with("detail", e)),
-                        logs,
+                    return Err(fail(
+                        &mut logs,
+                        None,
+                        AppError::Sftp(
+                            coded(
+                                "sftp.sudo_init_failed",
+                                format!(
+                                    "SFTP initialization under sudo failed (check sudo / NOPASSWD rights): {e}"
+                                ),
+                            )
+                            .with("detail", e),
+                        ),
                     ));
                 }
             }
         } else {
             match channel.request_subsystem(true, "sftp").await {
                 Ok(_) => {
-                    logs.push(format!(
-                        "[{}] Sous-système SFTP accepté par le serveur.",
-                        now()
-                    ));
+                    logs.push(LogLine::ok("sftp.subsystem_accepted"));
                 }
                 Err(e) => {
-                    let err_msg = format!("Le serveur a refusé le sous-système SFTP: {e}");
-                    logs.push(format!("[{}] ❌ {}", now(), err_msg));
-                    logs.push(format!(
-                        "[{}] ℹ️ Conseil: Assurez-vous que la ligne 'Subsystem sftp' est activée dans /etc/ssh/sshd_config sur le serveur distant.",
-                        now()
-                    ));
-                    return Err((
-                        AppError::Sftp(coded("sftp.subsystem_refused", err_msg).with("detail", e)),
-                        logs,
-                    ));
+                    let err = AppError::Sftp(
+                        coded(
+                            "sftp.subsystem_refused",
+                            format!("The server refused the SFTP subsystem: {e}"),
+                        )
+                        .with("detail", e),
+                    );
+                    logs.push(LogLine::error(&err));
+                    logs.push(LogLine::hint("sftp.hint_subsystem"));
+                    return Err((err, logs));
                 }
             }
 
             match SftpSession::new(channel.into_stream()).await {
                 Ok(s) => {
-                    logs.push(format!("[{}] ✅ Session SFTP initialisée avec succès ! Prêt pour la navigation et les transferts.", now()));
+                    logs.push(LogLine::ok("sftp.ready"));
                     s
                 }
                 Err(e) => {
-                    let err_msg = format!("Échec d'initialisation du protocole SFTP: {e}");
-                    logs.push(format!("[{}] ❌ {}", now(), err_msg));
-                    return Err((
-                        AppError::Sftp(coded("sftp.init_failed", err_msg).with("detail", e)),
-                        logs,
+                    return Err(fail(
+                        &mut logs,
+                        None,
+                        AppError::Sftp(
+                            coded(
+                                "sftp.init_failed",
+                                format!("SFTP protocol initialization failed: {e}"),
+                            )
+                            .with("detail", e),
+                        ),
                     ));
                 }
             }
         };
 
-        // Persister la clé d'hôte cible approuvée après initialisation réussie
+        // Persist the approved target host key once the session works.
         Self::persist_host_key(
             key_status.clone(),
             &config.host,
             config.port,
-            "Serveur Cible",
+            Role::Target,
             &mut logs,
         )
         .await?;
@@ -1757,6 +1647,7 @@ impl SftpProvider {
             logs,
         ))
     }
+
     pub async fn get_or_load_identities(&self) -> UserGroupMaps {
         // Fast path: if already cached and complete, return immediately
         {

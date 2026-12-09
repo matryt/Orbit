@@ -1,0 +1,131 @@
+{
+  "roles": {
+    "target": "serveur cible",
+    "bastion": "bastion"
+  },
+  "test": {
+    "sftp_success": "Connexion SFTP établie avec succès ! Authentification et sous-système SFTP validés.",
+    "s3_success": "Connexion S3 établie avec succès !"
+  },
+  "logs": {
+    "sftp": {
+      "start": "Démarrage de la séquence de connexion SFTP…",
+      "final_target": "Cible finale : {{addr}}",
+      "ssh_user": "Utilisateur SSH : « {{user}} »",
+      "opening_channel": "Ouverture du canal SSH et du sous-système SFTP…",
+      "sudo_mode": "Mode privilèges élevés (sudo) : lancement du serveur SFTP sous sudo…",
+      "sudo_started": "Commande sudo sftp-server lancée.",
+      "sudo_ready": "Session SFTP root initialisée : privilèges administrateur actifs.",
+      "subsystem_accepted": "Sous-système SFTP accepté par le serveur.",
+      "hint_subsystem": "Conseil : vérifiez que la ligne « Subsystem sftp » est active dans /etc/ssh/sshd_config sur le serveur distant.",
+      "ready": "Session SFTP initialisée : prêt pour la navigation et les transferts."
+    },
+    "proxy": {
+      "connecting": "Connexion au proxy {{type}} ({{proxy}}) pour joindre le {{role}} ({{addr}})…",
+      "established": "Tunnel proxy {{type}} établi vers le {{role}} ({{addr}})."
+    },
+    "tcp": {
+      "connecting": "Connexion TCP directe vers le {{role}} ({{addr}})…",
+      "connected": "Connexion TCP établie vers {{addr}}."
+    },
+    "bastion": {
+      "negotiating": "Négociation SSH avec le bastion ({{addr}})…",
+      "tunnel_opening": "Ouverture du tunnel direct-tcpip à travers le bastion vers {{addr}}…",
+      "tunnel_opened": "Tunnel direct-tcpip bastion ➔ cible ouvert."
+    },
+    "target": {
+      "negotiating": "Négociation SSH avec le serveur cible ({{addr}})…"
+    },
+    "ssh": {
+      "established": "Connexion SSH établie vers {{addr}}."
+    },
+    "host_key": {
+      "verified": "Empreinte de clé d'hôte validée via ~/.ssh/known_hosts.",
+      "approved_pending": "Empreinte approuvée (enregistrée dans known_hosts après authentification).",
+      "replacement_approved": "Remplacement de l'empreinte approuvé.",
+      "accepted_once": "Clé d'hôte approuvée pour cette session uniquement.",
+      "learned": "Nouvel hôte approuvé : clé enregistrée dans ~/.ssh/known_hosts.",
+      "check_warning": "Avertissement known_hosts : {{detail}}",
+      "remove_old_key": "Si le serveur a été réinstallé, supprimez l'ancienne clé avec : ssh-keygen -R {{host}}",
+      "saved": "Nouvel hôte approuvé : clé publique enregistrée dans ~/.ssh/known_hosts.",
+      "replaced": "Clé d'hôte remplacée dans ~/.ssh/known_hosts."
+    },
+    "auth": {
+      "start": "Début de l'authentification pour l'utilisateur « {{user}} »…"
+    },
+    "agent": {
+      "method": "Méthode : agent SSH",
+      "method_targeted": "Méthode : agent SSH (identité ciblée par la clé publique)",
+      "unreachable": "Agent {{agent}} injoignable : {{detail}}",
+      "identities_failed": "Agent {{agent}} : lecture des identités impossible ({{detail}})",
+      "identities_timeout": "Agent {{agent}} : délai dépassé (3 s) lors de la lecture des identités",
+      "no_matching_identity_one": "Agent {{agent}} : {{count}} identité, qui ne correspond pas à la clé demandée",
+      "no_matching_identity_other": "Agent {{agent}} : {{count}} identités, aucune ne correspond à la clé demandée",
+      "no_usable_key_one": "Agent {{agent}} : aucune clé utilisable ({{count}} identité)",
+      "no_usable_key_other": "Agent {{agent}} : aucune clé utilisable ({{count}} identités)",
+      "keys_found_one": "Agent {{agent}} : {{count}} clé utilisable",
+      "keys_found_other": "Agent {{agent}} : {{count}} clés utilisables",
+      "lookup_no_agent": "Aucun agent SSH joignable (aucune clé envoyée au serveur).",
+      "lookup_empty": "L'agent SSH ne contient aucune clé (aucune clé envoyée au serveur).",
+      "lookup_no_matching_key": "Aucun agent SSH ne détient la clé demandée (aucune clé envoyée au serveur).",
+      "hint_no_agent": "Conseil : activez l'agent SSH (ssh-agent, 1Password, Secretive…) ou indiquez son socket dans le profil.",
+      "hint_empty": "Conseil : chargez votre clé avec « ssh-add ~/.ssh/<clé> » ou activez l'agent SSH de 1Password.",
+      "hint_empty_macos": "Conseil : chargez votre clé avec « ssh-add --apple-use-keychain ~/.ssh/<clé> » ou activez l'agent SSH de 1Password / Secretive.",
+      "hint_no_matching_key": "Conseil : chargez cette clé dans l'agent (ssh-add) ou vérifiez le fichier indiqué dans le profil.",
+      "keys_limited": "{{count}} clés dans l'agent : limitation à {{limit}} tentatives pour préserver le budget MaxAuthTries",
+      "trying_key": "Essai de la clé de l'agent {{key}}…",
+      "accepted": "Authentification par agent acceptée ({{key}}).",
+      "sign_failed": "L'agent n'a pas signé avec {{key}} : {{detail}}",
+      "no_signature": "L'agent {{agent}} n'a signé avec aucune clé (autorisation refusée ou annulée ?).",
+      "keys_rejected_one": "Le serveur a refusé la clé de l'agent {{agent}}.",
+      "keys_rejected_other": "Le serveur a refusé les {{count}} clés de l'agent {{agent}}.",
+      "hint_specify_key": "Conseil : indiquez la clé à utiliser dans le profil pour éviter « Too many authentication failures ».",
+      "hint_authorized_keys": "Conseil : vérifiez que la clé publique figure dans ~/.ssh/authorized_keys de cet utilisateur sur le serveur."
+    },
+    "key": {
+      "method": "Méthode : clé privée SSH ({{path}})",
+      "loaded": "Clé privée chargée et déchiffrée (type : {{algorithm}}).",
+      "retry_with_agent": "Nouvel essai via l'agent SSH avec la même clé…",
+      "hint_passphrase": "Conseil : vérifiez le chemin ou saisissez la passphrase si la clé est chiffrée.",
+      "trying_algorithm": "Négociation de signature avec l'algorithme {{algorithm}}…",
+      "accepted": "Authentification par clé SSH acceptée ({{algorithm}}).",
+      "algorithm_rejected": "Algorithme {{algorithm}} refusé par le serveur, essai du suivant…",
+      "algorithm_error": "Erreur technique avec l'algorithme {{algorithm}} : {{detail}}"
+    },
+    "password": {
+      "method": "Méthode : mot de passe",
+      "accepted": "Authentification par mot de passe acceptée."
+    },
+    "default_keys": {
+      "searching": "Recherche des clés SSH standard (~/.ssh/id_ed25519, ~/.ssh/id_rsa)…",
+      "trying": "Tentative avec {{path}}",
+      "accepted": "Authentification réussie avec {{path}}."
+    },
+    "connection": {
+      "hint_timeout": "Conseil : vérifiez l'adresse IP / le domaine et le port, ou que le serveur SSH est bien démarré."
+    },
+    "s3": {
+      "init": "Initialisation du client S3…",
+      "all_buckets_mode": "Mode : tous les buckets accessibles",
+      "target_bucket": "Bucket cible : « {{bucket}} »",
+      "region": "Région configurée : « {{region}} »",
+      "plain_http": "Avertissement : endpoint HTTP distant non chiffré ({{endpoint}}). Les données transitent en clair.",
+      "custom_endpoint": "Endpoint personnalisé : {{endpoint}}",
+      "default_endpoint": "Endpoint : AWS S3 standard",
+      "checking_buckets": "Envoi d'une requête de vérification (ListBuckets)…",
+      "buckets_listed_one": "{{count}} bucket accessible : {{buckets}}",
+      "buckets_listed_other": "{{count}} buckets accessibles : {{buckets}}",
+      "checking_bucket": "Envoi d'une requête de vérification (HeadBucket / ListObjects)…",
+      "bucket_ok": "Accès au bucket « {{bucket}} » validé."
+    },
+    "validation": {
+      "host_required": "Erreur de validation : le champ Hôte est obligatoire.",
+      "username_required": "Erreur de validation : le champ Nom d'utilisateur est obligatoire.",
+      "bastion_host_required": "Erreur de validation : le champ Hôte du Bastion est obligatoire lorsque le bastion est activé.",
+      "proxy_host_required": "Erreur de validation : le champ Hôte du Proxy est obligatoire lorsque le proxy réseau est activé.",
+      "bucket_required": "Erreur de validation : le champ Bucket est obligatoire sauf en mode « Tous les buckets ».",
+      "access_key_required": "Erreur de validation : le champ Access Key est obligatoire."
+    },
+    "unexpected_error": "Erreur inattendue : {{detail}}"
+  }
+}

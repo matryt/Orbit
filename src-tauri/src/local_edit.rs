@@ -22,12 +22,13 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize, Serializer};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, mpsc};
 
-use crate::error::{AppError, coded};
+use crate::error::{AppError, ErrorDetail, coded};
 use crate::models::{RemoteFingerprint, TransferProgress};
 use crate::provider::StorageProvider;
 use crate::session::SessionManager;
@@ -67,9 +68,78 @@ pub struct LocalEditInfo {
     pub remote_path: String,
     pub file_name: String,
     pub status: LocalEditStatus,
-    pub message: Option<String>,
+    /// Note about the current status (conflict cause, upload error...).
+    pub message: Option<StatusMessage>,
     /// RFC 3339 timestamp of the last successful upload.
     pub last_synced_at: Option<String>,
+}
+
+/// Status note of a session, translated by the frontend like a backend error.
+///
+/// Serialized as `{ message, code?, params? }`: `code` is a key of the `errors` namespace,
+/// `message` the raw (technical) fallback shown when there is no code.
+#[derive(Debug, Clone)]
+pub struct StatusMessage(ErrorDetail);
+
+impl From<ErrorDetail> for StatusMessage {
+    fn from(detail: ErrorDetail) -> Self {
+        Self(detail)
+    }
+}
+
+impl From<&AppError> for StatusMessage {
+    fn from(err: &AppError) -> Self {
+        match err.code() {
+            Some(_) => Self(err.detail().clone()),
+            // Uncoded: keep the variant prefix of `Display` for context.
+            None => Self(err.to_string().into()),
+        }
+    }
+}
+
+impl StatusMessage {
+    pub fn code(&self) -> Option<&'static str> {
+        self.0.code
+    }
+}
+
+impl Serialize for StatusMessage {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("message", &self.0.message)?;
+        if let Some(code) = self.0.code {
+            map.serialize_entry("code", code)?;
+            if !self.0.params.is_empty() {
+                map.serialize_entry("params", &self.0.params)?;
+            }
+        }
+        map.end()
+    }
+}
+
+fn too_large() -> AppError {
+    let max_mb = MAX_EDIT_SIZE / (1024 * 1024);
+    AppError::Transfer(
+        coded(
+            "local_edit.too_large",
+            format!("File too large for local editing (max {max_mb} MB)"),
+        )
+        .with("max", max_mb),
+    )
+}
+
+fn session_not_found(id: &str) -> AppError {
+    AppError::NotFound(coded(
+        "local_edit.session_not_found",
+        format!("Local edit session not found or ended: {id}"),
+    ))
+}
+
+fn changed_during_download() -> AppError {
+    AppError::Transfer(coded(
+        "local_edit.changed_during_download",
+        "The file changed on the server during the download",
+    ))
 }
 
 /// User decision for a session in conflict or in error.
@@ -121,13 +191,11 @@ impl LocalEditManager {
 
     pub async fn send(&self, id: &str, action: LocalEditAction) -> Result<(), AppError> {
         let sessions = self.sessions.lock().await;
-        let session = sessions.get(id).ok_or_else(|| {
-            AppError::NotFound(format!("Session d'édition introuvable : {id}").into())
-        })?;
+        let session = sessions.get(id).ok_or_else(|| session_not_found(id))?;
         session
             .tx
             .send(Command::Action(action))
-            .map_err(|_| AppError::NotFound(format!("Session d'édition terminée : {id}").into()))
+            .map_err(|_| session_not_found(id))
     }
 
     /// Stops a session and deletes its local copy.
@@ -166,9 +234,10 @@ impl LocalEditManager {
     ) -> Result<LocalEditInfo, AppError> {
         let key = (profile_id.to_string(), remote_path.to_string());
         if !self.opening.lock().await.insert(key.clone()) {
-            return Err(AppError::Transfer(
-                "Ce fichier est déjà en cours d'ouverture.".into(),
-            ));
+            return Err(AppError::Transfer(coded(
+                "local_edit.already_opening",
+                "This file is already being opened",
+            )));
         }
         let result = self.open_inner(app, profile_id, remote_path).await;
         self.opening.lock().await.remove(&key);
@@ -200,13 +269,7 @@ impl LocalEditManager {
 
         let baseline = provider.fingerprint(remote_path).await?;
         if baseline.size > MAX_EDIT_SIZE {
-            return Err(AppError::Transfer(
-                format!(
-                    "Fichier trop volumineux pour l'édition locale (max {} Mo).",
-                    MAX_EDIT_SIZE / (1024 * 1024)
-                )
-                .into(),
-            ));
+            return Err(too_large());
         }
 
         let id = new_session_id();
@@ -226,10 +289,7 @@ impl LocalEditManager {
             Ok(after) if after == baseline => {}
             Ok(_) => {
                 let _ = std::fs::remove_dir_all(&dir);
-                return Err(AppError::Transfer(
-                    "Le fichier a été modifié sur le serveur pendant le téléchargement, réessayez."
-                        .into(),
-                ));
+                return Err(changed_during_download());
             }
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&dir);
@@ -276,9 +336,10 @@ impl LocalEditManager {
             .is_err()
         {
             let _ = std::fs::remove_dir_all(&dir);
-            return Err(AppError::NotFound(
-                format!("Session déconnectée pendant la préparation : {profile_id}").into(),
-            ));
+            return Err(AppError::NotFound(coded(
+                "local_edit.disconnected",
+                format!("Session disconnected while preparing the local edit: {profile_id}"),
+            )));
         }
 
         let snapshot = snapshot_info(&info);
@@ -329,7 +390,7 @@ pub fn root_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
     let cache = app
         .path()
         .app_cache_dir()
-        .map_err(|e| AppError::Io(format!("Dossier de cache introuvable : {e}").into()))?;
+        .map_err(|e| AppError::Io(format!("Cache directory not found: {e}").into()))?;
     Ok(cache.join("local-edit"))
 }
 
@@ -370,11 +431,12 @@ async fn prepare_session(
     download?;
 
     let content = read_regular_file(&editor_path)?
-        .ok_or_else(|| AppError::Io("Le fichier téléchargé est introuvable.".into()))?;
+        .ok_or_else(|| AppError::Io("Downloaded file is missing".into()))?;
     if looks_binary(&content) {
-        return Err(AppError::InvalidPath(
-            "Fichier binaire : seule l'édition de fichiers texte est prise en charge.".into(),
-        ));
+        return Err(AppError::InvalidPath(coded(
+            "local_edit.binary_file",
+            "Binary file: only text files can be edited locally",
+        )));
     }
     Ok((editor_path, content))
 }
@@ -463,7 +525,7 @@ impl Worker {
         snapshot_info(&self.info).status
     }
 
-    fn set_status(&self, status: LocalEditStatus, message: Option<String>, synced: bool) {
+    fn set_status(&self, status: LocalEditStatus, message: Option<StatusMessage>, synced: bool) {
         let snapshot = {
             let mut info = self.info.lock().unwrap_or_else(|p| p.into_inner());
             info.status = status;
@@ -490,7 +552,13 @@ impl Worker {
             Ok(p) if p.is_elevated() => {
                 self.set_status(
                     LocalEditStatus::Error,
-                    Some("La session est passée en mode sudo : envoi bloqué.".into()),
+                    Some(
+                        coded(
+                            "local_edit.elevated_upload_blocked",
+                            "Session switched to sudo mode: upload blocked",
+                        )
+                        .into(),
+                    ),
                     false,
                 );
                 None
@@ -499,7 +567,13 @@ impl Worker {
             Err(_) => {
                 self.set_status(
                     LocalEditStatus::Error,
-                    Some("Session déconnectée : reconnectez-vous puis réessayez.".into()),
+                    Some(
+                        coded(
+                            "local_edit.disconnected",
+                            "Session disconnected: reconnect, then retry",
+                        )
+                        .into(),
+                    ),
                     false,
                 );
                 None
@@ -514,7 +588,7 @@ impl Worker {
             Ok(None) => return,
             Ok(Some(c)) => c,
             Err(e) => {
-                self.set_status(LocalEditStatus::Error, Some(e.to_string()), false);
+                self.set_status(LocalEditStatus::Error, Some((&e).into()), false);
                 return;
             }
         };
@@ -538,15 +612,21 @@ impl Worker {
                 (Err(AppError::NotFound(_)), _) => true,
                 (Ok(_), None) => false,
                 (Err(e), _) => {
-                    self.set_status(LocalEditStatus::Error, Some(e.to_string()), false);
+                    self.set_status(LocalEditStatus::Error, Some(e.into()), false);
                     return;
                 }
             };
             if conflict {
                 let message = if matches!(current, Err(AppError::NotFound(_))) {
-                    "Le fichier a été supprimé sur le serveur."
+                    coded(
+                        "local_edit.remote_deleted",
+                        "The file was deleted on the server",
+                    )
                 } else {
-                    "Le fichier a été modifié sur le serveur depuis son ouverture."
+                    coded(
+                        "local_edit.remote_modified",
+                        "The file was modified on the server since it was opened",
+                    )
                 };
                 self.set_status(LocalEditStatus::Conflict, Some(message.into()), false);
                 return;
@@ -559,7 +639,7 @@ impl Worker {
         self.upload_counter += 1;
         let snap_path = self.snap_dir.join(format!("{}.snap", self.upload_counter));
         if let Err(e) = write_private_file(&snap_path, &content) {
-            self.set_status(LocalEditStatus::Error, Some(e.to_string()), false);
+            self.set_status(LocalEditStatus::Error, Some((&e).into()), false);
             return;
         }
         let id = snapshot_info(&self.info).id;
@@ -592,7 +672,7 @@ impl Worker {
                     self.set_status(LocalEditStatus::Synced, None, true);
                 }
             }
-            Err(e) => self.set_status(LocalEditStatus::Error, Some(e.to_string()), false),
+            Err(e) => self.set_status(LocalEditStatus::Error, Some((&e).into()), false),
         }
     }
 
@@ -606,9 +686,7 @@ impl Worker {
         let result: Result<(Vec<u8>, RemoteFingerprint), AppError> = async {
             let before = provider.fingerprint(&remote_path).await?;
             if before.size > MAX_EDIT_SIZE {
-                return Err(AppError::Transfer(
-                    "Le fichier distant est devenu trop volumineux pour l'édition locale.".into(),
-                ));
+                return Err(too_large());
             }
             self.upload_counter += 1;
             let snap_path = self
@@ -623,20 +701,19 @@ impl Worker {
             end_transfer(&self.app, &transfer_id).await;
             let content = download.and_then(|()| {
                 read_regular_file(&snap_path)?
-                    .ok_or_else(|| AppError::Io("Téléchargement introuvable.".into()))
+                    .ok_or_else(|| AppError::Io("Downloaded file is missing".into()))
             });
             let _ = std::fs::remove_file(&snap_path);
             let content = content?;
             if looks_binary(&content) {
-                return Err(AppError::InvalidPath(
-                    "Le fichier distant est désormais binaire.".into(),
-                ));
+                return Err(AppError::InvalidPath(coded(
+                    "local_edit.binary_file",
+                    "The remote file is now binary",
+                )));
             }
             let after = provider.fingerprint(&remote_path).await?;
             if after != before {
-                return Err(AppError::Transfer(
-                    "Le fichier a encore changé pendant le téléchargement, réessayez.".into(),
-                ));
+                return Err(changed_during_download());
             }
             Ok((content, after))
         }
@@ -650,17 +727,30 @@ impl Worker {
                     self.set_status(
                         LocalEditStatus::Synced,
                         Some(
-                            "Version du serveur rechargée : rouvrez le fichier dans l'éditeur."
-                                .into(),
+                            coded(
+                                "local_edit.reloaded",
+                                "Server version reloaded: reopen the file in the editor",
+                            )
+                            .into(),
                         ),
                         true,
                     );
                 }
-                Err(e) => self.set_status(LocalEditStatus::Error, Some(e.to_string()), false),
+                Err(e) => self.set_status(LocalEditStatus::Error, Some((&e).into()), false),
             },
-            Err(e) => self.set_status(LocalEditStatus::Conflict, Some(e.to_string()), false),
+            Err(e) => self.set_status(LocalEditStatus::Conflict, Some((&e).into()), false),
         }
     }
+}
+
+fn watch_failed(e: notify::Error) -> AppError {
+    AppError::Io(
+        coded(
+            "local_edit.watch_failed",
+            format!("Cannot watch the file: {e}"),
+        )
+        .with("detail", &e),
+    )
 }
 
 fn start_watcher(
@@ -678,12 +768,12 @@ fn start_watcher(
             }
         }
     })
-    .map_err(|e| AppError::Io(format!("Impossible de surveiller le fichier : {e}").into()))?;
+    .map_err(watch_failed)?;
     // Watch the directory, not the file: many editors save by writing a temporary file
     // and renaming it over the original, which would end a watch placed on the file itself.
     watcher
         .watch(dir, RecursiveMode::NonRecursive)
-        .map_err(|e| AppError::Io(format!("Impossible de surveiller le fichier : {e}").into()))?;
+        .map_err(watch_failed)?;
     Ok(watcher)
 }
 
@@ -765,7 +855,7 @@ pub fn ensure_not_elevated(provider: &dyn StorageProvider) -> Result<(), AppErro
     if provider.is_elevated() {
         return Err(AppError::PermissionDenied(coded(
             "local_edit.elevated_session",
-            "L\'édition locale est désactivée sur une session élevée (sudo).",
+            "Local editing is disabled on an elevated (sudo) session",
         )));
     }
     Ok(())
@@ -790,9 +880,10 @@ fn open_in_text_editor(path: &Path) -> Result<(), AppError> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut cmd = {
         let editor_str = resolve_linux_editor().ok_or_else(|| {
-            AppError::Io(
-                "Aucun éditeur de texte détecté. Veuillez installer un éditeur (ex. gedit, kate) ou définir la variable d'environnement $VISUAL.".into(),
-            )
+            AppError::Io(coded(
+                "local_edit.no_editor",
+                "No text editor found; install one (e.g. gedit, kate) or set $VISUAL",
+            ))
         })?;
         let mut parts = editor_str.split_whitespace();
         let bin = parts.next().unwrap_or(&editor_str);
@@ -804,9 +895,15 @@ fn open_in_text_editor(path: &Path) -> Result<(), AppError> {
         c
     };
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| AppError::Io(format!("Impossible d'ouvrir l'éditeur : {e}").into()))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        AppError::Io(
+            coded(
+                "local_edit.editor_failed",
+                format!("Cannot open the editor: {e}"),
+            )
+            .with("detail", &e),
+        )
+    })?;
     // Reap the child so it does not linger as a zombie; its exit is not meaningful
     // (`open` returns immediately, editors may hand off to an existing instance).
     std::thread::spawn(move || {
@@ -881,11 +978,7 @@ fn create_private_dir(path: &Path) -> Result<(), AppError> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
             return Err(AppError::InvalidPath(
-                format!(
-                    "Chemin inattendu dans le dossier d'édition : {}",
-                    path.display()
-                )
-                .into(),
+                format!("Unexpected path in the edit directory: {}", path.display()).into(),
             ));
         }
         Ok(_) => {}
@@ -919,7 +1012,7 @@ fn write_private_file(path: &Path, content: &[u8]) -> Result<(), AppError> {
     if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
         return Err(AppError::Io(
-            format!("Impossible d'écrire {} : {e}", path.display()).into(),
+            format!("Cannot write {}: {e}", path.display()).into(),
         ));
     }
     Ok(())
@@ -941,7 +1034,7 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
         if let Ok(meta) = std::fs::symlink_metadata(path) {
             if meta.file_type().is_symlink() {
                 return Err(AppError::InvalidPath(
-                    format!("Lien symbolique refusé : {}", path.display()).into(),
+                    format!("Symbolic link refused: {}", path.display()).into(),
                 ));
             }
         }
@@ -951,7 +1044,7 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
             return Err(AppError::Io(
-                format!("Impossible de lire {} : {e}", path.display()).into(),
+                format!("Cannot read {}: {e}", path.display()).into(),
             ));
         }
     };
@@ -959,29 +1052,17 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(AppError::InvalidPath(
-            format!("Ce n'est pas un fichier ordinaire : {}", path.display()).into(),
+            format!("Not a regular file: {}", path.display()).into(),
         ));
     }
     if meta.len() > MAX_EDIT_SIZE {
-        return Err(AppError::Transfer(
-            format!(
-                "Fichier trop volumineux (max {} Mo).",
-                MAX_EDIT_SIZE / (1024 * 1024)
-            )
-            .into(),
-        ));
+        return Err(too_large());
     }
     let initial_cap = (meta.len() as usize).min(MAX_EDIT_SIZE as usize);
     let mut content = Vec::with_capacity(initial_cap);
     file.take(MAX_EDIT_SIZE + 1).read_to_end(&mut content)?;
     if content.len() as u64 > MAX_EDIT_SIZE {
-        return Err(AppError::Transfer(
-            format!(
-                "Fichier trop volumineux (max {} Mo).",
-                MAX_EDIT_SIZE / (1024 * 1024)
-            )
-            .into(),
-        ));
+        return Err(too_large());
     }
     Ok(Some(content))
 }
@@ -989,6 +1070,33 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_message_serializes_like_a_backend_error() {
+        let coded_msg: StatusMessage = coded("local_edit.too_large", "too large")
+            .with("max", 20)
+            .into();
+        assert_eq!(coded_msg.code(), Some("local_edit.too_large"));
+        assert_eq!(
+            serde_json::to_value(&coded_msg).unwrap(),
+            serde_json::json!({
+                "message": "too large",
+                "code": "local_edit.too_large",
+                "params": { "max": "20" },
+            })
+        );
+
+        // Uncoded errors keep their variant prefix as raw text.
+        let uncoded = StatusMessage::from(&AppError::Sftp("broken pipe".into()));
+        assert_eq!(uncoded.code(), None);
+        assert_eq!(
+            serde_json::to_value(&uncoded).unwrap(),
+            serde_json::json!({ "message": "SFTP error: broken pipe" })
+        );
+
+        let from_coded_error = StatusMessage::from(&too_large());
+        assert_eq!(from_coded_error.code(), Some("local_edit.too_large"));
+    }
 
     fn temp_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("orbit-local-edit-test-{}", new_session_id()));

@@ -1,4 +1,4 @@
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -154,11 +154,14 @@ pub fn build_update_result(
 ) -> Result<UpdateCheckResult, AppError> {
     if !is_trusted_release_url(&release.html_url) {
         return Err(AppError::Io(
-            format!(
-                "Réponse GitHub refusée : lien de release inattendu ({})",
-                release.html_url
+            coded(
+                "update.untrusted_link",
+                format!(
+                    "GitHub response rejected: unexpected release link ({})",
+                    release.html_url
+                ),
             )
-            .into(),
+            .with("url", &release.html_url),
         ));
     }
     let trusted_assets: Vec<GitHubAsset> = release
@@ -200,18 +203,35 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, AppError> {
         .header("Accept", "application/vnd.github.v3+json")
         .send()
         .await
-        .map_err(|e| AppError::Io(format!("Erreur réseau vérification mise à jour: {e}").into()))?;
+        .map_err(|e| {
+            AppError::Io(
+                coded(
+                    "update.network_error",
+                    format!("Network error while checking for updates: {e}"),
+                )
+                .with("detail", &e),
+            )
+        })?;
 
     if !resp.status().is_success() {
         return Err(AppError::Io(
-            format!("GitHub API error: status {}", resp.status()).into(),
+            coded(
+                "update.http_status",
+                format!("GitHub API error: status {}", resp.status()),
+            )
+            .with("status", resp.status()),
         ));
     }
 
-    let release = resp
-        .json::<GitHubRelease>()
-        .await
-        .map_err(|e| AppError::Io(format!("Format réponse GitHub invalide: {e}").into()))?;
+    let release = resp.json::<GitHubRelease>().await.map_err(|e| {
+        AppError::Io(
+            coded(
+                "update.invalid_response",
+                format!("Invalid GitHub response format: {e}"),
+            )
+            .with("detail", &e),
+        )
+    })?;
 
     build_update_result(release, env!("CARGO_PKG_VERSION"))
 }

@@ -10,18 +10,18 @@ pub fn resolve_local_path(input_path: Option<&str>) -> Result<PathBuf, AppError>
         Some(s) if !s.trim().is_empty() => s.trim(),
         _ => {
             return dirs::home_dir().ok_or_else(|| {
-                AppError::NotFound("Répertoire personnel de l'utilisateur introuvable".into())
+                AppError::NotFound(coded("fs.home_not_found", "User home directory not found"))
             });
         }
     };
 
     let path_buf = if raw == "~" {
         dirs::home_dir().ok_or_else(|| {
-            AppError::NotFound("Répertoire personnel de l'utilisateur introuvable".into())
+            AppError::NotFound(coded("fs.home_not_found", "User home directory not found"))
         })?
     } else if let Some(stripped) = raw.strip_prefix("~/") {
         let home = dirs::home_dir().ok_or_else(|| {
-            AppError::NotFound("Répertoire personnel de l'utilisateur introuvable".into())
+            AppError::NotFound(coded("fs.home_not_found", "User home directory not found"))
         })?;
         home.join(stripped)
     } else {
@@ -43,7 +43,11 @@ pub fn resolve_local_path(input_path: Option<&str>) -> Result<PathBuf, AppError>
             ))
         }
         Err(_) => Err(AppError::NotFound(
-            format!("Le dossier local '{}' n'existe pas", path_buf.display()).into(),
+            coded(
+                "fs.dir_not_found",
+                format!("Local folder '{}' does not exist", path_buf.display()),
+            )
+            .with("path", path_buf.display()),
         )),
     }
 }
@@ -145,7 +149,11 @@ pub fn list_local_directory(
     let target = resolve_local_path(input_path)?;
     if !target.is_dir() {
         return Err(AppError::InvalidPath(
-            format!("Le chemin '{}' n'est pas un répertoire", target.display()).into(),
+            coded(
+                "fs.not_a_directory",
+                format!("'{}' is not a directory", target.display()),
+            )
+            .with("path", target.display()),
         ));
     }
 
@@ -251,13 +259,14 @@ pub fn read_local_preview(path: &str, max_bytes: usize) -> Result<Vec<u8>, AppEr
     let p = Path::new(path);
     if !p.exists() {
         return Err(AppError::NotFound(
-            format!("Fichier introuvable: {path}").into(),
+            coded("fs.not_found", format!("File not found: {path}")).with("path", path),
         ));
     }
     if p.is_dir() {
-        return Err(AppError::InvalidPath(
-            "Impossible d'afficher un dossier comme fichier".into(),
-        ));
+        return Err(AppError::InvalidPath(coded(
+            "fs.preview_directory",
+            "Cannot preview a folder as a file",
+        )));
     }
 
     let file = File::open(p).map_err(AppError::from)?;
@@ -278,7 +287,9 @@ pub fn delete_local_item(path: &str) -> Result<(), AppError> {
     let p = Path::new(path);
     let meta = std::fs::symlink_metadata(p).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            AppError::NotFound(format!("Fichier introuvable: {path}").into())
+            AppError::NotFound(
+                coded("fs.not_found", format!("File not found: {path}")).with("path", path),
+            )
         } else {
             AppError::from(e)
         }
@@ -300,7 +311,13 @@ pub fn create_local_file(path: &str) -> Result<(), AppError> {
         .map(|_| ())
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
-                AppError::InvalidPath(format!("Un élément nommé '{path}' existe déjà").into())
+                AppError::InvalidPath(
+                    coded(
+                        "fs.already_exists",
+                        format!("An item named '{path}' already exists"),
+                    )
+                    .with("path", path),
+                )
             } else {
                 AppError::from(e)
             }
@@ -311,26 +328,40 @@ pub fn create_local_file(path: &str) -> Result<(), AppError> {
 pub fn copy_local_item(src: &str, dst: &str) -> Result<(), AppError> {
     let src_p = Path::new(src);
     let dst_p = Path::new(dst);
-    let meta = std::fs::symlink_metadata(src_p)
-        .map_err(|_| AppError::NotFound(format!("Fichier source introuvable: {src}").into()))?;
+    let meta = std::fs::symlink_metadata(src_p).map_err(|_| {
+        AppError::NotFound(
+            coded(
+                "fs.source_not_found",
+                format!("Source file not found: {src}"),
+            )
+            .with("path", src),
+        )
+    })?;
     if std::fs::symlink_metadata(dst_p).is_ok() {
         return Err(AppError::InvalidPath(
-            format!(
-                "Un élément portant le nom '{}' existe déjà",
-                dst_p.display()
+            coded(
+                "fs.already_exists",
+                format!("An item named '{}' already exists", dst_p.display()),
             )
-            .into(),
+            .with("path", dst_p.display()),
         ));
     }
     if meta.is_dir() {
         let src_canon = std::fs::canonicalize(src_p)?;
-        let dst_parent = dst_p
-            .parent()
-            .ok_or_else(|| AppError::InvalidPath(format!("Destination invalide: {dst}").into()))?;
+        let dst_parent = dst_p.parent().ok_or_else(|| {
+            AppError::InvalidPath(
+                coded(
+                    "fs.invalid_destination",
+                    format!("Invalid destination: {dst}"),
+                )
+                .with("path", dst),
+            )
+        })?;
         if std::fs::canonicalize(dst_parent)?.starts_with(&src_canon) {
-            return Err(AppError::InvalidPath(
-                "Impossible de copier un dossier dans lui-même".into(),
-            ));
+            return Err(AppError::InvalidPath(coded(
+                "fs.copy_into_itself",
+                "Cannot copy a folder into itself",
+            )));
         }
     }
     copy_local_recursive(src_p, dst_p, &meta)
@@ -371,17 +402,21 @@ pub fn rename_local_item(old_path: &str, new_path: &str) -> Result<(), AppError>
 
     if std::fs::symlink_metadata(old_p).is_err() {
         return Err(AppError::NotFound(
-            format!("Fichier source introuvable: {old_path}").into(),
+            coded(
+                "fs.source_not_found",
+                format!("Source file not found: {old_path}"),
+            )
+            .with("path", old_path),
         ));
     }
 
     if std::fs::symlink_metadata(new_p).is_ok() {
         return Err(AppError::InvalidPath(
-            format!(
-                "Un élément portant le nom '{}' existe déjà",
-                new_p.display()
+            coded(
+                "fs.already_exists",
+                format!("An item named '{}' already exists", new_p.display()),
             )
-            .into(),
+            .with("path", new_p.display()),
         ));
     }
 
@@ -394,8 +429,11 @@ pub fn resolve_user_to_uid(user: &str) -> Result<u32, AppError> {
     if let Ok(uid) = trimmed.parse::<u32>() {
         return Ok(uid);
     }
-    let c_user = std::ffi::CString::new(trimmed)
-        .map_err(|_| AppError::InvalidPath("Nom d'utilisateur invalide".into()))?;
+    let c_user = std::ffi::CString::new(trimmed).map_err(|_| {
+        AppError::InvalidPath(
+            coded("permissions.invalid_user", "Invalid user name").with("name", trimmed),
+        )
+    })?;
     unsafe {
         let mut pwd = std::mem::zeroed::<libc::passwd>();
         let mut result = std::ptr::null_mut();
@@ -417,7 +455,11 @@ pub fn resolve_user_to_uid(user: &str) -> Result<u32, AppError> {
                 return Ok(pwd.pw_uid);
             } else {
                 return Err(AppError::NotFound(
-                    format!("Utilisateur local '{trimmed}' introuvable").into(),
+                    coded(
+                        "permissions.user_not_found",
+                        format!("Local user '{trimmed}' not found"),
+                    )
+                    .with("name", trimmed),
                 ));
             }
         }
@@ -430,8 +472,11 @@ pub fn resolve_group_to_gid(group: &str) -> Result<u32, AppError> {
     if let Ok(gid) = trimmed.parse::<u32>() {
         return Ok(gid);
     }
-    let c_group = std::ffi::CString::new(trimmed)
-        .map_err(|_| AppError::InvalidPath("Nom de groupe invalide".into()))?;
+    let c_group = std::ffi::CString::new(trimmed).map_err(|_| {
+        AppError::InvalidPath(
+            coded("permissions.invalid_group", "Invalid group name").with("name", trimmed),
+        )
+    })?;
     unsafe {
         let mut grp = std::mem::zeroed::<libc::group>();
         let mut result = std::ptr::null_mut();
@@ -453,7 +498,11 @@ pub fn resolve_group_to_gid(group: &str) -> Result<u32, AppError> {
                 return Ok(grp.gr_gid);
             } else {
                 return Err(AppError::NotFound(
-                    format!("Groupe local '{trimmed}' introuvable").into(),
+                    coded(
+                        "permissions.group_not_found",
+                        format!("Local group '{trimmed}' not found"),
+                    )
+                    .with("name", trimmed),
                 ));
             }
         }
@@ -470,7 +519,7 @@ pub fn set_local_permissions(
     let p = Path::new(path);
     if !p.exists() {
         return Err(AppError::NotFound(
-            format!("Fichier introuvable: {path}").into(),
+            coded("fs.not_found", format!("File not found: {path}")).with("path", path),
         ));
     }
 
@@ -518,7 +567,7 @@ pub fn set_local_permissions(
                 if resolved_uid.is_some() || resolved_gid.is_some() {
                     std::os::unix::fs::chown(&child, resolved_uid, resolved_gid).map_err(|e| {
                         if e.kind() == std::io::ErrorKind::PermissionDenied {
-                            AppError::PermissionDenied(coded("permissions.chown_denied", format!("Permission refusée pour changer le propriétaire de '{}' (privilèges administrateur / sudo requis)", child.display())).with("path", child.display()))
+                            AppError::PermissionDenied(coded("permissions.chown_denied", format!("Permission denied changing the owner of '{}' (administrator / sudo privileges required)", child.display())).with("path", child.display()))
                         } else {
                             AppError::from(e)
                         }
@@ -528,11 +577,15 @@ pub fn set_local_permissions(
                     std::fs::set_permissions(&child, std::fs::Permissions::from_mode(m)).map_err(
                         |e| {
                             AppError::Io(
-                                format!(
-                                    "Échec de modification des permissions de '{}': {e}",
-                                    child.display()
+                                coded(
+                                    "permissions.chmod_failed",
+                                    format!(
+                                        "Failed to change the permissions of '{}': {e}",
+                                        child.display()
+                                    ),
                                 )
-                                .into(),
+                                .with("path", child.display())
+                                .with("detail", &e),
                             )
                         },
                     )?;
@@ -543,7 +596,7 @@ pub fn set_local_permissions(
         if resolved_uid.is_some() || resolved_gid.is_some() {
             std::os::unix::fs::chown(p, resolved_uid, resolved_gid).map_err(|e| {
                 if e.kind() == std::io::ErrorKind::PermissionDenied {
-                    AppError::PermissionDenied(coded("permissions.chown_denied", format!("Permission refusée pour changer le propriétaire de '{}' (privilèges administrateur / sudo requis)", p.display())).with("path", p.display()))
+                    AppError::PermissionDenied(coded("permissions.chown_denied", format!("Permission denied changing the owner of '{}' (administrator / sudo privileges required)", p.display())).with("path", p.display()))
                 } else {
                     AppError::from(e)
                 }
@@ -559,9 +612,10 @@ pub fn set_local_permissions(
     #[cfg(not(unix))]
     {
         let _ = (mode, owner, group, recursive);
-        Err(AppError::Config(
-            "La modification des permissions et propriétaires POSIX n'est pas supportée sur ce système".into(),
-        ))
+        Err(AppError::Config(coded(
+            "permissions.unsupported",
+            "Changing POSIX permissions and owners is not supported on this system",
+        )))
     }
 }
 

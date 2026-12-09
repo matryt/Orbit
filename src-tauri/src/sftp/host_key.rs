@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{Mutex, oneshot};
 
+use crate::error::coded;
 use crate::models::{HostKeyDecision, HostKeyPromptRequest};
 
 static PROMPT_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -19,13 +20,18 @@ const MAX_HOST_LEN: usize = 253;
 /// IPv6 addresses are written without brackets (`2001:db8::1`), as elsewhere in Orbit.
 pub fn validate_ssh_host(host: &str) -> Result<(), crate::error::AppError> {
     if host.is_empty() {
-        return Err(crate::error::AppError::Config(
-            "L'adresse de l'hôte est vide.".into(),
-        ));
+        return Err(crate::error::AppError::Config(coded(
+            "config.host_empty",
+            "The host address is empty.",
+        )));
     }
     if host.len() > MAX_HOST_LEN {
         return Err(crate::error::AppError::Config(
-            format!("L'adresse de l'hôte dépasse {MAX_HOST_LEN} caractères.").into(),
+            coded(
+                "config.host_too_long",
+                format!("The host address exceeds {MAX_HOST_LEN} characters."),
+            )
+            .with("max", MAX_HOST_LEN),
         ));
     }
     if let Some(c) = host.chars().find(|&c| {
@@ -37,14 +43,19 @@ pub fn validate_ssh_host(host: &str) -> Result<(), crate::error::AppError> {
             )
     }) {
         return Err(crate::error::AppError::Config(
-            format!("Adresse d'hôte invalide : caractère interdit {c:?}.").into(),
+            coded(
+                "config.host_invalid_char",
+                format!("Invalid host address: forbidden character {c:?}."),
+            )
+            .with("char", format!("{c:?}")),
         ));
     }
     // `ssh` / PuTTY would parse a leading dash as an option (`-oProxyCommand=...` runs a command).
     if host.starts_with('-') {
-        return Err(crate::error::AppError::Config(
-            "Adresse d'hôte invalide : elle ne peut pas commencer par '-'.".into(),
-        ));
+        return Err(crate::error::AppError::Config(coded(
+            "config.host_leading_dash",
+            "Invalid host address: it cannot start with '-'.",
+        )));
     }
     Ok(())
 }
@@ -61,18 +72,24 @@ const MAX_USERNAME_LEN: usize = 256;
 pub fn validate_ssh_username(user: &str) -> Result<(), crate::error::AppError> {
     if user.len() > MAX_USERNAME_LEN {
         return Err(crate::error::AppError::Config(
-            format!("Le nom d'utilisateur dépasse {MAX_USERNAME_LEN} caractères.").into(),
+            coded(
+                "config.username_too_long",
+                format!("The username exceeds {MAX_USERNAME_LEN} characters."),
+            )
+            .with("max", MAX_USERNAME_LEN),
         ));
     }
     if user.chars().any(char::is_control) {
-        return Err(crate::error::AppError::Config(
-            "Nom d'utilisateur invalide : caractère de contrôle interdit.".into(),
-        ));
+        return Err(crate::error::AppError::Config(coded(
+            "config.username_control_char",
+            "Invalid username: control characters are not allowed.",
+        )));
     }
     if user.trim_start().starts_with('-') {
-        return Err(crate::error::AppError::Config(
-            "Nom d'utilisateur invalide : il ne peut pas commencer par '-'.".into(),
-        ));
+        return Err(crate::error::AppError::Config(coded(
+            "config.username_leading_dash",
+            "Invalid username: it cannot start with '-'.",
+        )));
     }
     Ok(())
 }

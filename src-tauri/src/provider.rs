@@ -1,4 +1,4 @@
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::models::{DirSize, FileEntry, RemoteFingerprint, SudoCapability};
 use crate::transfer::{ResumePoint, TransferHandle};
 use crate::walk::WalkEntry;
@@ -97,11 +97,14 @@ pub trait StorageProvider: Send + Sync {
             .into_iter()
             .find(|e| e.path == trimmed)
             .ok_or_else(|| {
-                AppError::NotFound(format!("Fichier distant introuvable : {path}").into())
+                AppError::NotFound(
+                    coded("remote.not_found", format!("Remote file not found: {path}"))
+                        .with("path", path),
+                )
             })?;
         if entry.is_dir {
             return Err(AppError::InvalidPath(
-                format!("{path} est un dossier").into(),
+                coded("remote.is_directory", format!("{path} is a directory")).with("path", path),
             ));
         }
         Ok(RemoteFingerprint {
@@ -115,11 +118,10 @@ pub trait StorageProvider: Send + Sync {
     /// Only object storages support it; the default implementation rejects the request.
     async fn presigned_url(&self, path: &str, expires_in_secs: u64) -> Result<String, AppError> {
         let _ = (path, expires_in_secs);
-        Err(AppError::Config(
-            "Les liens de partage ne sont disponibles que pour les connexions S3"
-                .to_string()
-                .into(),
-        ))
+        Err(AppError::Config(coded(
+            "share.s3_only",
+            "Share links are only available for S3 connections",
+        )))
     }
 
     fn is_elevated(&self) -> bool {

@@ -339,7 +339,14 @@ pub async fn create_partial_download_file(path: &Path) -> Result<tokio::fs::File
         options.custom_flags(libc::O_NOFOLLOW);
     }
     let file = options.open(path).await.map_err(|e| {
-        AppError::Io(format!("Cannot create partial file {}: {e}", path.display()).into())
+        AppError::Io(
+            coded(
+                "transfer.partial_file_failed",
+                format!("Cannot create partial file {}: {e}", path.display()),
+            )
+            .with("path", path.display())
+            .with("detail", &e),
+        )
     })?;
 
     #[cfg(unix)]
@@ -457,11 +464,15 @@ pub async fn finalize_partial_download(partial: &Path, local_path: &Path) -> Res
     if let Err(e) = result {
         let _ = tokio::fs::remove_file(partial).await;
         return Err(AppError::Io(
-            format!(
-                "Impossible de finaliser le téléchargement vers {} : {e}",
-                local_path.display()
+            coded(
+                "transfer.finalize_failed",
+                format!(
+                    "Cannot finalize the download to {}: {e}",
+                    local_path.display()
+                ),
             )
-            .into(),
+            .with("path", local_path.display())
+            .with("detail", &e),
         ));
     }
     Ok(())
@@ -501,7 +512,7 @@ impl TransferManager {
         let mut entries = self.entries.lock().await;
         if entries.contains_key(transfer_id) {
             return Err(AppError::Transfer(
-                format!("Un transfert avec l'identifiant {transfer_id} est déjà en cours.").into(),
+                format!("A transfer with id {transfer_id} is already running").into(),
             ));
         }
         let (tx, rx) = watch::channel(TransferSignal::Running);
@@ -516,7 +527,13 @@ impl TransferManager {
     async fn signal(&self, transfer_id: &str, signal: TransferSignal) -> Result<(), AppError> {
         let entries = self.entries.lock().await;
         let entry = entries.get(transfer_id).ok_or_else(|| {
-            AppError::NotFound(format!("Transfert introuvable : {transfer_id}").into())
+            AppError::NotFound(
+                coded(
+                    "transfer.not_found",
+                    format!("Transfer not found: {transfer_id}"),
+                )
+                .with("id", transfer_id),
+            )
         })?;
         // Cancellation is final: never move out of the cancelled state.
         entry.tx.send_if_modified(|current| {

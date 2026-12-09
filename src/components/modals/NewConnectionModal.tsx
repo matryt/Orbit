@@ -32,6 +32,17 @@ import {
   GitBranch,
 } from 'lucide-react';
 import { errorMessage } from '../../i18n/errors';
+import { formatLogLine } from '../../i18n/connectionLog';
+import { ConnectionLogLine, LogLevel, localLogLine } from '../../lib/connectionLog';
+
+/** Text style of each connection log level. */
+const LOG_LEVEL_CLASSES: Record<LogLevel, string> = {
+  info: 'text-fg-muted',
+  ok: 'text-emerald-600 dark:text-emerald-400 font-medium',
+  warn: 'text-orange-600 dark:text-orange-400',
+  error: 'text-red-600 dark:text-red-400 font-medium',
+  hint: 'text-amber-700 dark:text-amber-300/90',
+};
 
 export const NewConnectionModal: React.FC = () => {
   const {
@@ -163,7 +174,7 @@ export const NewConnectionModal: React.FC = () => {
   const [testResult, setTestResult] = useState<{
     type: 'success' | 'error';
     message: string;
-    logs?: string[];
+    logs?: ConnectionLogLine[];
   } | null>(null);
 
   // Populate fields when editing or duplicating an existing profile
@@ -396,7 +407,7 @@ export const NewConnectionModal: React.FC = () => {
         setTestResult({
           type: 'error',
           message: 'Veuillez saisir un nom de bucket S3, ou activer « Tous les buckets ».',
-          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Bucket est obligatoire sauf en mode « Tous les buckets ».`],
+          logs: [localLogLine('error', 'validation.bucket_required')],
         });
         return;
       }
@@ -404,7 +415,7 @@ export const NewConnectionModal: React.FC = () => {
         setTestResult({
           type: 'error',
           message: 'Veuillez renseigner votre Access Key ID.',
-          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Access Key est obligatoire.`],
+          logs: [localLogLine('error', 'validation.access_key_required')],
         });
         return;
       }
@@ -438,7 +449,7 @@ export const NewConnectionModal: React.FC = () => {
         setTestResult({
           type: 'error',
           message: errorMessage(err, 'Impossible de contacter le service S3.'),
-          logs: [`[Erreur inattendue] ${errorMessage(err)}`],
+          logs: [localLogLine('error', 'unexpected_error', { detail: errorMessage(err) })],
         });
         setShowLogs(true);
       } finally {
@@ -451,7 +462,7 @@ export const NewConnectionModal: React.FC = () => {
       setTestResult({
         type: 'error',
         message: 'Veuillez saisir une adresse d\'hôte valide.',
-        logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte est obligatoire.`],
+        logs: [localLogLine('error', 'validation.host_required')],
       });
       return;
     }
@@ -459,7 +470,7 @@ export const NewConnectionModal: React.FC = () => {
       setTestResult({
         type: 'error',
         message: 'Veuillez renseigner un nom d\'utilisateur SSH.',
-        logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Nom d'utilisateur est obligatoire.`],
+        logs: [localLogLine('error', 'validation.username_required')],
       });
       return;
     }
@@ -473,7 +484,7 @@ export const NewConnectionModal: React.FC = () => {
       setTestResult({
         type: 'error',
         message: 'Veuillez renseigner l\'hôte du Bastion SSH.',
-        logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte du Bastion est obligatoire lorsque le bastion est activé.`],
+        logs: [localLogLine('error', 'validation.bastion_host_required')],
       });
       return;
     }
@@ -482,7 +493,7 @@ export const NewConnectionModal: React.FC = () => {
       setTestResult({
         type: 'error',
         message: 'Veuillez renseigner l\'hôte du Proxy.',
-        logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte du Proxy est obligatoire lorsque le proxy réseau est activé.`],
+        logs: [localLogLine('error', 'validation.proxy_host_required')],
       });
       return;
     }
@@ -572,7 +583,7 @@ export const NewConnectionModal: React.FC = () => {
       setTestResult({
         type: 'error',
         message: errorMessage(err, 'Impossible d\'établir la connexion au serveur distant.'),
-        logs: [`[Erreur inattendue] ${errorMessage(err)}`],
+        logs: [localLogLine('error', 'unexpected_error', { detail: errorMessage(err) })],
       });
       setShowLogs(true);
     } finally {
@@ -582,7 +593,7 @@ export const NewConnectionModal: React.FC = () => {
 
   const handleCopyLogs = () => {
     if (!testResult?.logs) return;
-    navigator.clipboard.writeText(testResult.logs.join('\n'));
+    navigator.clipboard.writeText(testResult.logs.map(formatLogLine).join('\n'));
     setCopiedLogs(true);
     setTimeout(() => setCopiedLogs(false), 2000);
   };
@@ -617,7 +628,7 @@ export const NewConnectionModal: React.FC = () => {
         setTestResult({
           type: 'error',
           message: 'Veuillez renseigner l\'hôte du Bastion SSH.',
-          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte du Bastion est obligatoire lorsque le bastion est activé.`],
+          logs: [localLogLine('error', 'validation.bastion_host_required')],
         });
         return;
       }
@@ -626,7 +637,7 @@ export const NewConnectionModal: React.FC = () => {
         setTestResult({
           type: 'error',
           message: 'Veuillez renseigner l\'hôte du Proxy.',
-          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte du Proxy est obligatoire lorsque le proxy réseau est activé.`],
+          logs: [localLogLine('error', 'validation.proxy_host_required')],
         });
         return;
       }
@@ -1892,27 +1903,14 @@ export const NewConnectionModal: React.FC = () => {
                   </div>
 
                   <div className="max-h-44 overflow-y-auto space-y-1 font-mono text-[11px] text-fg-secondary select-text leading-relaxed">
-                    {testResult.logs.map((line, idx) => {
-                      const isErr = line.includes('❌') || line.includes('Échec') || line.includes('Erreur');
-                      const isOk = line.includes('✅') || line.includes('acceptée') || line.includes('succès');
-                      const isTip = line.includes('ℹ️');
-
-                      return (
-                        <div
-                          key={idx}
-                          className={`truncate ${isErr
-                              ? 'text-red-600 dark:text-red-400 font-medium'
-                              : isOk
-                                ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                                : isTip
-                                  ? 'text-amber-700 dark:text-amber-300/90'
-                                  : 'text-fg-muted'
-                            }`}
-                        >
-                          {line}
-                        </div>
-                      );
-                    })}
+                    {testResult.logs.map((line, idx) => (
+                      <div
+                        key={idx}
+                        className={`truncate ${LOG_LEVEL_CLASSES[line.level]}`}
+                      >
+                        {formatLogLine(line)}
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
