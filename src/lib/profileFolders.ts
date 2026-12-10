@@ -45,11 +45,17 @@ export function truncateFolderName(name: string): string {
   return cut.trim();
 }
 
-/** Error message for an invalid folder name, `null` when valid (blank means "no folder"). */
-export function validateFolderName(raw: string): string | null {
+/** Translatable error of an invalid folder name (key in the `common` namespace). */
+export interface FolderNameError {
+  key: 'folders.nameTooLong';
+  params: { max: number };
+}
+
+/** Error for an invalid folder name, `null` when valid (blank means "no folder"). */
+export function validateFolderName(raw: string): FolderNameError | null {
   const name = normalizeFolderName(raw);
   if (name && name.length > MAX_FOLDER_NAME_LENGTH) {
-    return `Le nom du dossier ne doit pas dépasser ${MAX_FOLDER_NAME_LENGTH} caractères.`;
+    return { key: 'folders.nameTooLong', params: { max: MAX_FOLDER_NAME_LENGTH } };
   }
   return null;
 }

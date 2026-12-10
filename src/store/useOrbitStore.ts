@@ -19,9 +19,9 @@ import {
   resolveLanguage,
   saveLanguagePreference,
 } from '../i18n/language';
-import { changeLanguage } from '../i18n';
+import i18n, { changeLanguage } from '../i18n';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
-import { ORPHAN_PROFILE_MESSAGE, editInvalidatesSession, sessionsToDrop } from '../lib/profileSharing';
+import { editInvalidatesSession, sessionsToDrop } from '../lib/profileSharing';
 import { normalizeFolderName } from '../lib/profileFolders';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
@@ -918,7 +918,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     const profile = get().profiles.find((p) => p.id === profileId);
     if (!profile) return;
     if (profile.orphan) {
-      if (get().activeProfileId === profileId) set({ connectionError: ORPHAN_PROFILE_MESSAGE });
+      if (get().activeProfileId === profileId) set({ connectionError: i18n.t('profiles.orphanMessage') });
       return;
     }
 

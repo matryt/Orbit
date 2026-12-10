@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { StorageType, ConnectionProfile, SshAuthType } from '../../types';
 import { storageApi } from '../../services/storageApi';
+import i18n from '../../i18n';
 import { parsePortInput, resolvePort } from '../../lib/portUtils';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { computeSecretReuse, isSharedProfile, suggestDuplicateName } from '../../lib/profileSharing';
@@ -604,7 +605,7 @@ export const NewConnectionModal: React.FC = () => {
 
     const folderError = validateFolderName(folder);
     if (folderError) {
-      setTestResult({ type: 'error', message: folderError });
+      setTestResult({ type: 'error', message: i18n.t(folderError.key, folderError.params) });
       return;
     }
     const resolvedFolder = resolveFolderName(folder, existingFolders);
