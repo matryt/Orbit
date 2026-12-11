@@ -35,7 +35,7 @@ import {
 import type { ThemePreference } from '../../lib/theme';
 import type { LanguagePreference } from '../../i18n/language';
 import { useTranslation } from 'react-i18next';
-import { ORPHAN_PROFILE_MESSAGE, isOrphanProfile, isSharedProfile, profileActions } from '../../lib/profileSharing';
+import { isOrphanProfile, isSharedProfile, profileActions } from '../../lib/profileSharing';
 import {
   MAX_FOLDER_NAME_LENGTH,
   ProfileFolder,
@@ -145,7 +145,7 @@ export const Sidebar: React.FC = () => {
       // The store already reflects what was stored: retrying moves only what is left.
       console.error('Failed to move profiles:', err);
       useOrbitStore.setState({
-        connectionError: `Échec du déplacement : ${errorMessage(err)}`,
+        connectionError: t('profiles.moveFailed', { error: errorMessage(err) }),
       });
     }
   };
@@ -163,9 +163,13 @@ export const Sidebar: React.FC = () => {
   const submitFolderDialog = async () => {
     if (!folderDialog || folderDialogBusy) return;
     const name = normalizeFolderName(folderDialogName);
-    const error = name ? validateFolderName(name) : 'Veuillez saisir un nom de dossier.';
-    if (error || !name) {
-      setFolderDialogError(error);
+    if (!name) {
+      setFolderDialogError(t('folders.nameRequired'));
+      return;
+    }
+    const error = validateFolderName(name);
+    if (error) {
+      setFolderDialogError(t(error.key, error.params));
       return;
     }
     let ids: string[];
@@ -199,7 +203,7 @@ export const Sidebar: React.FC = () => {
       updateCollapsed?.();
       setFolderDialog(null);
     } catch (err) {
-      setFolderDialogError(`Échec de l'enregistrement : ${errorMessage(err)}`);
+      setFolderDialogError(t('folders.saveFailed', { error: errorMessage(err) }));
     } finally {
       setFolderDialogBusy(false);
     }
@@ -313,9 +317,14 @@ export const Sidebar: React.FC = () => {
           }}
           title={
             isOrphan
-              ? ORPHAN_PROFILE_MESSAGE
+              ? t('profiles.orphanMessage')
               : isShared
-                ? `Profil partagé : ${profile.sharedSource}${profile.overriddenFields?.length ? `\nPersonnalisé : ${profile.overriddenFields.join(', ')}` : ''}`
+                ? [
+                    t('profiles.sharedTitle', { source: profile.sharedSource }),
+                    ...(profile.overriddenFields?.length
+                      ? [t('profiles.customizedFields', { fields: profile.overriddenFields.join(', ') })]
+                      : []),
+                  ].join('\n')
                 : undefined
           }
           onContextMenu={(e) => {
@@ -349,7 +358,7 @@ export const Sidebar: React.FC = () => {
               <div className={`truncate leading-tight flex items-center gap-1 ${isOrphan ? 'line-through' : ''}`}>
                 {isShared && (
                   <GitBranch
-                    aria-label="Profil partagé"
+                    aria-label={t('profiles.shared')}
                     className={`w-3 h-3 flex-shrink-0 ${profile.overriddenFields?.length ? 'text-indigo-500 dark:text-indigo-400' : 'text-fg-subtle'}`}
                   />
                 )}
@@ -357,8 +366,8 @@ export const Sidebar: React.FC = () => {
               </div>
               <div className={`text-[10px] truncate mt-0.5 font-mono ${isOrphan ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>
                 {isOrphan
-                  ? 'Orphelin : absent de la source'
-                  : profile.allBuckets ? 'Tous les buckets' : profile.bucket || profile.host || 'orbit-storage'}
+                  ? t('profiles.orphanSubtitle')
+                  : profile.allBuckets ? t('profiles.allBuckets') : profile.bucket || profile.host || 'orbit-storage'}
               </div>
             </div>
           </div>
@@ -376,7 +385,7 @@ export const Sidebar: React.FC = () => {
             </span>
 
             {isOrphan && (
-              <AlertTriangle aria-label="Profil orphelin" className="w-3 h-3 text-red-500 dark:text-red-400" />
+              <AlertTriangle aria-label={t('profiles.orphan')} className="w-3 h-3 text-red-500 dark:text-red-400" />
             )}
 
             {isThisConnecting ? (
@@ -404,7 +413,7 @@ export const Sidebar: React.FC = () => {
               className={`p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-all focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-border-light ${
                 isMenuOpen ? 'opacity-100 bg-fill-hover text-fg' : 'opacity-0 group-hover:opacity-100'
               }`}
-              title="Options de la connexion"
+              title={t('profiles.options')}
             >
               <MoreVertical className="w-3.5 h-3.5" />
             </button>
@@ -429,7 +438,7 @@ export const Sidebar: React.FC = () => {
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover text-amber-600 dark:text-amber-300 transition-colors"
               >
                 <Power className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
-                <span>Déconnecter</span>
+                <span>{t('profiles.disconnect')}</span>
               </button>
             ) : actions.canConnect && (
               <button
@@ -441,7 +450,7 @@ export const Sidebar: React.FC = () => {
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover text-emerald-600 dark:text-emerald-300 transition-colors"
               >
                 <Play className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-                <span>Connecter</span>
+                <span>{t('profiles.connect')}</span>
               </button>
             )}
 
@@ -455,7 +464,7 @@ export const Sidebar: React.FC = () => {
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <Pencil className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                <span>{isShared ? 'Personnaliser...' : 'Modifier...'}</span>
+                <span>{isShared ? t('profiles.customize') : t('profiles.edit')}</span>
               </button>
             )}
 
@@ -469,7 +478,7 @@ export const Sidebar: React.FC = () => {
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <Copy className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                <span>Dupliquer...</span>
+                <span>{t('profiles.duplicate')}</span>
               </button>
             )}
 
@@ -487,7 +496,7 @@ export const Sidebar: React.FC = () => {
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                <span>Réinitialiser</span>
+                <span>{t('profiles.reset')}</span>
               </button>
             )}
 
@@ -500,7 +509,7 @@ export const Sidebar: React.FC = () => {
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <FolderInput className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
-                  <span className="flex-1 text-left">Déplacer vers...</span>
+                  <span className="flex-1 text-left">{t('profiles.moveTo')}</span>
                   <ChevronRight className={`w-3 h-3 text-fg-subtle transition-transform ${isMoveMenuOpen ? 'rotate-90' : ''}`} />
                 </button>
                 {isMoveMenuOpen && (
@@ -531,7 +540,7 @@ export const Sidebar: React.FC = () => {
                         className="w-full flex items-center gap-2 px-2.5 py-1 hover:bg-fill-hover hover:text-fg transition-colors"
                       >
                         <FolderMinus className="w-3 h-3 text-fg-subtle flex-shrink-0" />
-                        <span className="truncate">Sans dossier</span>
+                        <span className="truncate">{t('profiles.noFolder')}</span>
                       </button>
                     )}
                     <button
@@ -540,7 +549,7 @@ export const Sidebar: React.FC = () => {
                       className="w-full flex items-center gap-2 px-2.5 py-1 hover:bg-fill-hover hover:text-fg transition-colors"
                     >
                       <FolderPlus className="w-3 h-3 text-indigo-500 dark:text-indigo-400 flex-shrink-0" />
-                      <span className="truncate">Nouveau dossier...</span>
+                      <span className="truncate">{t('profiles.newFolder')}</span>
                     </button>
                   </div>
                 )}
@@ -549,7 +558,7 @@ export const Sidebar: React.FC = () => {
 
             {isOrphan && (
               <p className="px-3 py-1.5 text-[11px] text-red-600 dark:text-red-400 leading-snug">
-                {ORPHAN_PROFILE_MESSAGE}
+                {t('profiles.orphanMessage')}
               </p>
             )}
 
@@ -567,7 +576,7 @@ export const Sidebar: React.FC = () => {
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-red-500/10 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
-                  <span>Supprimer...</span>
+                  <span>{t('profiles.delete')}</span>
                 </button>
               </>
             )}
@@ -615,7 +624,7 @@ export const Sidebar: React.FC = () => {
               <span className="text-[10px] text-fg-subtle font-mono flex-shrink-0">{folder.profiles.length}</span>
               {isCollapsed && connectedCount > 0 && (
                 <span
-                  aria-label={`${connectedCount} connexion(s) active(s)`}
+                  aria-label={t('folders.activeConnections', { count: connectedCount })}
                   className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 flex-shrink-0"
                 />
               )}
@@ -631,7 +640,7 @@ export const Sidebar: React.FC = () => {
               className={`p-1 mr-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-all focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-border-light ${
                 isMenuOpen ? 'opacity-100 bg-fill-hover text-fg' : 'opacity-0 group-hover:opacity-100'
               }`}
-              title="Options du dossier"
+              title={t('folders.options')}
             >
               <MoreVertical className="w-3.5 h-3.5" />
             </button>
@@ -651,7 +660,7 @@ export const Sidebar: React.FC = () => {
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <Plus className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-                <span>Nouvelle connexion ici...</span>
+                <span>{t('folders.newConnectionHere')}</span>
               </button>
               {movable.length > 0 && (
                 <>
@@ -661,17 +670,17 @@ export const Sidebar: React.FC = () => {
                     className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                   >
                     <Pencil className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                    <span>Renommer...</span>
+                    <span>{t('folders.rename')}</span>
                   </button>
                   <div className="my-1 border-t border-border-subtle" />
                   <button
                     type="button"
                     onClick={() => moveProfiles(movable.map((p) => p.id), undefined)}
-                    title="Les connexions sont conservées et remontent au premier niveau."
+                    title={t('folders.removeHint')}
                     className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                   >
                     <FolderMinus className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
-                    <span>Retirer le dossier</span>
+                    <span>{t('folders.remove')}</span>
                   </button>
                 </>
               )}
@@ -699,12 +708,12 @@ export const Sidebar: React.FC = () => {
       {/* Profiles list header */}
       <div className="px-3 pt-2 pb-1 flex items-center justify-between">
         <span className="text-[11px] font-medium text-fg-muted uppercase tracking-wider">
-          Connexions
+          {t('sidebar.connections')}
         </span>
         <button
           onClick={() => setNewConnectionModalOpen(true)}
           className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
-          title="Nouvelle connexion"
+          title={t('sidebar.newConnection')}
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -717,9 +726,9 @@ export const Sidebar: React.FC = () => {
             <div className="w-10 h-10 rounded-full bg-fill-subtle border border-border-subtle flex items-center justify-center mb-2.5">
               <Server className="w-5 h-5 text-fg-subtle" />
             </div>
-            <p className="text-xs font-medium text-fg-secondary">Aucune connexion</p>
+            <p className="text-xs font-medium text-fg-secondary">{t('sidebar.emptyTitle')}</p>
             <p className="text-[11px] text-fg-subtle mt-1 mb-3 leading-relaxed">
-              Ajoutez votre premier serveur SFTP ou bucket S3.
+              {t('sidebar.emptyHint')}
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -727,16 +736,16 @@ export const Sidebar: React.FC = () => {
                 className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-sm transition-all flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Ajouter</span>
+                <span>{t('actions.add')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setImportModalOpen(true)}
                 className="px-2.5 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover text-fg-secondary text-xs font-medium border border-border-subtle transition-all flex items-center gap-1.5"
-                title="Importer depuis ~/.ssh/config ou JSON"
+                title={t('sidebar.importHint')}
               >
                 <Upload className="w-3.5 h-3.5 text-fg-muted" />
-                <span>Importer</span>
+                <span>{t('actions.import')}</span>
               </button>
             </div>
           </div>
@@ -756,35 +765,35 @@ export const Sidebar: React.FC = () => {
           className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md bg-fill-subtle hover:bg-fill-hover text-xs font-medium text-fg-secondary hover:text-fg border border-border-subtle transition-all"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Nouvelle connexion</span>
+          <span>{t('sidebar.newConnection')}</span>
         </button>
 
         <div className="flex items-center gap-1 pt-1">
           <button
             onClick={() => setExportModalOpen(true)}
             className="flex-1 flex items-center justify-center gap-1 py-1 px-1.5 rounded text-[11px] text-fg-muted hover:text-fg hover:bg-fill-subtle transition-colors"
-            title="Exporter les profils au format JSON"
+            title={t('sidebar.exportTitle')}
           >
             <Download className="w-3 h-3" />
-            <span>Exporter</span>
+            <span>{t('actions.export')}</span>
           </button>
           <button
             onClick={() => setSharedSourcesModalOpen(true)}
             className="flex-1 flex items-center justify-center gap-1 py-1 px-1.5 rounded text-[11px] text-fg-muted hover:text-fg hover:bg-fill-subtle transition-colors"
-            title="Profils partagés (fichier d'un dépôt git...)"
+            title={t('sidebar.sourcesTitle')}
           >
             <GitBranch className="w-3 h-3" />
-            <span>Sources</span>
+            <span>{t('sidebar.sources')}</span>
           </button>
           <button
             onClick={() => setImportModalOpen(true)}
             className="flex-1 flex items-center justify-center gap-1 py-1 px-1.5 rounded text-[11px] text-fg-muted hover:text-fg hover:bg-fill-subtle transition-colors"
-            title="Importer des profils depuis ~/.ssh/config ou JSON"
+            title={t('sidebar.importTitle')}
           >
             <Upload className="w-3 h-3" />
-            <span>Importer</span>
+            <span>{t('actions.import')}</span>
           </button>
-          <div className="flex items-center text-[10px] text-fg-subtle px-1" title="Trousseau OS activé">
+          <div className="flex items-center text-[10px] text-fg-subtle px-1" title={t('sidebar.keychainEnabled')}>
             <ShieldCheck className="w-3.5 h-3.5 text-fg-subtle" />
           </div>
         </div>
@@ -911,7 +920,7 @@ export const Sidebar: React.FC = () => {
               </div>
               <div className="min-w-0">
                 <h3 id="delete-profile-dialog-title" className="text-sm font-semibold text-fg">
-                  Supprimer la connexion ?
+                  {t('profiles.deleteTitle')}
                 </h3>
                 <p className="text-xs text-fg-muted truncate max-w-[220px] font-mono mt-0.5">
                   {profileToDelete.name}
@@ -921,8 +930,8 @@ export const Sidebar: React.FC = () => {
 
             <p className="text-xs text-fg-muted mb-4 bg-fill-subtle p-2.5 rounded-lg border border-border-subtle">
               {profileToDelete.orphan
-                ? "Ce profil n'existe plus dans sa source partagée. Vos personnalisations locales et les identifiants associés stockés dans le trousseau système seront effacés."
-                : 'Êtes-vous sûr de vouloir supprimer ce profil ? Les identifiants associés stockés dans le trousseau système seront également effacés.'}
+                ? t('profiles.deleteOrphanBody')
+                : t('profiles.deleteBody')}
             </p>
 
             <div className="flex items-center justify-end gap-2">
@@ -932,7 +941,7 @@ export const Sidebar: React.FC = () => {
                 onClick={() => setProfileToDelete(null)}
                 className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors"
               >
-                Annuler
+                {t('actions.cancel')}
               </button>
               <button
                 ref={confirmButtonRef}
@@ -947,7 +956,7 @@ export const Sidebar: React.FC = () => {
                 className="px-3.5 py-1.5 rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 shadow-sm shadow-red-500/20 dark:shadow-red-900/50"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Supprimer</span>
+                <span>{t('actions.delete')}</span>
               </button>
             </div>
           </div>
@@ -979,14 +988,14 @@ export const Sidebar: React.FC = () => {
                 {folderDialog.mode === 'rename' ? <Pencil className="w-5 h-5" /> : <FolderPlus className="w-5 h-5" />}
               </div>
               <h3 id="folder-dialog-title" className="text-sm font-semibold text-fg">
-                {folderDialog.mode === 'rename' ? 'Renommer le dossier' : 'Nouveau dossier'}
+                {folderDialog.mode === 'rename' ? t('folders.renameTitle') : t('folders.createTitle')}
               </h3>
             </div>
 
             <input
               ref={folderInputRef}
               type="text"
-              aria-label="Nom du dossier"
+              aria-label={t('folders.nameLabel')}
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -996,12 +1005,12 @@ export const Sidebar: React.FC = () => {
                 setFolderDialogName(e.target.value);
                 setFolderDialogError(null);
               }}
-              placeholder="ex: Clients, Production..."
+              placeholder={t('folders.namePlaceholder')}
               className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50"
             />
             {folderDialog.mode === 'rename' && (
               <p className="text-[11px] text-fg-subtle mt-1.5">
-                Un nom déjà utilisé fusionne les deux dossiers.
+                {t('folders.mergeHint')}
               </p>
             )}
             {folderDialogError && (
@@ -1016,7 +1025,7 @@ export const Sidebar: React.FC = () => {
                 onClick={() => setFolderDialog(null)}
                 className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors"
               >
-                Annuler
+                {t('actions.cancel')}
               </button>
               <button
                 type="submit"
@@ -1024,7 +1033,7 @@ export const Sidebar: React.FC = () => {
                 className="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-medium transition-colors flex items-center gap-1.5 shadow-sm"
               >
                 {folderDialogBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{folderDialog.mode === 'rename' ? 'Renommer' : 'Créer et déplacer'}</span>
+                <span>{folderDialog.mode === 'rename' ? t('actions.rename') : t('folders.createAndMove')}</span>
               </button>
             </div>
           </form>

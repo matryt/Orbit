@@ -19,8 +19,10 @@ import {
 import { open } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '../../services/storageApi';
 import { LocalEditsIndicator } from '../localEdit/LocalEditsIndicator';
+import { useTranslation } from 'react-i18next';
 
 export const Header: React.FC = () => {
+  const { t } = useTranslation();
   const {
     currentPath,
     setCurrentPath,
@@ -100,6 +102,7 @@ export const Header: React.FC = () => {
         const selected = await open({
           multiple: true,
           directory: false,
+          title: t('header.uploadDialogTitle'),
         });
         if (selected) {
           const filePaths = Array.isArray(selected) ? selected : [selected];
@@ -142,14 +145,14 @@ export const Header: React.FC = () => {
                 : 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border-indigo-500/25 dark:border-indigo-500/20'
             }`}
           >
-            {isLocalActive ? 'Local' : 'Distant'}
+            {isLocalActive ? t('header.paneLocal') : t('header.paneRemote')}
           </span>
         )}
 
         <button
           onClick={() => handleBreadcrumbClick(-1)}
           className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-fill-hover hover:text-fg transition-colors"
-          title="Racine"
+          title={t('header.root')}
         >
           <Folder className="w-3.5 h-3.5 text-fg-muted" />
           <span className="font-mono text-fg-secondary">{rootPrefix}</span>
@@ -180,9 +183,9 @@ export const Header: React.FC = () => {
         {isElevated && !isLocalActive && (
           <div
             role="status"
-            aria-label="Mode Superutilisateur Root actif"
+            aria-label={t('header.elevatedLabel')}
             className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[10px] font-mono font-medium tracking-wide shadow-sm ml-1.5 flex-shrink-0"
-            title="Session SFTP exécutée avec les privilèges root (sudo)"
+            title={t('header.elevatedTitle')}
           >
             <ShieldAlert className="w-3 h-3 text-amber-500 dark:text-amber-400" />
             <span>ROOT</span>
@@ -194,7 +197,7 @@ export const Header: React.FC = () => {
           <div
             onClick={clearConnectionError}
             className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 text-[11px] cursor-pointer ml-2 hover:bg-red-500/20 transition-colors"
-            title="Cliquez pour masquer l'erreur"
+            title={t('header.dismissError')}
           >
             <AlertCircle className="w-3 h-3 flex-shrink-0" />
             <span className="truncate max-w-[200px]">{connectionError}</span>
@@ -216,7 +219,7 @@ export const Header: React.FC = () => {
             type="button"
             onClick={() => setUpdateModalOpen(true)}
             className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-500/15 to-orange-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-medium hover:bg-amber-500/25 transition-all shadow-sm"
-            title={`Mise à jour ${availableUpdate.latest_version} disponible !`}
+            title={t('header.updateAvailable', { version: availableUpdate.latest_version })}
           >
             <Sparkles className="w-3 h-3 text-amber-500 dark:text-amber-400" />
             <span className="font-mono">{availableUpdate.latest_version}</span>
@@ -228,7 +231,7 @@ export const Header: React.FC = () => {
           <button
             onClick={handleUploadClick}
             className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
-            title="Importer des fichiers vers le dossier distant"
+            title={t('header.uploadFiles')}
           >
             <Upload className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
           </button>
@@ -238,7 +241,7 @@ export const Header: React.FC = () => {
         <button
           onClick={() => setNewFolderModalOpen(true)}
           className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
-          title={isLocalActive ? 'Nouveau dossier local' : 'Nouveau dossier distant'}
+          title={isLocalActive ? t('header.newFolderLocal') : t('header.newFolderRemote')}
         >
           <FolderPlus className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
         </button>
@@ -248,7 +251,7 @@ export const Header: React.FC = () => {
           onClick={() => (isLocalActive ? refreshLocal() : refreshRemote())}
           disabled={isLocalActive ? isLoadingLocalFiles : isLoadingFiles}
           className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
-          title={isLocalActive ? 'Rafraîchir le dossier local' : 'Rafraîchir le dossier distant'}
+          title={isLocalActive ? t('header.refreshLocal') : t('header.refreshRemote')}
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${(isLocalActive ? isLoadingLocalFiles : isLoadingFiles) ? 'animate-spin' : ''}`}
@@ -261,7 +264,7 @@ export const Header: React.FC = () => {
             type="button"
             onClick={() => openExternalTerminal(currentPath)}
             className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
-            title={`Ouvrir dans le terminal (${currentPath})`}
+            title={t('header.openTerminal', { path: currentPath })}
           >
             <Terminal className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
           </button>
@@ -284,7 +287,7 @@ export const Header: React.FC = () => {
                 searchInputRef.current?.blur();
               }
             }}
-            placeholder="Filtrer..."
+            placeholder={t('header.filterPlaceholder')}
             className="w-36 focus:w-48 transition-all bg-surface-muted border border-border-subtle rounded-md pl-7 pr-12 py-1 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-border-light focus:ring-1 focus:ring-border-light font-mono"
           />
           {searchQuery ? (
@@ -295,7 +298,7 @@ export const Header: React.FC = () => {
                 searchInputRef.current?.focus();
               }}
               className="absolute right-1.5 p-0.5 rounded text-fg-muted hover:text-fg hover:bg-fill-hover transition-colors"
-              title="Effacer le filtre (Échap)"
+              title={t('header.clearFilter')}
             >
               <X className="w-3 h-3" />
             </button>
@@ -313,10 +316,10 @@ export const Header: React.FC = () => {
               ? 'bg-accent-brand/15 dark:bg-accent-brand/20 border-indigo-500/40 text-indigo-700 dark:text-indigo-300 shadow-sm'
               : 'bg-surface-muted hover:bg-surface-hover border-border-subtle text-fg-muted hover:text-fg-secondary'
             }`}
-          title="Bascule mode double panneau (Local | Distant) [⌘B]"
+          title={t('header.dualPaneTitle')}
         >
           <Columns2 className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Double</span>
+          <span className="hidden sm:inline">{t('header.dualPane')}</span>
           <kbd className="text-[9px] text-fg-subtle bg-fill-subtle px-1 rounded">⌘B</kbd>
         </button>
 
@@ -325,7 +328,7 @@ export const Header: React.FC = () => {
           <button
             onClick={toggleTransferDrawer}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-all animate-pulse"
-            title="Ouvrir la file des transferts"
+            title={t('header.openTransfers')}
           >
             <ArrowUpDown className="w-3.5 h-3.5" />
             <span className="font-mono text-[11px] font-semibold">{activeTransfersCount}</span>

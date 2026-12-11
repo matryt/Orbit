@@ -44,7 +44,10 @@ describe('profileFolders', () => {
   it('validates the folder name length', () => {
     assert.equal(validateFolderName(''), null);
     assert.equal(validateFolderName('x'.repeat(MAX_FOLDER_NAME_LENGTH)), null);
-    assert.match(validateFolderName('x'.repeat(MAX_FOLDER_NAME_LENGTH + 1)) ?? '', /64/);
+    assert.deepEqual(validateFolderName('x'.repeat(MAX_FOLDER_NAME_LENGTH + 1)), {
+      key: 'folders.nameTooLong',
+      params: { max: MAX_FOLDER_NAME_LENGTH },
+    });
   });
 
   it('lists folders once, case-insensitively and sorted', () => {

@@ -163,9 +163,6 @@ export function computeSecretReuse(input: SecretReuseInput): SecretReuseFlags {
   return { main, bastion, proxy };
 }
 
-export const ORPHAN_PROFILE_MESSAGE =
-  "Ce profil n'existe plus dans sa source partagée. Supprimez-le pour nettoyer vos personnalisations.";
-
 
 /** Fields that determine where and how a session connects. */
 function connectionSignature(p: ConnectionProfile): string {
