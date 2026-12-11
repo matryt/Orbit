@@ -50,6 +50,7 @@ import {
   validateFolderName,
 } from '../../lib/profileFolders';
 import { errorMessage } from '../../i18n/errors';
+import { IS_MAC } from '../../lib/platform';
 
 /** Folder name prompt: create a folder for some profiles, or rename an existing one. */
 type FolderDialog =
@@ -695,12 +696,12 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside className="w-60 min-w-[240px] max-w-[240px] h-full flex flex-col bg-surface/80 backdrop-blur-2xl border-r border-border-subtle select-none">
-      {/* Top draggable titlebar area for macOS */}
+      {/* Top draggable titlebar area (leaves room for the macOS traffic lights) */}
       <div
         data-tauri-drag-region
         className="h-11 flex-shrink-0 flex items-center px-4"
       >
-        <span className="text-[11px] font-semibold text-fg-subtle uppercase tracking-wider pl-16 pointer-events-none">
+        <span className={`text-[11px] font-semibold text-fg-subtle uppercase tracking-wider pointer-events-none ${IS_MAC ? 'pl-16' : ''}`}>
           Orbit
         </span>
       </div>

@@ -44,7 +44,7 @@
     "openTerminal": "Ouvrir dans le terminal ({{path}})",
     "filterPlaceholder": "Filtrer...",
     "clearFilter": "Effacer le filtre (Échap)",
-    "dualPaneTitle": "Bascule mode double panneau (Local | Distant) [⌘B]",
+    "dualPaneTitle": "Bascule mode double panneau (Local | Distant) [{{shortcut}}]",
     "dualPane": "Double",
     "openTransfers": "Ouvrir la file des transferts"
   },

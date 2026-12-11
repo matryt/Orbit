@@ -139,7 +139,8 @@
     "too_many_entries": "Le dossier contient plus de {{max}} éléments : transfert refusé."
   },
   "keyring": {
-    "unavailable": "Impossible d'accéder au trousseau de clés du système : {{detail}}"
+    "unavailable": "Impossible d'accéder au trousseau de clés du système : {{detail}}",
+    "unavailable_linux": "Impossible d'accéder au trousseau de clés du système : {{detail}}. Sous Linux, Orbit enregistre les secrets via le Secret Service : vérifiez que GNOME Keyring, KWallet ou KeePassXC (Secret Service activé) est lancé et déverrouillé."
   },
   "s3": {
     "endpoint_invalid": "Endpoint S3 invalide ({{endpoint}}) : {{detail}}",

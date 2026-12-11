@@ -709,68 +709,74 @@ fn launch_windows(
 // ---------------------------------------------------------------------------
 // Adaptateur Linux & Unix
 // ---------------------------------------------------------------------------
+/// Émulateurs essayés dans l'ordre quand `$TERMINAL` n'est pas défini ou échoue.
+pub const LINUX_TERMINALS: &[&str] = &[
+    "x-terminal-emulator",
+    "gnome-terminal",
+    "ptyxis",
+    "kgx",
+    "konsole",
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "ghostty",
+    "foot",
+    "xfce4-terminal",
+    "terminator",
+    "xterm",
+];
+
+/// Arguments à placer entre l'émulateur et la commande `ssh ...` : chaque terminal a sa propre
+/// syntaxe pour exécuter une commande. `bin` peut être un chemin absolu.
+pub fn linux_terminal_exec_args(bin: &str) -> &'static [&'static str] {
+    let name = Path::new(bin)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(bin);
+    match name {
+        "gnome-terminal" | "ptyxis" | "kgx" => &["--"],
+        "wezterm" => &["start", "--"],
+        "kitty" | "foot" => &[],
+        "xfce4-terminal" | "terminator" => &["-x"],
+        _ => &["-e"],
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn spawn_linux_terminal(bin: &str, extra: &[&str], ssh_args: &[String]) -> bool {
+    Command::new(bin)
+        .args(extra)
+        .args(linux_terminal_exec_args(bin))
+        .arg("ssh")
+        .args(ssh_args)
+        .spawn()
+        .is_ok()
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
-    // 1. Variable $TERMINAL si définie
+    // 1. Variable $TERMINAL si définie (elle peut contenir des options : `kitty --single-instance`)
     if let Ok(term) = std::env::var("TERMINAL") {
-        let trimmed = term.trim();
-        if !trimmed.is_empty() {
-            let opt = if trimmed.contains("xfce4-terminal") {
-                "-x"
-            } else {
-                "-e"
-            };
-            if Command::new(trimmed)
-                .arg(opt)
-                .arg("ssh")
-                .args(ssh_args)
-                .spawn()
-                .is_ok()
-            {
+        let mut parts = term.split_whitespace();
+        if let Some(bin) = parts.next() {
+            let extra: Vec<&str> = parts.collect();
+            if spawn_linux_terminal(bin, &extra, ssh_args) {
                 return Ok(());
             }
         }
     }
 
     // 2. Détection séquentielle des émulateurs courants
-    let terminals = [
-        "x-terminal-emulator",
-        "gnome-terminal",
-        "konsole",
-        "kitty",
-        "alacritty",
-        "xfce4-terminal",
-        "xterm",
-    ];
-
-    for term in terminals {
-        if find_in_path(term).is_some() {
-            let mut cmd = Command::new(term);
-            match term {
-                "gnome-terminal" => {
-                    cmd.arg("--").arg("ssh").args(ssh_args);
-                }
-                "xfce4-terminal" => {
-                    cmd.arg("-x").arg("ssh").args(ssh_args);
-                }
-                "kitty" => {
-                    cmd.arg("ssh").args(ssh_args);
-                }
-                _ => {
-                    cmd.arg("-e").arg("ssh").args(ssh_args);
-                }
-            }
-
-            if cmd.spawn().is_ok() {
-                return Ok(());
-            }
+    for term in LINUX_TERMINALS {
+        if find_in_path(term).is_some() && spawn_linux_terminal(term, &[], ssh_args) {
+            return Ok(());
         }
     }
 
-    Err(
-        "Aucun émulateur de terminal pris en charge n'a été détecté (x-terminal-emulator, gnome-terminal, konsole, kitty, alacritty, xfce4-terminal, xterm)."
-            .to_string(),
-    )
+    Err(format!(
+        "Aucun émulateur de terminal pris en charge n'a été détecté ({}). Définissez la variable $TERMINAL.",
+        LINUX_TERMINALS.join(", ")
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -779,6 +785,19 @@ fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_linux_terminal_exec_args() {
+        assert_eq!(linux_terminal_exec_args("gnome-terminal"), ["--"]);
+        assert_eq!(linux_terminal_exec_args("ptyxis"), ["--"]);
+        assert_eq!(linux_terminal_exec_args("/usr/bin/kgx"), ["--"]);
+        assert_eq!(linux_terminal_exec_args("wezterm"), ["start", "--"]);
+        assert!(linux_terminal_exec_args("kitty").is_empty());
+        assert!(linux_terminal_exec_args("foot").is_empty());
+        assert_eq!(linux_terminal_exec_args("xfce4-terminal"), ["-x"]);
+        assert_eq!(linux_terminal_exec_args("konsole"), ["-e"]);
+        assert_eq!(linux_terminal_exec_args("x-terminal-emulator"), ["-e"]);
+    }
 
     fn create_dummy_profile(
         id: &str,

@@ -16,17 +16,18 @@
 - ⚡ **Pure Rust Engine**: Powered by `tokio` and `russh`. High-performance streaming transfers without loading files into RAM.
 - 🔑 **Modern SFTP**: Pure Rust SFTP client with password and SSH Key authentication (`ed25519`, `rsa`, `id_ecdsa`).
 - 🪣 **Universal S3 & S3-Compatible Storage**: Native support for AWS S3, Cloudflare R2, MinIO, Scaleway, Wasabi, and Ceph with custom endpoint URLs, virtual folder navigation, multipart uploads, and region configuration.
-- 🖱️ **Fluid Dual-Pane Drag & Drop**: High-performance pointer-based transfers between local and remote panes with multi-file selection, target folder dropping, and instant cancellation via `Escape`, alongside native OS file drops from macOS Finder / Windows Explorer.
-- 🔒 **Native OS Keyring Security**: Credentials, passwords, and SSH passphrases are encrypted and stored directly in your operating system's native secure store (macOS Keychain or Windows Credential Manager). Never plain text.
-- 🪟 **Native macOS & Windows Experience**:
+- 🖱️ **Fluid Dual-Pane Drag & Drop**: High-performance pointer-based transfers between local and remote panes with multi-file selection, target folder dropping, and instant cancellation via `Escape`, alongside native OS file drops from macOS Finder, Windows Explorer and Linux file managers.
+- 🔒 **Native OS Keyring Security**: Credentials, passwords, and SSH passphrases are encrypted and stored directly in your operating system's native secure store (macOS Keychain, Windows Credential Manager, or the Secret Service on Linux: GNOME Keyring, KWallet, KeePassXC). Never plain text.
+- 🪟 **Native macOS, Windows & Linux Experience**:
   - **macOS**: Native window vibrancy (translucent sidebar), hidden title bar overlay, and smooth gestures.
   - **Windows**: Sleek frameless dark window with integrated titlebar controls.
+  - **Linux**: Native GTK window decorations, `.deb`, `.rpm` and AppImage packages with in-app updates.
 - 👁️ **Quick Look (`Space`)**: Instant preview for source code, JSON, YAML, Markdown, server logs, and images without downloading them locally.
 - 📂 **Flexible Explorer Layout**:
   - Single-pane remote browser by default.
   - Dual-pane (**Local | Remote**) view toggled instantly via the toolbar or `Cmd/Ctrl + B`.
   - Search filter (`Cmd/Ctrl + F`) and clickable breadcrumb navigation.
-- ✏️ **Edit Locally**: Right-click a remote file → *Modifier localement* to open it in your system text editor (TextEdit / Notepad). Every save is uploaded back atomically, with conflict detection if the server copy changed meanwhile. The local copy lives in a private (`0700`) cache folder and is deleted when you finish, disconnect or quit.
+- ✏️ **Edit Locally**: Right-click a remote file → *Modifier localement* to open it in your system text editor (TextEdit / Notepad / `$VISUAL` or GNOME Text Editor, Kate...). Every save is uploaded back atomically, with conflict detection if the server copy changed meanwhile. The local copy lives in a private (`0700`) cache folder and is deleted when you finish, disconnect or quit.
 - 🏷️ **File Metadata & Permissions**: View permissions, owners, and groups (`owner:group`), size, and modification timestamps.
 - 📦 **Connection Profiles Management**: Save, edit, reconnect, or export/import connection profiles as clean JSON (with secrets safely kept in the OS keychain) to easily share configurations.
 - 🗂️ **Connection Folders**: Group connections into collapsible sidebar folders (*Déplacer vers...* on a connection, or the *Dossier* field of the form). Rename a folder, remove it (its connections move back to the top level) or create a connection directly inside it. Folders are kept in exports, and shared files can set them too.
@@ -92,12 +93,30 @@ xattr -cr /Applications/Orbit.app
 1. Download the Windows installer (`Orbit_x.x.x_x64-setup.exe` or `.msi`).
 2. Run the installer and launch Orbit from the Start menu.
 
+### Linux (x64)
+
+Pick the package matching your distribution:
+
+* **Debian / Ubuntu / Mint**: `sudo apt install ./Orbit_x.x.x_amd64.deb`
+* **Fedora / RHEL / openSUSE**: `sudo dnf install ./Orbit-x.x.x-1.x86_64.rpm`
+* **Any distribution**: `chmod +x Orbit_x.x.x_amd64.AppImage && ./Orbit_x.x.x_amd64.AppImage`
+
+All three formats update from within Orbit (the `.deb` / `.rpm` update asks for your password through `pkexec`).
+
+> [!NOTE]
+> **Saved passwords** go through the freedesktop **Secret Service**: GNOME Keyring (GNOME, Cinnamon, XFCE...), KWallet 5.97+ (KDE Plasma) or KeePassXC with Secret Service integration enabled. A minimal window manager without one of these cannot store secrets.
+>
+> **External terminal** (*Ouvrir dans un terminal*): Orbit uses `$TERMINAL` when set, otherwise the first of `x-terminal-emulator`, `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `kitty`, `alacritty`, `wezterm`, `ghostty`, `foot`, `xfce4-terminal`, `terminator`, `xterm`.
+>
+> **Blank window with an NVIDIA GPU**: Orbit sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` automatically when the proprietary NVIDIA driver is loaded. If the window still stays blank, also try `WEBKIT_DISABLE_COMPOSITING_MODE=1`.
+
 ### 🛡️ Verify Download Integrity & Provenance
 
 Orbit releases include cryptographic SHA-256 checksums and GitHub Artifact Attestations (Sigstore / SLSA) to ensure download integrity:
 
 * **SHA-256 Checksum**: Compare with `SHA256SUMS.txt` on the release:
   * macOS: `shasum -a 256 Orbit_*.dmg`
+  * Linux: `sha256sum Orbit_*`
   * Windows (PowerShell): `Get-FileHash Orbit_*_setup.exe -Algorithm SHA256`
 * **GitHub Artifact Attestation**: Verify the binary was built by the official CI:
   ```bash
@@ -125,7 +144,7 @@ graph LR
         Trait["StorageProvider Trait"]
         S3["aws-sdk-s3 (Multipart & Custom Endpoints)"]
         SFTP["russh & russh-sftp (SSH Pure Rust)"]
-        Keyring["keyring-rs (macOS Keychain / Windows Credential)"]
+        Keyring["keyring-rs (macOS Keychain / Windows Credential / Secret Service)"]
     end
 
     UI --> Commands
@@ -148,7 +167,12 @@ graph LR
 
 - [Node.js](https://nodejs.org/) v22+
 - [Rust](https://www.rust-lang.org/tools/install) (stable toolchain)
-- **Linux** (if developing on Linux): `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `libsecret-1-dev`
+- **Linux** (if developing on Linux), on Debian / Ubuntu:
+  ```bash
+  sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf file xdg-utils
+  ```
+  On Fedora: `sudo dnf install webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel patchelf`.
+  `npm run tauri build` then writes the `.deb`, `.rpm` and AppImage into `src-tauri/target/release/bundle/`.
 
 ### Setup
 

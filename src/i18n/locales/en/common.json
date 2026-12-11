@@ -44,7 +44,7 @@
     "openTerminal": "Open in terminal ({{path}})",
     "filterPlaceholder": "Filter...",
     "clearFilter": "Clear filter (Esc)",
-    "dualPaneTitle": "Toggle dual pane mode (Local | Remote) [⌘B]",
+    "dualPaneTitle": "Toggle dual pane mode (Local | Remote) [{{shortcut}}]",
     "dualPane": "Dual",
     "openTransfers": "Open the transfer queue"
   },

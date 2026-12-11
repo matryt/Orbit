@@ -88,7 +88,55 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
 
 /// Selects the best download asset for the current operating system and architecture.
 pub fn find_os_asset(assets: &[GitHubAsset]) -> Option<(String, String)> {
+    if std::env::consts::OS == "linux" {
+        return find_linux_asset(
+            assets,
+            std::env::consts::ARCH,
+            linux_package_preference(tauri::utils::platform::bundle_type()),
+        );
+    }
     find_os_asset_for(assets, std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Linux package extensions, AppImage first: it runs on any distribution.
+const LINUX_PACKAGES_APPIMAGE_FIRST: &[&str] = &[".appimage", ".deb", ".rpm"];
+const LINUX_PACKAGES_DEB_FIRST: &[&str] = &[".deb", ".appimage", ".rpm"];
+const LINUX_PACKAGES_RPM_FIRST: &[&str] = &[".rpm", ".appimage", ".deb"];
+
+/// Package formats to offer, best first: the format Orbit was installed with comes first, so a
+/// `.deb` install is not pointed to an AppImage it would end up running next to.
+pub fn linux_package_preference(
+    installed: Option<tauri::utils::config::BundleType>,
+) -> &'static [&'static str] {
+    use tauri::utils::config::BundleType;
+    match installed {
+        Some(BundleType::Deb) => LINUX_PACKAGES_DEB_FIRST,
+        Some(BundleType::Rpm) => LINUX_PACKAGES_RPM_FIRST,
+        _ => LINUX_PACKAGES_APPIMAGE_FIRST,
+    }
+}
+
+/// Picks the Linux package built for `target_arch`, trying the extensions of `preferred` in
+/// order. Tauri names Linux bundles `_amd64` / `.x86_64` and `_aarch64` / `_arm64`.
+pub fn find_linux_asset(
+    assets: &[GitHubAsset],
+    target_arch: &str,
+    preferred: &[&str],
+) -> Option<(String, String)> {
+    let arch_tokens: &[&str] = match target_arch {
+        "x86_64" => &["amd64", "x86_64"],
+        "aarch64" => &["aarch64", "arm64"],
+        _ => return None,
+    };
+    preferred.iter().find_map(|ext| {
+        assets
+            .iter()
+            .find(|a| {
+                let name = a.name.to_lowercase();
+                name.ends_with(ext) && arch_tokens.iter().any(|t| name.contains(t))
+            })
+            .map(|a| (a.browser_download_url.clone(), a.name.clone()))
+    })
 }
 
 /// Helper selecting download asset for specific target OS and architecture.
@@ -117,7 +165,9 @@ pub fn find_os_asset_for(
                 }
             }
             "windows" => name_lower.ends_with(".exe") || name_lower.ends_with(".msi"),
-            "linux" => name_lower.ends_with(".appimage") || name_lower.ends_with(".deb"),
+            "linux" => {
+                return find_linux_asset(assets, target_arch, LINUX_PACKAGES_APPIMAGE_FIRST);
+            }
             _ => false,
         };
         if matches {
@@ -367,6 +417,55 @@ mod tests {
         }];
         assert!(find_os_asset_for(&universal_assets, "macos", "x86_64").is_some());
         assert!(find_os_asset_for(&universal_assets, "macos", "aarch64").is_some());
+    }
+
+    #[test]
+    fn test_find_linux_asset_prefers_installed_format_and_arch() {
+        let asset = |name: &str| GitHubAsset {
+            name: name.to_string(),
+            browser_download_url: format!("https://example.com/{name}"),
+            size: 1,
+        };
+        let assets = vec![
+            asset("Orbit_0.7.0_amd64.AppImage.sig"),
+            asset("Orbit-0.7.0-1.x86_64.rpm"),
+            asset("Orbit_0.7.0_amd64.deb"),
+            asset("Orbit_0.7.0_amd64.AppImage"),
+            asset("Orbit_0.7.0_aarch64.AppImage"),
+        ];
+        let name = |prefs| find_linux_asset(&assets, "x86_64", prefs).map(|(_, n)| n);
+
+        assert_eq!(
+            name(LINUX_PACKAGES_APPIMAGE_FIRST).as_deref(),
+            Some("Orbit_0.7.0_amd64.AppImage")
+        );
+        assert_eq!(
+            name(LINUX_PACKAGES_DEB_FIRST).as_deref(),
+            Some("Orbit_0.7.0_amd64.deb")
+        );
+        assert_eq!(
+            name(LINUX_PACKAGES_RPM_FIRST).as_deref(),
+            Some("Orbit-0.7.0-1.x86_64.rpm")
+        );
+        assert_eq!(
+            find_linux_asset(&assets, "aarch64", LINUX_PACKAGES_DEB_FIRST).map(|(_, n)| n),
+            Some("Orbit_0.7.0_aarch64.AppImage".to_string())
+        );
+        // No package for this architecture: fall back to the release page.
+        assert!(find_linux_asset(&assets[..4], "aarch64", LINUX_PACKAGES_APPIMAGE_FIRST).is_none());
+        assert!(find_linux_asset(&assets, "riscv64", LINUX_PACKAGES_APPIMAGE_FIRST).is_none());
+    }
+
+    #[test]
+    fn test_linux_package_preference_follows_install_format() {
+        use tauri::utils::config::BundleType;
+        assert_eq!(linux_package_preference(Some(BundleType::Deb))[0], ".deb");
+        assert_eq!(linux_package_preference(Some(BundleType::Rpm))[0], ".rpm");
+        assert_eq!(
+            linux_package_preference(Some(BundleType::AppImage))[0],
+            ".appimage"
+        );
+        assert_eq!(linux_package_preference(None)[0], ".appimage");
     }
 
     fn release_json(tag: &str, html_url: &str, asset_url: &str) -> String {

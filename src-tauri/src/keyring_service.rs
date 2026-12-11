@@ -33,7 +33,13 @@ pub fn validate_secret_id(secret_id: &str) -> Result<(), AppError> {
 /// OS keychain failure: translated generically, the raw error is kept as detail.
 fn keyring_error(e: keyring::Error) -> AppError {
     let detail = e.to_string();
-    AppError::Keyring(coded("keyring.unavailable", detail.clone()).with("detail", detail))
+    // Linux has no built-in keychain: secrets go through the Secret Service D-Bus API, which
+    // needs a running provider (GNOME Keyring, KWallet, KeePassXC...). Say so when it fails.
+    #[cfg(target_os = "linux")]
+    let message = coded("keyring.unavailable_linux", detail.clone());
+    #[cfg(not(target_os = "linux"))]
+    let message = coded("keyring.unavailable", detail.clone());
+    AppError::Keyring(message.with("detail", detail))
 }
 
 pub struct KeyringService;

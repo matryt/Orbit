@@ -35,6 +35,11 @@ jobs:
           - os-name: Windows (x64)
             os: windows-latest
             args: ''
+          # Oldest supported Ubuntu runner: the bundles link against its glibc, so building
+          # there keeps the .deb / .rpm / AppImage usable on older distributions.
+          - os-name: Linux (x64)
+            os: ubuntu-22.04
+            args: ''
 
     steps:
       - name: Checkout repository
@@ -45,6 +50,20 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            file \
+            xdg-utils
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -108,13 +127,19 @@ jobs:
               > xattr -cr /Applications/Orbit.app
               > ```
             * **Windows 10 / 11 (x64)** : Téléchargez l'installeur `Orbit_x.y.z_x64-setup.exe`.
+            * **Linux (x64)** :
+              * Debian / Ubuntu : `sudo apt install ./Orbit_x.y.z_amd64.deb`
+              * Fedora / openSUSE : `sudo dnf install ./Orbit-x.y.z-1.x86_64.rpm`
+              * Autres distributions : `Orbit_x.y.z_amd64.AppImage` (`chmod +x` puis lancez-le).
+              > Les mots de passe sont stockés via le Secret Service (GNOME Keyring, KWallet ou KeePassXC).
 
             Les versions suivantes s'installent directement depuis Orbit (menu de mise à jour).
           releaseDraft: ${{ inputs.draft || false }}
           prerelease: false
           args: ${{ matrix.platform.args }}
           # Publish latest.json for the in-app updater. Windows only ships the NSIS installer
-          # (see src-tauri/tauri.windows.conf.json), so every client gets a matching payload.
+          # (see src-tauri/tauri.windows.conf.json). Linux entries are keyed by bundle type
+          # (linux-x86_64-deb / -rpm / -appimage), so each install updates with its own format.
           uploadUpdaterJson: true
 
       - name: Stage native bundles for provenance attestation
@@ -122,7 +147,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist-bundles
-          find src-tauri/target -type f \( -name "*.dmg" -o -name "*.exe" -o -name "*.msi" -o -name "*.deb" -o -name "*.AppImage" -o -name "*.app.tar.gz" \) -exec cp {} dist-bundles/ \;
+          find src-tauri/target -type f \( -name "*.dmg" -o -name "*.exe" -o -name "*.msi" -o -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.app.tar.gz" \) -exec cp {} dist-bundles/ \;
           echo "=== Staged native bundles for attestation ==="
           ls -la dist-bundles
 

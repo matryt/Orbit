@@ -47,6 +47,7 @@ import {
 import { localDownloadTarget } from '../../lib/transferGroups';
 import { isAllBucketsRoot } from '../../lib/s3Utils';
 import { errorMessage } from '../../i18n/errors';
+import { MOD_KEY } from '../../lib/platform';
 
 interface ExplorerViewProps {
   files: FileEntry[];
@@ -57,10 +58,6 @@ interface ExplorerViewProps {
   title?: string;
   isLocal?: boolean;
 }
-
-// Shortcut label shown in menus: ⌘ on macOS, Ctrl+ elsewhere.
-const MOD_KEY =
-  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 interface ContextMenuState {
   x: number;
