@@ -33,7 +33,7 @@ import {
   Languages,
 } from 'lucide-react';
 import type { ThemePreference } from '../../lib/theme';
-import type { LanguagePreference } from '../../i18n/language';
+import { LOCKED_LANGUAGE, type LanguagePreference } from '../../i18n/language';
 import { useTranslation } from 'react-i18next';
 import { isOrphanProfile, isSharedProfile, profileActions } from '../../lib/profileSharing';
 import {
@@ -811,7 +811,9 @@ export const Sidebar: React.FC = () => {
           </button>
 
           <div className="flex items-center gap-1">
-          {/* Not `relative`: the menu anchors to the footer row so it stays inside the sidebar. */}
+          {/* Hidden while the UI language is locked (partial translation). */}
+          {LOCKED_LANGUAGE === null && (
+          /* Not `relative`: the menu anchors to the footer row so it stays inside the sidebar. */
           <div ref={languageMenuRef}>
             <button
               type="button"
@@ -855,6 +857,7 @@ export const Sidebar: React.FC = () => {
                 </div>
             )}
           </div>
+          )}
 
           <div
             role="radiogroup"

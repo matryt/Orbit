@@ -3,6 +3,7 @@ import { initReactI18next } from 'react-i18next';
 import { DEFAULT_NAMESPACE, NAMESPACES, resources } from './resources';
 import {
   SupportedLanguage,
+  effectiveLanguagePreference,
   getSystemLocales,
   loadLanguagePreference,
   resolveLanguage,
@@ -14,7 +15,10 @@ function applyLanguageToDocument(language: SupportedLanguage): void {
   }
 }
 
-const initialLanguage = resolveLanguage(loadLanguagePreference(), getSystemLocales());
+const initialLanguage = resolveLanguage(
+  effectiveLanguagePreference(loadLanguagePreference()),
+  getSystemLocales()
+);
 
 void i18n.use(initReactI18next).init({
   resources,

@@ -4,6 +4,7 @@ import {
   DEFAULT_LANGUAGE_PREFERENCE,
   FALLBACK_LANGUAGE,
   LANGUAGE_STORAGE_KEY,
+  effectiveLanguagePreference,
   loadLanguagePreference,
   matchSystemLanguage,
   parseLanguagePreference,
@@ -62,6 +63,19 @@ describe('language', () => {
     it('follows the system locale when set to system', () => {
       assert.equal(resolveLanguage('system', ['fr-FR']), 'fr');
       assert.equal(resolveLanguage('system', ['en-GB']), 'en');
+    });
+  });
+
+  describe('language lock', () => {
+    it('overrides the preference while a language is locked', () => {
+      assert.equal(effectiveLanguagePreference('system', 'fr'), 'fr');
+      assert.equal(effectiveLanguagePreference('en', 'fr'), 'fr');
+      assert.equal(resolveLanguage(effectiveLanguagePreference('system', 'fr'), ['en-US']), 'fr');
+    });
+
+    it('keeps the preference when unlocked', () => {
+      assert.equal(effectiveLanguagePreference('system', null), 'system');
+      assert.equal(effectiveLanguagePreference('en', null), 'en');
     });
   });
 

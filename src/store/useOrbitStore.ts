@@ -14,6 +14,7 @@ import {
 import {
   LanguagePreference,
   SupportedLanguage,
+  effectiveLanguagePreference,
   getSystemLocales,
   loadLanguagePreference,
   resolveLanguage,
@@ -589,7 +590,7 @@ async function copyEntriesInto(
 }
 
 const initialThemePreference = loadThemePreference();
-const initialLanguagePreference = loadLanguagePreference();
+const initialLanguagePreference = effectiveLanguagePreference(loadLanguagePreference());
 
 function syncNativeWindowTheme(theme: ThemePreference): void {
   if (!isTauri()) return;
