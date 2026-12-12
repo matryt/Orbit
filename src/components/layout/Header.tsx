@@ -20,6 +20,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '../../services/storageApi';
 import { LocalEditsIndicator } from '../localEdit/LocalEditsIndicator';
 import { useTranslation } from 'react-i18next';
+import { MOD_KEY } from '../../lib/platform';
 
 export const Header: React.FC = () => {
   const { t } = useTranslation();
@@ -304,7 +305,7 @@ export const Header: React.FC = () => {
             </button>
           ) : (
             <kbd className="absolute right-1.5 text-[9px] bg-fill-subtle border border-border-subtle text-fg-subtle px-1 py-0.5 rounded pointer-events-none">
-              ⌘F
+              {MOD_KEY}F
             </kbd>
           )}
         </div>
@@ -316,11 +317,11 @@ export const Header: React.FC = () => {
               ? 'bg-accent-brand/15 dark:bg-accent-brand/20 border-indigo-500/40 text-indigo-700 dark:text-indigo-300 shadow-sm'
               : 'bg-surface-muted hover:bg-surface-hover border-border-subtle text-fg-muted hover:text-fg-secondary'
             }`}
-          title={t('header.dualPaneTitle')}
+          title={t('header.dualPaneTitle', { shortcut: `${MOD_KEY}B` })}
         >
           <Columns2 className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">{t('header.dualPane')}</span>
-          <kbd className="text-[9px] text-fg-subtle bg-fill-subtle px-1 rounded">⌘B</kbd>
+          <kbd className="text-[9px] text-fg-subtle bg-fill-subtle px-1 rounded">{MOD_KEY}B</kbd>
         </button>
 
         {/* Active transfers drawer trigger */}

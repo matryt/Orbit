@@ -62,6 +62,17 @@ pub enum BastionRouting {
     ProxyCommand(String),
 }
 
+/// True when `[user@]host` holds no character a shell would interpret, so it can be written
+/// unquoted in a `ProxyCommand` whatever shell runs it.
+pub fn is_shell_safe_destination(target: &str) -> bool {
+    !target.is_empty()
+        && !target.starts_with('-')
+        && target.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '.' | '_' | '-' | '+' | '@' | ':' | '[' | ']' | '%')
+        })
+}
+
 /// Construit la spécification Jump Host / ProxyCommand pour le bastion.
 pub fn build_bastion_routing(
     bastion: &BastionConfig,
@@ -121,7 +132,14 @@ pub fn build_bastion_routing(
             Some(u) => format!("{u}@{host_bracketed}"),
             None => host_bracketed,
         };
-        let escaped_target = escape_single_quotes(&target).replace('%', "%%");
+        // OpenSSH runs ProxyCommand through a shell: `x$(cmd)@host` would run `cmd` locally.
+        // Quoting depends on that shell (sh, cmd.exe...), so only plain names are accepted.
+        if !is_shell_safe_destination(&target) {
+            return Err(format!(
+                "Bastion : l'utilisateur ou l'hôte {target:?} contient des caractères refusés avec une clé de bastion (lettres, chiffres et . _ - + @ : [ ] uniquement)."
+            ));
+        }
+        let escaped_target = target.replace('%', "%%");
         let proxy_cmd = format!("ssh -W %h:%p -i '{escaped_key}' -p {port} {escaped_target}");
         return Ok(Some(BastionRouting::ProxyCommand(proxy_cmd)));
     }
@@ -709,68 +727,134 @@ fn launch_windows(
 // ---------------------------------------------------------------------------
 // Adaptateur Linux & Unix
 // ---------------------------------------------------------------------------
+/// Émulateurs essayés dans l'ordre quand `$TERMINAL` n'est pas défini ou échoue.
+pub const LINUX_TERMINALS: &[&str] = &[
+    "x-terminal-emulator",
+    "gnome-terminal",
+    "ptyxis",
+    "kgx",
+    "konsole",
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "ghostty",
+    "foot",
+    "xfce4-terminal",
+    "terminator",
+    "xterm",
+];
+
+/// Arguments à placer entre l'émulateur et la commande `ssh ...` : chaque terminal a sa propre
+/// syntaxe pour exécuter une commande. `bin` peut être un chemin absolu.
+pub fn linux_terminal_exec_args(bin: &str) -> &'static [&'static str] {
+    let name = Path::new(bin)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(bin);
+    match name {
+        "gnome-terminal" | "ptyxis" | "kgx" => &["--"],
+        "wezterm" => &["start", "--"],
+        "kitty" | "foot" => &[],
+        "xfce4-terminal" | "terminator" => &["-x"],
+        _ => &["-e"],
+    }
+}
+
+/// Splits a command line the way a POSIX shell would for words: `'...'` is literal, `"..."`
+/// keeps `\` escapes for `"`, `\`, `$` and `` ` ``, and `\` escapes one character outside
+/// quotes. Nothing is expanded. Returns `None` for an unterminated quote or trailing `\`.
+pub fn split_command_line(line: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut in_word = false;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                in_word = true;
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        ch => current.push(ch),
+                    }
+                }
+            }
+            '"' => {
+                in_word = true;
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => match chars.next()? {
+                            ch @ ('"' | '\\' | '$' | '`') => current.push(ch),
+                            ch => {
+                                current.push('\\');
+                                current.push(ch);
+                            }
+                        },
+                        ch => current.push(ch),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                current.push(chars.next()?);
+            }
+            ch if ch.is_whitespace() => {
+                if in_word {
+                    words.push(std::mem::take(&mut current));
+                    in_word = false;
+                }
+            }
+            ch => {
+                in_word = true;
+                current.push(ch);
+            }
+        }
+    }
+    if in_word {
+        words.push(current);
+    }
+    Some(words)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn spawn_linux_terminal(bin: &str, extra: &[&str], ssh_args: &[String]) -> bool {
+    Command::new(bin)
+        .args(extra)
+        .args(linux_terminal_exec_args(bin))
+        .arg("ssh")
+        .args(ssh_args)
+        .spawn()
+        .is_ok()
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
-    // 1. Variable $TERMINAL si définie
-    if let Ok(term) = std::env::var("TERMINAL") {
-        let trimmed = term.trim();
-        if !trimmed.is_empty() {
-            let opt = if trimmed.contains("xfce4-terminal") {
-                "-x"
-            } else {
-                "-e"
-            };
-            if Command::new(trimmed)
-                .arg(opt)
-                .arg("ssh")
-                .args(ssh_args)
-                .spawn()
-                .is_ok()
-            {
+    // 1. Variable $TERMINAL si définie. Elle peut contenir des options, éventuellement entre
+    //    guillemets (`alacritty -o 'font.size=12'`) ; une valeur mal formée est ignorée.
+    if let Some(words) = std::env::var("TERMINAL")
+        .ok()
+        .and_then(|t| split_command_line(&t))
+    {
+        if let Some((bin, rest)) = words.split_first() {
+            let extra: Vec<&str> = rest.iter().map(String::as_str).collect();
+            if spawn_linux_terminal(bin, &extra, ssh_args) {
                 return Ok(());
             }
         }
     }
 
     // 2. Détection séquentielle des émulateurs courants
-    let terminals = [
-        "x-terminal-emulator",
-        "gnome-terminal",
-        "konsole",
-        "kitty",
-        "alacritty",
-        "xfce4-terminal",
-        "xterm",
-    ];
-
-    for term in terminals {
-        if find_in_path(term).is_some() {
-            let mut cmd = Command::new(term);
-            match term {
-                "gnome-terminal" => {
-                    cmd.arg("--").arg("ssh").args(ssh_args);
-                }
-                "xfce4-terminal" => {
-                    cmd.arg("-x").arg("ssh").args(ssh_args);
-                }
-                "kitty" => {
-                    cmd.arg("ssh").args(ssh_args);
-                }
-                _ => {
-                    cmd.arg("-e").arg("ssh").args(ssh_args);
-                }
-            }
-
-            if cmd.spawn().is_ok() {
-                return Ok(());
-            }
+    for term in LINUX_TERMINALS {
+        if find_in_path(term).is_some() && spawn_linux_terminal(term, &[], ssh_args) {
+            return Ok(());
         }
     }
 
-    Err(
-        "Aucun émulateur de terminal pris en charge n'a été détecté (x-terminal-emulator, gnome-terminal, konsole, kitty, alacritty, xfce4-terminal, xterm)."
-            .to_string(),
-    )
+    Err(format!(
+        "Aucun émulateur de terminal pris en charge n'a été détecté ({}). Définissez la variable $TERMINAL.",
+        LINUX_TERMINALS.join(", ")
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -779,6 +863,43 @@ fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_split_command_line() {
+        let split = |s: &str| split_command_line(s);
+        assert_eq!(split("kitty").unwrap(), ["kitty"]);
+        assert_eq!(
+            split("  kitty   --single-instance ").unwrap(),
+            ["kitty", "--single-instance"]
+        );
+        assert_eq!(
+            split("alacritty -o 'font.size=12' --title \"My term\"").unwrap(),
+            ["alacritty", "-o", "font.size=12", "--title", "My term"]
+        );
+        assert_eq!(
+            split(r#"a\ b "c\"d" 'e\f'"#).unwrap(),
+            ["a b", "c\"d", "e\\f"]
+        );
+        assert_eq!(split("x ''").unwrap(), ["x", ""]);
+        assert_eq!(split("echo $HOME").unwrap(), ["echo", "$HOME"]);
+        assert!(split("").unwrap().is_empty());
+        assert!(split("kitty 'unterminated").is_none());
+        assert!(split("kitty \"unterminated").is_none());
+        assert!(split("kitty \\").is_none());
+    }
+
+    #[test]
+    fn test_linux_terminal_exec_args() {
+        assert_eq!(linux_terminal_exec_args("gnome-terminal"), ["--"]);
+        assert_eq!(linux_terminal_exec_args("ptyxis"), ["--"]);
+        assert_eq!(linux_terminal_exec_args("/usr/bin/kgx"), ["--"]);
+        assert_eq!(linux_terminal_exec_args("wezterm"), ["start", "--"]);
+        assert!(linux_terminal_exec_args("kitty").is_empty());
+        assert!(linux_terminal_exec_args("foot").is_empty());
+        assert_eq!(linux_terminal_exec_args("xfce4-terminal"), ["-x"]);
+        assert_eq!(linux_terminal_exec_args("konsole"), ["-e"]);
+        assert_eq!(linux_terminal_exec_args("x-terminal-emulator"), ["-e"]);
+    }
 
     fn create_dummy_profile(
         id: &str,
@@ -1519,6 +1640,43 @@ Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
             "cd '/data/x \\; new-tab calc' && exec $SHELL -l"
         );
         assert_eq!(escape_wt_args(&["a;b;".to_string()]), vec!["a\\;b\\;"]);
+    }
+
+    /// OpenSSH runs ProxyCommand through a shell: profile fields must not reach it as code.
+    #[test]
+    fn test_security_bastion_proxy_command_rejects_shell_metacharacters() {
+        let bastion = |host: &str, user: &str| BastionConfig {
+            enabled: true,
+            profile_id: None,
+            host: Some(host.to_string()),
+            port: Some(22),
+            username: Some(user.to_string()),
+            auth_type: Some("key".to_string()),
+            key_path: Some("/tmp/jump_key".to_string()),
+            agent_socket: None,
+            password: None,
+            passphrase: None,
+        };
+        for (host, user) in [
+            ("jump.example", "x$(touch /tmp/pwned)"),
+            ("jump.example", "x`id`"),
+            ("jump.example", "a&calc"),
+            ("jump.example", "a'b"),
+            ("jump.example", "~root"),
+            ("$(id).example", "ops"),
+            ("jump.example", "a\\b"),
+        ] {
+            assert!(
+                build_bastion_routing(&bastion(host, user), &[]).is_err(),
+                "{user}@{host} must be rejected"
+            );
+        }
+
+        let ok = build_bastion_routing(&bastion("2001:db8::1", "first.last+ops"), &[]).unwrap();
+        assert!(matches!(
+            ok,
+            Some(BastionRouting::ProxyCommand(ref c)) if c.ends_with(" first.last+ops@[2001:db8::1]")
+        ));
     }
 
     #[test]

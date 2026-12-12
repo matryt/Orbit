@@ -139,7 +139,8 @@
     "too_many_entries": "The folder contains more than {{max}} items: transfer refused."
   },
   "keyring": {
-    "unavailable": "Could not access the system keychain: {{detail}}"
+    "unavailable": "Could not access the system keychain: {{detail}}",
+    "unavailable_linux": "Could not access the system keychain: {{detail}}. On Linux, Orbit stores secrets through the Secret Service: make sure GNOME Keyring, KWallet or KeePassXC (with Secret Service enabled) is running and unlocked."
   },
   "s3": {
     "endpoint_invalid": "Invalid S3 endpoint ({{endpoint}}): {{detail}}",
