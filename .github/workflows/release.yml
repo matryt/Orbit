@@ -129,8 +129,10 @@ jobs:
             * **Windows 10 / 11 (x64)** : Téléchargez l'installeur `Orbit_x.y.z_x64-setup.exe`.
             * **Linux (x64)** :
               * Debian / Ubuntu : `sudo apt install ./Orbit_x.y.z_amd64.deb`
-              * Fedora / openSUSE : `sudo dnf install ./Orbit-x.y.z-1.x86_64.rpm`
+              * Fedora / RHEL : `sudo dnf install ./Orbit-x.y.z-1.x86_64.rpm`
+              * openSUSE : `sudo zypper install ./Orbit-x.y.z-1.x86_64.rpm`
               * Autres distributions : `Orbit_x.y.z_amd64.AppImage` (`chmod +x` puis lancez-le).
+              > Distributions avec glibc 2.35 ou plus récente (Ubuntu 22.04, Debian 12, Fedora 36 et suivantes).
               > Les mots de passe sont stockés via le Secret Service (GNOME Keyring, KWallet ou KeePassXC).
 
             Les versions suivantes s'installent directement depuis Orbit (menu de mise à jour).

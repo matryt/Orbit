@@ -98,15 +98,18 @@ xattr -cr /Applications/Orbit.app
 Pick the package matching your distribution:
 
 * **Debian / Ubuntu / Mint**: `sudo apt install ./Orbit_x.x.x_amd64.deb`
-* **Fedora / RHEL / openSUSE**: `sudo dnf install ./Orbit-x.x.x-1.x86_64.rpm`
-* **Any distribution**: `chmod +x Orbit_x.x.x_amd64.AppImage && ./Orbit_x.x.x_amd64.AppImage`
+* **Fedora / RHEL**: `sudo dnf install ./Orbit-x.x.x-1.x86_64.rpm`
+* **openSUSE**: `sudo zypper install ./Orbit-x.x.x-1.x86_64.rpm`
+* **Other distributions**: `chmod +x Orbit_x.x.x_amd64.AppImage && ./Orbit_x.x.x_amd64.AppImage` (bundles GTK and WebKitGTK, no system package needed)
+
+All packages need **glibc 2.35 or newer**: Ubuntu 22.04, Debian 12, Fedora 36, openSUSE Tumbleweed or later (openSUSE Leap 15.x ships glibc 2.31 and is not supported).
 
 All three formats update from within Orbit (the `.deb` / `.rpm` update asks for your password through `pkexec`).
 
 > [!NOTE]
 > **Saved passwords** go through the freedesktop **Secret Service**: GNOME Keyring (GNOME, Cinnamon, XFCE...), KWallet 5.97+ (KDE Plasma) or KeePassXC with Secret Service integration enabled. A minimal window manager without one of these cannot store secrets.
 >
-> **External terminal** (*Ouvrir dans un terminal*): Orbit uses `$TERMINAL` when set, otherwise the first of `x-terminal-emulator`, `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `kitty`, `alacritty`, `wezterm`, `ghostty`, `foot`, `xfce4-terminal`, `terminator`, `xterm`.
+> **External terminal** (*Ouvrir dans un terminal*): Orbit uses `$TERMINAL` when set (options and quotes allowed, e.g. `alacritty -o 'font.size=12'`), otherwise the first of `x-terminal-emulator`, `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `kitty`, `alacritty`, `wezterm`, `ghostty`, `foot`, `xfce4-terminal`, `terminator`, `xterm`.
 >
 > **Blank window with an NVIDIA GPU**: Orbit sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` automatically when the proprietary NVIDIA driver is loaded. If the window still stays blank, also try `WEBKIT_DISABLE_COMPOSITING_MODE=1`.
 

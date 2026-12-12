@@ -9,12 +9,16 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### 🐧 Support Linux
 
-* **Paquets Linux x64** : la release publie désormais un `.deb` (Debian / Ubuntu), un `.rpm` (Fedora / openSUSE) et un AppImage, construits sur Ubuntu 22.04 pour rester compatibles avec les distributions plus anciennes.
+* **Paquets Linux x64** : la release publie désormais un `.deb` (Debian / Ubuntu), un `.rpm` (Fedora / openSUSE) et un AppImage, construits sur Ubuntu 22.04 (glibc 2.35 minimum).
 * **Mises à jour intégrées** : chaque format se met à jour avec son propre paquet (`latest.json` indexé par type de bundle) ; le lien de téléchargement manuel propose le format installé et l'architecture de la machine.
 * **Fenêtre** : décorations GTK natives et fenêtre opaque sous Linux (`tauri.linux.conf.json`), sans la marge réservée aux boutons macOS dans la barre latérale.
 * **Pilote NVIDIA** : `WEBKIT_DISABLE_DMABUF_RENDERER=1` est défini automatiquement lorsque le pilote propriétaire est chargé, pour éviter la fenêtre blanche de WebKitGTK.
-* **Terminal externe** : prise en charge de `ptyxis`, `kgx` (GNOME Console), `wezterm`, `ghostty`, `foot` et `terminator`, et des options dans `$TERMINAL` (ex. `kitty --single-instance`).
+* **Terminal externe** : prise en charge de `ptyxis`, `kgx` (GNOME Console), `wezterm`, `ghostty`, `foot` et `terminator`, et des options dans `$TERMINAL`, guillemets compris (ex. `alacritty -o 'font.size=12'`).
 * **Trousseau** : message d'erreur dédié lorsque aucun fournisseur Secret Service (GNOME Keyring, KWallet, KeePassXC) n'est disponible.
+
+### 🔒 Sécurité
+
+* **Terminal externe via bastion avec clé** : un nom d'utilisateur ou d'hôte de bastion contenant des métacaractères shell (`x$(commande)`) était recopié tel quel dans le `ProxyCommand` d'OpenSSH, qui l'exécute via un shell : ouvrir le terminal d'un profil importé ou partagé pouvait lancer une commande locale (macOS, Windows et Linux). Ces noms sont désormais refusés sur ce chemin.
 
 ## [0.6.0] - 2026-12-03
 
