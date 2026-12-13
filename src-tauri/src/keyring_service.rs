@@ -1,4 +1,4 @@
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use keyring::Entry;
 
 const SERVICE_NAME: &str = "com.orbit.app";
@@ -24,10 +24,22 @@ pub fn validate_secret_id(secret_id: &str) -> Result<(), AppError> {
     if valid {
         Ok(())
     } else {
-        Err(AppError::Keyring(format!(
-            "Identifiant de secret invalide : {secret_id:?}"
-        )))
+        Err(AppError::Keyring(
+            format!("Identifiant de secret invalide : {secret_id:?}").into(),
+        ))
     }
+}
+
+/// OS keychain failure: translated generically, the raw error is kept as detail.
+fn keyring_error(e: keyring::Error) -> AppError {
+    let detail = e.to_string();
+    // Linux has no built-in keychain: secrets go through the Secret Service D-Bus API, which
+    // needs a running provider (GNOME Keyring, KWallet, KeePassXC...). Say so when it fails.
+    #[cfg(target_os = "linux")]
+    let message = coded("keyring.unavailable_linux", detail.clone());
+    #[cfg(not(target_os = "linux"))]
+    let message = coded("keyring.unavailable", detail.clone());
+    AppError::Keyring(message.with("detail", detail))
 }
 
 pub struct KeyringService;
@@ -35,13 +47,13 @@ pub struct KeyringService;
 impl KeyringService {
     fn entry(secret_id: &str) -> Result<Entry, AppError> {
         validate_secret_id(secret_id)?;
-        Entry::new(SERVICE_NAME, secret_id).map_err(|e| AppError::Keyring(e.to_string()))
+        Entry::new(SERVICE_NAME, secret_id).map_err(keyring_error)
     }
 
     pub fn save_secret(profile_id: &str, secret: &str) -> Result<(), AppError> {
         Self::entry(profile_id)?
             .set_password(secret)
-            .map_err(|e| AppError::Keyring(e.to_string()))?;
+            .map_err(keyring_error)?;
         Ok(())
     }
 
@@ -49,7 +61,7 @@ impl KeyringService {
         match Self::entry(profile_id)?.get_password() {
             Ok(pwd) => Ok(Some(pwd)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(AppError::Keyring(e.to_string())),
+            Err(e) => Err(keyring_error(e)),
         }
     }
 
@@ -57,7 +69,24 @@ impl KeyringService {
         match Self::entry(profile_id)?.delete_credential() {
             Ok(_) => Ok(()),
             Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(AppError::Keyring(e.to_string())),
+            Err(e) => Err(keyring_error(e)),
+        }
+    }
+
+    /// Copies a secret from `from_id` to `to_id` inside the OS keyring without exposing it to the
+    /// webview. Returns `true` if a secret existed and was copied.
+    pub fn copy_secret(from_id: &str, to_id: &str) -> Result<bool, AppError> {
+        validate_secret_id(from_id)?;
+        validate_secret_id(to_id)?;
+        if from_id == to_id {
+            return Ok(Self::get_secret(from_id)?.is_some());
+        }
+        match Self::get_secret(from_id)? {
+            Some(secret) => {
+                Self::save_secret(to_id, &secret)?;
+                Ok(true)
+            }
+            None => Ok(false),
         }
     }
 }
@@ -110,5 +139,7 @@ mod tests {
         ));
         assert!(KeyringService::save_secret("", "secret").is_err());
         assert!(KeyringService::delete_secret("x:y").is_err());
+        assert!(KeyringService::copy_secret("a:b:bastion", "prof-2").is_err());
+        assert!(KeyringService::copy_secret("prof-1", "a:b:proxy").is_err());
     }
 }

@@ -1,4 +1,5 @@
 import type { ConnectionProfile, BastionConfig, ProxyConfig, SshAuthType, StorageType } from '../types/index.ts';
+import { normalizeFolderName, truncateFolderName } from './profileFolders.ts';
 
 const MAX_HOST_LEN = 253;
 const FORBIDDEN_HOST_CHARS = /[\s\x00-\x1f\x7f,#*?!\[\]@|\/\\;]/;
@@ -156,6 +157,8 @@ export function sanitizeImportedProfile(
   }
 
   const isFavorite = Boolean(raw.isFavorite ?? true);
+  const rawFolder = normalizeFolderName(raw.folder);
+  const folder = rawFolder && truncateFolderName(rawFolder);
 
   if (type === 'sftp') {
     const rawHost = typeof raw.host === 'string' ? raw.host : '';
@@ -244,6 +247,7 @@ export function sanitizeImportedProfile(
       keyPath,
       agentSocket,
       isFavorite,
+      ...(folder ? { folder } : {}),
       status: 'idle',
       useSudo,
       bastion,
@@ -275,6 +279,7 @@ export function sanitizeImportedProfile(
       region,
       accessKey,
       isFavorite,
+      ...(folder ? { folder } : {}),
       status: 'idle',
     };
 

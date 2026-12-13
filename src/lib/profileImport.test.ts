@@ -286,4 +286,31 @@ describe('profileImport security & validation', () => {
     assert.equal(pinned.profile.bucket, 'media');
     assert.equal(sanitizeProfileForExport(pinned.profile).allBuckets, undefined);
   });
+
+  it('round-trips the folder and drops blank or non-string values', () => {
+    const exported = sanitizeProfileForExport({
+      id: 'web',
+      name: 'Web',
+      type: 'sftp',
+      host: 'web.example',
+      username: 'deploy',
+      folder: '  Clients ',
+      isFavorite: false,
+      status: 'idle',
+    });
+    assert.equal(exported.folder, 'Clients');
+    assert.equal(sanitizeImportedProfile(exported, new Set()).profile?.folder, 'Clients');
+
+    const s3 = sanitizeImportedProfile({ id: 's', name: 'S', type: 's3', bucket: 'b', folder: 'Stockage' }, new Set());
+    assert.equal(s3.profile?.folder, 'Stockage');
+
+    for (const folder of ['   ', 42, null]) {
+      const imported = sanitizeImportedProfile({ id: 'x', name: 'X', type: 'sftp', host: 'h', username: 'u', folder }, new Set());
+      assert.ok(imported.profile);
+      assert.equal('folder' in imported.profile, false);
+    }
+
+    const long = sanitizeImportedProfile({ id: 'l', name: 'L', type: 'sftp', host: 'h', username: 'u', folder: 'x'.repeat(100) }, new Set());
+    assert.equal(long.profile?.folder?.length, 64);
+  });
 });

@@ -1,0 +1,131 @@
+{
+  "roles": {
+    "target": "target server",
+    "bastion": "bastion"
+  },
+  "test": {
+    "sftp_success": "SFTP connection established! Authentication and SFTP subsystem validated.",
+    "s3_success": "S3 connection established!"
+  },
+  "logs": {
+    "sftp": {
+      "start": "Starting the SFTP connection sequence…",
+      "final_target": "Final target: {{addr}}",
+      "ssh_user": "SSH user: “{{user}}”",
+      "opening_channel": "Opening the SSH channel and the SFTP subsystem…",
+      "sudo_mode": "Elevated privileges mode (sudo): starting the SFTP server with sudo…",
+      "sudo_started": "sudo sftp-server command started.",
+      "sudo_ready": "Root SFTP session initialized: administrator privileges active.",
+      "subsystem_accepted": "SFTP subsystem accepted by the server.",
+      "hint_subsystem": "Tip: make sure the “Subsystem sftp” line is enabled in /etc/ssh/sshd_config on the remote server.",
+      "ready": "SFTP session initialized: ready for browsing and transfers."
+    },
+    "proxy": {
+      "connecting": "Connecting to {{type}} proxy ({{proxy}}) to reach the {{role}} ({{addr}})…",
+      "established": "{{type}} proxy tunnel established to the {{role}} ({{addr}})."
+    },
+    "tcp": {
+      "connecting": "Direct TCP connection to the {{role}} ({{addr}})…",
+      "connected": "TCP connection established to {{addr}}."
+    },
+    "bastion": {
+      "negotiating": "SSH negotiation with the bastion ({{addr}})…",
+      "tunnel_opening": "Opening the direct-tcpip tunnel through the bastion to {{addr}}…",
+      "tunnel_opened": "Bastion ➔ target direct-tcpip tunnel open."
+    },
+    "target": {
+      "negotiating": "SSH negotiation with the target server ({{addr}})…"
+    },
+    "ssh": {
+      "established": "SSH connection established to {{addr}}."
+    },
+    "host_key": {
+      "verified": "Host key fingerprint verified against ~/.ssh/known_hosts.",
+      "approved_pending": "Fingerprint approved (saved to known_hosts after authentication).",
+      "replacement_approved": "Fingerprint replacement approved.",
+      "accepted_once": "Host key approved for this session only.",
+      "learned": "New host approved: key saved to ~/.ssh/known_hosts.",
+      "check_warning": "known_hosts warning: {{detail}}",
+      "remove_old_key": "If the server was reinstalled, remove the old key with: ssh-keygen -R {{host}}",
+      "saved": "New host approved: public key saved to ~/.ssh/known_hosts.",
+      "replaced": "Host key replaced in ~/.ssh/known_hosts."
+    },
+    "auth": {
+      "start": "Starting authentication for user “{{user}}”…"
+    },
+    "agent": {
+      "method": "Method: SSH agent",
+      "method_targeted": "Method: SSH agent (identity selected by the public key)",
+      "unreachable": "Agent {{agent}} unreachable: {{detail}}",
+      "identities_failed": "Agent {{agent}}: cannot read identities ({{detail}})",
+      "identities_timeout": "Agent {{agent}}: timeout (3 s) while reading identities",
+      "no_matching_identity_one": "Agent {{agent}}: {{count}} identity, which does not match the requested key",
+      "no_matching_identity_other": "Agent {{agent}}: {{count}} identities, none matches the requested key",
+      "no_usable_key_one": "Agent {{agent}}: no usable key ({{count}} identity)",
+      "no_usable_key_other": "Agent {{agent}}: no usable key ({{count}} identities)",
+      "keys_found_one": "Agent {{agent}}: {{count}} usable key",
+      "keys_found_other": "Agent {{agent}}: {{count}} usable keys",
+      "lookup_no_agent": "No SSH agent reachable (no key sent to the server).",
+      "lookup_empty": "The SSH agent holds no key (no key sent to the server).",
+      "lookup_no_matching_key": "No SSH agent holds the requested key (no key sent to the server).",
+      "hint_no_agent": "Tip: enable an SSH agent (ssh-agent, 1Password, Secretive…) or set its socket in the profile.",
+      "hint_empty": "Tip: load your key with “ssh-add ~/.ssh/<key>” or enable the 1Password SSH agent.",
+      "hint_empty_macos": "Tip: load your key with “ssh-add --apple-use-keychain ~/.ssh/<key>” or enable the 1Password / Secretive SSH agent.",
+      "hint_no_matching_key": "Tip: load this key into the agent (ssh-add) or check the file set in the profile.",
+      "keys_limited": "{{count}} keys in the agent: limited to {{limit}} attempts to preserve the MaxAuthTries budget",
+      "trying_key": "Trying agent key {{key}}…",
+      "accepted": "Agent authentication accepted ({{key}}).",
+      "sign_failed": "The agent did not sign with {{key}}: {{detail}}",
+      "no_signature": "Agent {{agent}} signed with no key (authorization denied or cancelled?).",
+      "keys_rejected_one": "The server refused the key of agent {{agent}}.",
+      "keys_rejected_other": "The server refused the {{count}} keys of agent {{agent}}.",
+      "hint_specify_key": "Tip: set the key to use in the profile to avoid “Too many authentication failures”.",
+      "hint_authorized_keys": "Tip: check that the public key is listed in this user's ~/.ssh/authorized_keys on the server."
+    },
+    "key": {
+      "method": "Method: SSH private key ({{path}})",
+      "loaded": "Private key loaded and decrypted (type: {{algorithm}}).",
+      "retry_with_agent": "Retrying through the SSH agent with the same key…",
+      "hint_passphrase": "Tip: check the path, or enter the passphrase if the key is encrypted.",
+      "trying_algorithm": "Negotiating signature with the {{algorithm}} algorithm…",
+      "accepted": "SSH key authentication accepted ({{algorithm}}).",
+      "algorithm_rejected": "Algorithm {{algorithm}} refused by the server, trying the next one…",
+      "algorithm_error": "Technical error with algorithm {{algorithm}}: {{detail}}"
+    },
+    "password": {
+      "method": "Method: password",
+      "accepted": "Password authentication accepted."
+    },
+    "default_keys": {
+      "searching": "Looking for standard SSH keys (~/.ssh/id_ed25519, ~/.ssh/id_rsa)…",
+      "trying": "Trying {{path}}",
+      "accepted": "Authenticated with {{path}}."
+    },
+    "connection": {
+      "hint_timeout": "Tip: check the IP address / domain and port, or make sure the SSH server is running."
+    },
+    "s3": {
+      "init": "Initializing the S3 client…",
+      "all_buckets_mode": "Mode: all accessible buckets",
+      "target_bucket": "Target bucket: “{{bucket}}”",
+      "region": "Configured region: “{{region}}”",
+      "plain_http": "Warning: unencrypted remote HTTP endpoint ({{endpoint}}). Data travels in clear text.",
+      "custom_endpoint": "Custom endpoint: {{endpoint}}",
+      "default_endpoint": "Endpoint: standard AWS S3",
+      "checking_buckets": "Sending a check request (ListBuckets)…",
+      "buckets_listed_one": "{{count}} accessible bucket: {{buckets}}",
+      "buckets_listed_other": "{{count}} accessible buckets: {{buckets}}",
+      "checking_bucket": "Sending a check request (HeadBucket / ListObjects)…",
+      "bucket_ok": "Access to bucket “{{bucket}}” validated."
+    },
+    "validation": {
+      "host_required": "Validation error: the Host field is required.",
+      "username_required": "Validation error: the Username field is required.",
+      "bastion_host_required": "Validation error: the Bastion host field is required when the bastion is enabled.",
+      "proxy_host_required": "Validation error: the Proxy host field is required when the network proxy is enabled.",
+      "bucket_required": "Validation error: the Bucket field is required unless “All buckets” is enabled.",
+      "access_key_required": "Validation error: the Access Key field is required."
+    },
+    "unexpected_error": "Unexpected error: {{detail}}"
+  }
+}

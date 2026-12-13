@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { type as getOsType } from '@tauri-apps/plugin-os';
+import { errorMessage } from '../../i18n/errors';
 
 type InstallPhase =
   | { kind: 'idle' }
@@ -54,6 +55,7 @@ const isWindows = () => {
 };
 
 export const UpdateModal: React.FC = () => {
+  const locale = useOrbitStore((s) => s.resolvedLanguage);
   const {
     isUpdateModalOpen,
     setUpdateModalOpen,
@@ -161,7 +163,7 @@ export const UpdateModal: React.FC = () => {
       setPhase({ kind: 'ready', version: normalizeVersion(update.version) });
     } catch (err: unknown) {
       console.warn('In-app update failed:', err);
-      const message = typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       setPhase({ kind: 'error', message: message || "L'installation de la mise à jour a échoué." });
     }
   };
@@ -189,7 +191,7 @@ export const UpdateModal: React.FC = () => {
   const formatDate = (isoString?: string | null) => {
     if (!isoString) return '';
     try {
-      return new Date(isoString).toLocaleDateString('fr-FR', {
+      return new Date(isoString).toLocaleDateString(locale, {
         year: 'numeric',
         month: 'long',
         day: 'numeric',
@@ -353,7 +355,7 @@ export const UpdateModal: React.FC = () => {
                     <BellOff className="w-3.5 h-3.5" />
                     {updateSnooze.until === 'never'
                       ? 'Rappels désactivés pour cette version.'
-                      : `Rappels désactivés jusqu'au ${new Date(updateSnooze.until).toLocaleString('fr-FR', {
+                      : `Rappels désactivés jusqu'au ${new Date(updateSnooze.until).toLocaleString(locale, {
                           dateStyle: 'short',
                           timeStyle: 'short',
                         })}.`}

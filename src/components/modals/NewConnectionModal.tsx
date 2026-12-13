@@ -2,8 +2,11 @@ import React, { useState } from 'react';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { StorageType, ConnectionProfile, SshAuthType } from '../../types';
 import { storageApi } from '../../services/storageApi';
+import i18n from '../../i18n';
 import { parsePortInput, resolvePort } from '../../lib/portUtils';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
+import { computeSecretReuse, isSharedProfile, suggestDuplicateName } from '../../lib/profileSharing';
+import { MAX_FOLDER_NAME_LENGTH, listFolders, resolveFolderName, validateFolderName } from '../../lib/profileFolders';
 import {
   X,
   Layers,
@@ -27,7 +30,20 @@ import {
   ShieldAlert,
   Globe,
   Network,
+  GitBranch,
 } from 'lucide-react';
+import { errorMessage } from '../../i18n/errors';
+import { formatLogLine } from '../../i18n/connectionLog';
+import { ConnectionLogLine, LogLevel, localLogLine } from '../../lib/connectionLog';
+
+/** Text style of each connection log level. */
+const LOG_LEVEL_CLASSES: Record<LogLevel, string> = {
+  info: 'text-fg-muted',
+  ok: 'text-emerald-600 dark:text-emerald-400 font-medium',
+  warn: 'text-orange-600 dark:text-orange-400',
+  error: 'text-red-600 dark:text-red-400 font-medium',
+  hint: 'text-amber-700 dark:text-amber-300/90',
+};
 
 export const NewConnectionModal: React.FC = () => {
   const {
@@ -36,12 +52,17 @@ export const NewConnectionModal: React.FC = () => {
     addProfile,
     editingProfile,
     setEditingProfile,
+    duplicatingProfile,
+    setDuplicatingProfile,
     updateProfile,
     profiles,
+    newConnectionFolder,
   } = useOrbitStore();
 
   const [type, setType] = useState<StorageType>('sftp');
   const [name, setName] = useState('');
+  const [folder, setFolder] = useState('');
+  const existingFolders = React.useMemo(() => listFolders(profiles), [profiles]);
 
   // S3 state
   const [endpoint, setEndpoint] = useState('');
@@ -99,8 +120,53 @@ export const NewConnectionModal: React.FC = () => {
   const [storedProxySecret, setStoredProxySecret] = useState(false);
   const STORED_SECRET_PLACEHOLDER = 'Enregistré dans le trousseau (laisser vide pour conserver)';
 
-  const otherSftpProfiles = profiles.filter((p) => p.type === 'sftp' && p.id !== editingProfile?.id);
+  // Shared profiles only accept local customisations (credentials, key, user...): the rest is
+  // owned by the shared file and locked in the form. Duplicating a shared profile creates an
+  // editable local copy instead.
+  const sourceProfile = editingProfile ?? duplicatingProfile;
+  const isShared = Boolean(editingProfile && isSharedProfile(editingProfile));
+  const isDuplicateFromShared = Boolean(duplicatingProfile && isSharedProfile(duplicatingProfile));
+  // Orphan entries cannot be used to connect, hence not as a bastion either.
+  const otherSftpProfiles = profiles.filter((p) => p.type === 'sftp' && !p.orphan && p.id !== editingProfile?.id);
   const effectiveBastionMode = otherSftpProfiles.length > 0 ? bastionMode : 'custom';
+  const {
+    main: canReuseMainSecret,
+    bastion: canReuseBastionSecret,
+    proxy: canReuseProxySecret,
+  } = computeSecretReuse({
+    source: sourceProfile,
+    isEdit: Boolean(editingProfile),
+    storedMain: storedSecret,
+    storedBastion: storedBastionSecret,
+    storedProxy: storedProxySecret,
+    type,
+    endpoint,
+    accessKey,
+    host,
+    port: resolvePort(port, 22),
+    username,
+    authType,
+    keyPath,
+    bastionEnabled,
+    bastionMode: effectiveBastionMode,
+    bastionHost,
+    bastionPort: resolvePort(bastionPort, 22),
+    bastionUsername,
+    bastionAuthType,
+    bastionKeyPath,
+    proxyEnabled,
+    proxyType,
+    proxyHost,
+    proxyPort: resolvePort(proxyPort, proxyType === 'http' ? 8080 : 1080),
+    proxyUsername,
+  });
+  // A saved bastion that became orphan (or was deleted) must be replaced explicitly: never switch
+  // silently to another server.
+  const bastionProfileUnavailable =
+    effectiveBastionMode === 'profile' && Boolean(bastionProfileId) && !otherSftpProfiles.some((p) => p.id === bastionProfileId);
+  // Shared profiles skip bastion validation: the bastion comes from the shared file and is locked
+  // here; an unusable one is refused at connection time with an explicit error.
+  const BASTION_UNAVAILABLE_MESSAGE = "Le bastion sélectionné n'est plus disponible (orphelin ou supprimé) : choisissez-en un autre.";
 
   // Test state & logs
   const [isTesting, setIsTesting] = useState(false);
@@ -109,65 +175,71 @@ export const NewConnectionModal: React.FC = () => {
   const [testResult, setTestResult] = useState<{
     type: 'success' | 'error';
     message: string;
-    logs?: string[];
+    logs?: ConnectionLogLine[];
   } | null>(null);
 
-  // Populate fields when editing an existing profile
+  // Populate fields when editing or duplicating an existing profile
   React.useEffect(() => {
     let cancelled = false;
+    const target = editingProfile ?? duplicatingProfile;
 
-    if (editingProfile) {
-      setType(editingProfile.type);
-      setName(editingProfile.name);
-      setEndpoint(editingProfile.endpoint || '');
-      setBucket(editingProfile.bucket || '');
-      setAllBuckets(Boolean(editingProfile.allBuckets));
-      setRegion(editingProfile.region || 'eu-west-3');
-      setAccessKey(editingProfile.accessKey || '');
-      setHost(editingProfile.host || '');
-      setPort(editingProfile.port || 22);
-      setUsername(editingProfile.username || '');
-      const profileAuth = editingProfile.authType || 'key';
+    setTestResult(null);
+    setIsTesting(false);
+    setShowLogs(false);
+
+    if (target) {
+      setType(target.type);
+      setName(editingProfile ? target.name : suggestDuplicateName(target.name, profiles));
+      setFolder(target.folder || '');
+      setEndpoint(target.endpoint || '');
+      setBucket(target.bucket || '');
+      setAllBuckets(Boolean(target.allBuckets));
+      setRegion(target.region || 'eu-west-3');
+      setAccessKey(target.accessKey || '');
+      setHost(target.host || '');
+      setPort(target.port || 22);
+      setUsername(target.username || '');
+      const profileAuth = target.authType || 'key';
       setAuthType(profileAuth);
-      setKeyPath(profileAuth === 'key' && editingProfile.keyPath ? editingProfile.keyPath : '~/.ssh/id_ed25519');
-      setAgentKeyPath(profileAuth === 'agent' ? editingProfile.keyPath || '' : '');
-      setAgentSocket(editingProfile.agentSocket || '');
-      setUseSudo(Boolean(editingProfile.useSudo));
+      setKeyPath(profileAuth === 'key' && target.keyPath ? target.keyPath : '~/.ssh/id_ed25519');
+      setAgentKeyPath(profileAuth === 'agent' ? target.keyPath || '' : '');
+      setAgentSocket(target.agentSocket || '');
+      setUseSudo(Boolean(target.useSudo));
       setSecretKey('');
       setPassword('');
       setPassphrase('');
       setStoredSecret(false);
       setStoredBastionSecret(false);
       setStoredProxySecret(false);
-      if (editingProfile.type === 's3' || editingProfile.authType !== 'agent') {
-        storageApi.hasSecret(editingProfile.id).then((has) => {
+      if (target.type === 's3' || target.authType !== 'agent') {
+        storageApi.hasSecret(target.id).then((has) => {
           if (!cancelled) setStoredSecret(has);
         });
       }
 
-      if (editingProfile.bastion?.enabled) {
+      if (target.bastion?.enabled) {
         setBastionEnabled(true);
-        if (editingProfile.bastion.profileId) {
+        if (target.bastion.profileId) {
           setBastionMode('profile');
-          setBastionProfileId(editingProfile.bastion.profileId);
+          setBastionProfileId(target.bastion.profileId);
         } else {
           setBastionMode('custom');
-          setBastionHost(editingProfile.bastion.host || '');
-          setBastionPort(editingProfile.bastion.port || 22);
-          setBastionUsername(editingProfile.bastion.username || '');
-          const bastionAuth = editingProfile.bastion.authType || 'key';
+          setBastionHost(target.bastion.host || '');
+          setBastionPort(target.bastion.port || 22);
+          setBastionUsername(target.bastion.username || '');
+          const bastionAuth = target.bastion.authType || 'key';
           setBastionAuthType(bastionAuth);
           setBastionKeyPath(
-            bastionAuth === 'key' && editingProfile.bastion.keyPath ? editingProfile.bastion.keyPath : '~/.ssh/id_ed25519'
+            bastionAuth === 'key' && target.bastion.keyPath ? target.bastion.keyPath : '~/.ssh/id_ed25519'
           );
-          setBastionAgentKeyPath(bastionAuth === 'agent' ? editingProfile.bastion.keyPath || '' : '');
-          setBastionAgentSocket(bastionAuth === 'agent' ? editingProfile.bastion.agentSocket || '' : '');
+          setBastionAgentKeyPath(bastionAuth === 'agent' ? target.bastion.keyPath || '' : '');
+          setBastionAgentSocket(bastionAuth === 'agent' ? target.bastion.agentSocket || '' : '');
         }
         setShowNetworkSettings(true);
         setBastionPassword('');
         setBastionPassphrase('');
-        if (!editingProfile.bastion.profileId && editingProfile.bastion.authType !== 'agent') {
-          storageApi.hasSecret(`${editingProfile.id}:bastion`).then((has) => {
+        if (!target.bastion.profileId && target.bastion.authType !== 'agent') {
+          storageApi.hasSecret(`${target.id}:bastion`).then((has) => {
             if (!cancelled) setStoredBastionSecret(has);
           });
         }
@@ -186,15 +258,15 @@ export const NewConnectionModal: React.FC = () => {
         setBastionPassword('');
       }
 
-      if (editingProfile.proxy?.enabled) {
+      if (target.proxy?.enabled) {
         setProxyEnabled(true);
-        setProxyType(editingProfile.proxy.proxyType || 'socks5');
-        setProxyHost(editingProfile.proxy.host || '');
-        setProxyPort(editingProfile.proxy.port || (editingProfile.proxy.proxyType === 'http' ? 8080 : 1080));
-        setProxyUsername(editingProfile.proxy.username || '');
+        setProxyType(target.proxy.proxyType || 'socks5');
+        setProxyHost(target.proxy.host || '');
+        setProxyPort(target.proxy.port || (target.proxy.proxyType === 'http' ? 8080 : 1080));
+        setProxyUsername(target.proxy.username || '');
         setShowNetworkSettings(true);
         setProxyPassword('');
-        storageApi.hasSecret(`${editingProfile.id}:proxy`).then((has) => {
+        storageApi.hasSecret(`${target.id}:proxy`).then((has) => {
           if (!cancelled) setStoredProxySecret(has);
         });
       } else {
@@ -208,6 +280,7 @@ export const NewConnectionModal: React.FC = () => {
     } else {
       setType('sftp');
       setName('');
+      setFolder(newConnectionFolder || '');
       setEndpoint('');
       setBucket('');
       setAllBuckets(false);
@@ -246,15 +319,12 @@ export const NewConnectionModal: React.FC = () => {
       setStoredBastionSecret(false);
       setStoredProxySecret(false);
       setShowNetworkSettings(false);
-      setTestResult(null);
-      setIsTesting(false);
-      setShowLogs(false);
     }
 
     return () => {
       cancelled = true;
     };
-  }, [editingProfile, isNewConnectionModalOpen]);
+  }, [editingProfile, duplicatingProfile, isNewConnectionModalOpen, newConnectionFolder]);
 
   if (!isNewConnectionModalOpen) return null;
 
@@ -263,6 +333,7 @@ export const NewConnectionModal: React.FC = () => {
     setTestResult(null);
     setShowLogs(false);
     setEditingProfile(null);
+    setDuplicatingProfile(null);
     setNewConnectionModalOpen(false);
   };
 
@@ -337,7 +408,7 @@ export const NewConnectionModal: React.FC = () => {
         setTestResult({
           type: 'error',
           message: 'Veuillez saisir un nom de bucket S3, ou activer « Tous les buckets ».',
-          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Bucket est obligatoire sauf en mode « Tous les buckets ».`],
+          logs: [localLogLine('error', 'validation.bucket_required')],
         });
         return;
       }
@@ -345,15 +416,19 @@ export const NewConnectionModal: React.FC = () => {
         setTestResult({
           type: 'error',
           message: 'Veuillez renseigner votre Access Key ID.',
-          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Access Key est obligatoire.`],
+          logs: [localLogLine('error', 'validation.access_key_required')],
         });
         return;
       }
 
       setIsTesting(true);
       try {
+        const testProfileId =
+          editingProfile?.id ||
+          (duplicatingProfile && !secretKey.trim() && canReuseMainSecret ? duplicatingProfile.id : undefined) ||
+          `test-${Date.now()}`;
         const res = await storageApi.testS3Connection({
-          profile_id: editingProfile?.id || `test-${Date.now()}`,
+          profile_id: testProfileId,
           endpoint: endpoint.trim() || undefined,
           bucket: allBuckets ? '' : bucket.trim(),
           allBuckets,
@@ -374,8 +449,8 @@ export const NewConnectionModal: React.FC = () => {
       } catch (err: any) {
         setTestResult({
           type: 'error',
-          message: err.message || 'Impossible de contacter le service S3.',
-          logs: [`[Erreur inattendue] ${err?.message || err}`],
+          message: errorMessage(err, 'Impossible de contacter le service S3.'),
+          logs: [localLogLine('error', 'unexpected_error', { detail: errorMessage(err) })],
         });
         setShowLogs(true);
       } finally {
@@ -388,7 +463,7 @@ export const NewConnectionModal: React.FC = () => {
       setTestResult({
         type: 'error',
         message: 'Veuillez saisir une adresse d\'hôte valide.',
-        logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte est obligatoire.`],
+        logs: [localLogLine('error', 'validation.host_required')],
       });
       return;
     }
@@ -396,16 +471,21 @@ export const NewConnectionModal: React.FC = () => {
       setTestResult({
         type: 'error',
         message: 'Veuillez renseigner un nom d\'utilisateur SSH.',
-        logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Nom d'utilisateur est obligatoire.`],
+        logs: [localLogLine('error', 'validation.username_required')],
       });
       return;
     }
 
-    if (bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
+    if (!isShared && bastionEnabled && bastionProfileUnavailable) {
+      setTestResult({ type: 'error', message: BASTION_UNAVAILABLE_MESSAGE });
+      return;
+    }
+
+    if (!isShared && bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
       setTestResult({
         type: 'error',
         message: 'Veuillez renseigner l\'hôte du Bastion SSH.',
-        logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte du Bastion est obligatoire lorsque le bastion est activé.`],
+        logs: [localLogLine('error', 'validation.bastion_host_required')],
       });
       return;
     }
@@ -414,7 +494,7 @@ export const NewConnectionModal: React.FC = () => {
       setTestResult({
         type: 'error',
         message: 'Veuillez renseigner l\'hôte du Proxy.',
-        logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte du Proxy est obligatoire lorsque le proxy réseau est activé.`],
+        logs: [localLogLine('error', 'validation.proxy_host_required')],
       });
       return;
     }
@@ -471,7 +551,7 @@ export const NewConnectionModal: React.FC = () => {
           port: resolvePort(port, 22),
           username: username.trim(),
           auth_type: authType,
-          // Empty: the backend falls back to the secret stored for this profile.
+          // Empty: the backend falls back to the secret stored for the compatible source profile.
           password: authType === 'password' ? password.trim() || undefined : undefined,
           key_path: effectiveKeyPath(),
           passphrase: authType === 'key' ? passphrase.trim() || undefined : undefined,
@@ -479,6 +559,13 @@ export const NewConnectionModal: React.FC = () => {
           use_sudo: useSudo,
           bastion: bastionParam,
           proxy: proxyParam,
+          ...(sourceProfile
+            ? {
+                secret_profile_id: canReuseMainSecret ? sourceProfile.id : '',
+                bastion_secret_profile_id: canReuseBastionSecret ? sourceProfile.id : '',
+                proxy_secret_profile_id: canReuseProxySecret ? sourceProfile.id : '',
+              }
+            : {}),
         }),
         timeoutPromise,
       ]);
@@ -496,8 +583,8 @@ export const NewConnectionModal: React.FC = () => {
     } catch (err: any) {
       setTestResult({
         type: 'error',
-        message: err.message || 'Impossible d\'établir la connexion au serveur distant.',
-        logs: [`[Erreur inattendue] ${err?.message || err}`],
+        message: errorMessage(err, 'Impossible d\'établir la connexion au serveur distant.'),
+        logs: [localLogLine('error', 'unexpected_error', { detail: errorMessage(err) })],
       });
       setShowLogs(true);
     } finally {
@@ -507,7 +594,7 @@ export const NewConnectionModal: React.FC = () => {
 
   const handleCopyLogs = () => {
     if (!testResult?.logs) return;
-    navigator.clipboard.writeText(testResult.logs.join('\n'));
+    navigator.clipboard.writeText(testResult.logs.map(formatLogLine).join('\n'));
     setCopiedLogs(true);
     setTimeout(() => setCopiedLogs(false), 2000);
   };
@@ -515,6 +602,13 @@ export const NewConnectionModal: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+
+    const folderError = validateFolderName(folder);
+    if (folderError) {
+      setTestResult({ type: 'error', message: i18n.t(folderError.key, folderError.params) });
+      return;
+    }
+    const resolvedFolder = resolveFolderName(folder, existingFolders);
 
     if (type === 's3' && !allBuckets && !bucket.trim()) {
       setTestResult({
@@ -525,12 +619,17 @@ export const NewConnectionModal: React.FC = () => {
     }
 
     if (type === 'sftp') {
-      if (bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
+      if (!isShared && bastionEnabled && bastionProfileUnavailable) {
+        setShowNetworkSettings(true);
+        setTestResult({ type: 'error', message: BASTION_UNAVAILABLE_MESSAGE });
+        return;
+      }
+      if (!isShared && bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
         setShowNetworkSettings(true);
         setTestResult({
           type: 'error',
           message: 'Veuillez renseigner l\'hôte du Bastion SSH.',
-          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte du Bastion est obligatoire lorsque le bastion est activé.`],
+          logs: [localLogLine('error', 'validation.bastion_host_required')],
         });
         return;
       }
@@ -539,7 +638,7 @@ export const NewConnectionModal: React.FC = () => {
         setTestResult({
           type: 'error',
           message: 'Veuillez renseigner l\'hôte du Proxy.',
-          logs: [`[${new Date().toLocaleTimeString()}] ❌ Erreur de validation : Le champ Hôte du Proxy est obligatoire lorsque le proxy réseau est activé.`],
+          logs: [localLogLine('error', 'validation.proxy_host_required')],
         });
         return;
       }
@@ -584,9 +683,7 @@ export const NewConnectionModal: React.FC = () => {
           // Empty field with the same auth type: keep the secret already in the keyring.
           if (
             bastionSecretToSave === '' &&
-            storedBastionSecret &&
-            bastionAuthType !== 'agent' &&
-            bastionAuthType === (editingProfile?.bastion?.authType || 'key')
+            canReuseBastionSecret
           ) {
             bastionSecretToSave = undefined;
           }
@@ -608,16 +705,21 @@ export const NewConnectionModal: React.FC = () => {
           username: proxyUsername.trim() || undefined,
         };
         proxySecretToSave = proxyPassword.trim();
-        if (proxySecretToSave === '' && storedProxySecret) proxySecretToSave = undefined;
+        if (proxySecretToSave === '' && canReuseProxySecret) proxySecretToSave = undefined;
       } else {
         proxySecretToSave = '';
       }
     }
 
     if (editingProfile) {
+      // The sidebar may have moved the profile while the form was open: keep that move unless
+      // the folder field itself was edited.
+      const folderUntouched = folder.trim() === (editingProfile.folder ?? '').trim();
+      const liveFolder = profiles.find((p) => p.id === editingProfile.id)?.folder;
       const updatedProfile: ConnectionProfile = {
         ...editingProfile,
         name: name.trim(),
+        folder: folderUntouched ? liveFolder : resolvedFolder,
         type,
         ...(type === 's3'
           ? {
@@ -660,16 +762,17 @@ export const NewConnectionModal: React.FC = () => {
       } catch (err: any) {
         setTestResult({
           type: 'error',
-          message: `Échec de l'enregistrement : ${err?.message || err}`,
+          message: `Échec de l'enregistrement : ${errorMessage(err)}`,
         });
       }
     } else {
       const newProfile: ConnectionProfile = {
         id: `prof-${Date.now()}`,
         name: name.trim(),
+        ...(resolvedFolder ? { folder: resolvedFolder } : {}),
         type,
         status: 'idle',
-        isFavorite: true,
+        isFavorite: duplicatingProfile ? duplicatingProfile.isFavorite : true,
         ...(type === 's3'
           ? {
             endpoint: endpoint.trim() || undefined,
@@ -690,13 +793,29 @@ export const NewConnectionModal: React.FC = () => {
             proxy: proxyConfig,
           }),
       };
+      const copySecretsFrom = duplicatingProfile
+        ? {
+            main: !secret && canReuseMainSecret ? duplicatingProfile.id : undefined,
+            bastion:
+              bastionEnabled &&
+              effectiveBastionMode === 'custom' &&
+              bastionSecretToSave === undefined &&
+              canReuseBastionSecret
+                ? `${duplicatingProfile.id}:bastion`
+                : undefined,
+            proxy:
+              proxyEnabled && proxyHost.trim() && proxySecretToSave === undefined && canReuseProxySecret
+                ? `${duplicatingProfile.id}:proxy`
+                : undefined,
+          }
+        : undefined;
       try {
-        await addProfile(newProfile, secret || undefined, bastionSecretToSave, proxySecretToSave);
+        await addProfile(newProfile, secret || undefined, bastionSecretToSave, proxySecretToSave, copySecretsFrom);
         handleClose();
       } catch (err: any) {
         setTestResult({
           type: 'error',
-          message: `Échec de l'enregistrement : ${err?.message || err}`,
+          message: `Échec de l'enregistrement : ${errorMessage(err)}`,
         });
       }
     }
@@ -708,7 +827,13 @@ export const NewConnectionModal: React.FC = () => {
         {/* Header */}
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <h2 className="text-sm font-semibold text-fg">
-            {editingProfile ? 'Modifier la connexion' : 'Nouvelle connexion'}
+            {isShared
+              ? 'Personnaliser la connexion partagée'
+              : editingProfile
+                ? 'Modifier la connexion'
+                : duplicatingProfile
+                  ? 'Dupliquer la connexion'
+                  : 'Nouvelle connexion'}
           </h2>
           <button
             onClick={handleClose}
@@ -720,7 +845,29 @@ export const NewConnectionModal: React.FC = () => {
 
         {/* Form Body with scroll if needed */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
+          {isShared && (
+            <div className="flex items-start gap-2 p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-[11px] text-indigo-800 dark:text-indigo-200">
+              <GitBranch className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+              <p className="leading-relaxed">
+                Profil défini dans <span className="font-mono break-all">{editingProfile?.sharedSource}</span>. Seuls le nom,
+                l'utilisateur, l'authentification (clé, agent), sudo et les identifiants sont personnalisables ; ils sont
+                enregistrés localement sans modifier le fichier partagé.
+              </p>
+            </div>
+          )}
+
+          {isDuplicateFromShared && duplicatingProfile && (
+            <div className="flex items-start gap-2 p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-[11px] text-indigo-800 dark:text-indigo-200">
+              <GitBranch className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+              <p className="leading-relaxed">
+                Copie locale basée sur le profil partagé <span className="font-semibold">{duplicatingProfile.name}</span>.
+                Tous les champs sont modifiables et enregistrés localement sans affecter la source partagée.
+              </p>
+            </div>
+          )}
+
           {/* Protocol Switcher */}
+          <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
           <div className="grid grid-cols-2 gap-2 p-1 bg-surface-muted rounded-lg border border-border-subtle">
             <button
               type="button"
@@ -752,6 +899,8 @@ export const NewConnectionModal: React.FC = () => {
             </button>
           </div>
 
+          </fieldset>
+
           {/* Profile Name */}
           <div>
             <label className="block text-xs font-medium text-fg-secondary mb-1.5">
@@ -770,8 +919,34 @@ export const NewConnectionModal: React.FC = () => {
             />
           </div>
 
+          {/* Sidebar folder */}
+          <div>
+            <label htmlFor="connection-folder" className="block text-xs font-medium text-fg-secondary mb-1.5">
+              Dossier <span className="text-fg-subtle font-normal">(optionnel)</span>
+            </label>
+            <input
+              id="connection-folder"
+              type="text"
+              list="connection-folder-options"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={MAX_FOLDER_NAME_LENGTH}
+              value={folder}
+              onChange={(e) => setFolder(e.target.value)}
+              placeholder={existingFolders.length ? `ex: ${existingFolders[0]}` : 'ex: Clients, Production...'}
+              className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50"
+            />
+            <datalist id="connection-folder-options">
+              {existingFolders.map((f) => (
+                <option key={f} value={f} />
+              ))}
+            </datalist>
+          </div>
+
           {type === 's3' ? (
             <>
+              <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
               <div>
                 <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                   Endpoint URL (Optionnel pour AWS standard)
@@ -856,6 +1031,7 @@ export const NewConnectionModal: React.FC = () => {
                   />
                 </div>
               </div>
+              </fieldset>
 
               <div>
                 <label className="block text-xs font-medium text-fg-secondary mb-1.5">
@@ -889,7 +1065,7 @@ export const NewConnectionModal: React.FC = () => {
                   spellCheck={false}
                   value={secretKey}
                   onChange={(e) => setSecretKey(e.target.value)}
-                  placeholder={storedSecret ? STORED_SECRET_PLACEHOLDER : '••••••••••••••••••••••••••••••'}
+                  placeholder={canReuseMainSecret ? STORED_SECRET_PLACEHOLDER : '••••••••••••••••••••••••••••••'}
                   className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
                 />
               </div>
@@ -897,7 +1073,7 @@ export const NewConnectionModal: React.FC = () => {
           ) : (
             <>
               {/* Host & Port */}
-              <div className="grid grid-cols-4 gap-3">
+              <fieldset disabled={isShared} className="grid grid-cols-4 gap-3 min-w-0 disabled:opacity-60">
                 <div className="col-span-3">
                   <label className="block text-xs font-medium text-fg-secondary mb-1.5">
                     Hôte ou adresse IP
@@ -939,7 +1115,7 @@ export const NewConnectionModal: React.FC = () => {
                     className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                   />
                 </div>
-              </div>
+              </fieldset>
 
               {/* Username */}
               <div>
@@ -1159,7 +1335,7 @@ export const NewConnectionModal: React.FC = () => {
                         setPassphrase(e.target.value);
                         setTestResult(null);
                       }}
-                      placeholder={storedSecret ? STORED_SECRET_PLACEHOLDER : "Laisser vide si la clé n'a pas de passphrase"}
+                      placeholder={canReuseMainSecret ? STORED_SECRET_PLACEHOLDER : "Laisser vide si la clé n'a pas de passphrase"}
                       className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                     />
                   </div>
@@ -1178,7 +1354,7 @@ export const NewConnectionModal: React.FC = () => {
                   <div className="relative flex items-center">
                     <input
                       type={showPassword ? 'text' : 'password'}
-                      required={!storedSecret}
+                      required={!canReuseMainSecret}
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
@@ -1187,7 +1363,7 @@ export const NewConnectionModal: React.FC = () => {
                         setPassword(e.target.value);
                         setTestResult(null);
                       }}
-                      placeholder={storedSecret ? STORED_SECRET_PLACEHOLDER : '••••••••••••••••••••••••••••••'}
+                      placeholder={canReuseMainSecret ? STORED_SECRET_PLACEHOLDER : '••••••••••••••••••••••••••••••'}
                       className="w-full bg-surface-muted border border-border-light rounded-md pl-3 pr-9 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                     />
                     <button
@@ -1246,6 +1422,7 @@ export const NewConnectionModal: React.FC = () => {
                 </button>
 
                 {showNetworkSettings && (
+                  <fieldset disabled={isShared} className="min-w-0 disabled:opacity-60">
                   <div className="space-y-4 p-3 bg-surface-muted/40 rounded-lg border border-border-subtle text-xs animate-in fade-in duration-150">
                     {/* --- Bastion Section --- */}
                     <div className="space-y-3">
@@ -1318,6 +1495,11 @@ export const NewConnectionModal: React.FC = () => {
                                 }}
                                 className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1.5 text-xs text-fg focus:outline-none focus:border-sky-500/50"
                               >
+                                {bastionProfileUnavailable && (
+                                  <option value={bastionProfileId} disabled>
+                                    Bastion indisponible : choisissez-en un autre
+                                  </option>
+                                )}
                                 {otherSftpProfiles.map((p) => (
                                   <option key={p.id} value={p.id}>
                                     {p.name} ({p.username}@{p.host}:{p.port || 22})
@@ -1443,21 +1625,21 @@ export const NewConnectionModal: React.FC = () => {
                                         Parcourir...
                                       </button>
                                     </div>
-                                    <input
+                                    {!isShared && <input
                                       type="password"
                                       value={bastionPassphrase}
                                       onChange={(e) => setBastionPassphrase(e.target.value)}
-                                      placeholder={storedBastionSecret ? STORED_SECRET_PLACEHOLDER : 'Passphrase Bastion (si chiffrée)'}
+                                      placeholder={canReuseBastionSecret ? STORED_SECRET_PLACEHOLDER : 'Passphrase Bastion (si chiffrée)'}
                                       className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
-                                    />
+                                    />}
                                   </div>
-                                ) : (
+                                ) : isShared ? null : (
                                   <div className="relative flex items-center">
                                     <input
                                       type={showBastionPassword ? 'text' : 'password'}
                                       value={bastionPassword}
                                       onChange={(e) => setBastionPassword(e.target.value)}
-                                      placeholder={storedBastionSecret ? STORED_SECRET_PLACEHOLDER : 'Mot de passe Bastion'}
+                                      placeholder={canReuseBastionSecret ? STORED_SECRET_PLACEHOLDER : 'Mot de passe Bastion'}
                                       className="w-full bg-surface-muted border border-border-light rounded-md pl-2.5 pr-8 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                     />
                                     <button
@@ -1586,7 +1768,7 @@ export const NewConnectionModal: React.FC = () => {
                                 className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
                               />
                             </div>
-                            <div>
+                            {!isShared && <div>
                               <label className="block text-[11px] font-medium text-fg-muted mb-1">
                                 Mot de passe (optionnel)
                               </label>
@@ -1598,7 +1780,7 @@ export const NewConnectionModal: React.FC = () => {
                                     setProxyPassword(e.target.value);
                                     setTestResult(null);
                                   }}
-                                  placeholder={storedProxySecret ? STORED_SECRET_PLACEHOLDER : '••••••••'}
+                                  placeholder={canReuseProxySecret ? STORED_SECRET_PLACEHOLDER : '••••••••'}
                                   className="w-full bg-surface-muted border border-border-light rounded-md pl-2.5 pr-8 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
                                 />
                                 <button
@@ -1609,11 +1791,53 @@ export const NewConnectionModal: React.FC = () => {
                                   {showProxyPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                 </button>
                               </div>
-                            </div>
+                            </div>}
                           </div>
                         </div>
                       )}
                     </div>
+                  </div>
+                  </fieldset>
+                )}
+
+                {/* Shared profile: network settings are locked, but their secrets are personal
+                    and stored in the local keyring, so they stay editable here. */}
+                {isShared && ((bastionEnabled && effectiveBastionMode === 'custom' && bastionAuthType !== 'agent') ||
+                  (proxyEnabled && proxyUsername.trim() !== '')) && (
+                  <div className="space-y-2 p-3 bg-surface-muted/40 rounded-lg border border-border-subtle text-xs">
+                    <div className="text-[11px] font-medium text-fg-secondary flex items-center gap-1.5">
+                      <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      Secrets réseau (trousseau local)
+                    </div>
+                    {bastionEnabled && effectiveBastionMode === 'custom' && bastionAuthType !== 'agent' && (
+                      <input
+                        type="password"
+                        aria-label={bastionAuthType === 'key' ? 'Passphrase Bastion' : 'Mot de passe Bastion'}
+                        value={bastionAuthType === 'key' ? bastionPassphrase : bastionPassword}
+                        onChange={(e) =>
+                          bastionAuthType === 'key' ? setBastionPassphrase(e.target.value) : setBastionPassword(e.target.value)
+                        }
+                        placeholder={
+                          canReuseBastionSecret
+                            ? STORED_SECRET_PLACEHOLDER
+                            : bastionAuthType === 'key' ? 'Passphrase Bastion (si chiffrée)' : 'Mot de passe Bastion'
+                        }
+                        className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
+                      />
+                    )}
+                    {proxyEnabled && proxyUsername.trim() !== '' && (
+                      <input
+                        type="password"
+                        aria-label="Mot de passe du proxy"
+                        value={proxyPassword}
+                        onChange={(e) => {
+                          setProxyPassword(e.target.value);
+                          setTestResult(null);
+                        }}
+                        placeholder={canReuseProxySecret ? STORED_SECRET_PLACEHOLDER : 'Mot de passe du proxy'}
+                        className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
+                      />
+                    )}
                   </div>
                 )}
               </div>
@@ -1680,27 +1904,14 @@ export const NewConnectionModal: React.FC = () => {
                   </div>
 
                   <div className="max-h-44 overflow-y-auto space-y-1 font-mono text-[11px] text-fg-secondary select-text leading-relaxed">
-                    {testResult.logs.map((line, idx) => {
-                      const isErr = line.includes('❌') || line.includes('Échec') || line.includes('Erreur');
-                      const isOk = line.includes('✅') || line.includes('acceptée') || line.includes('succès');
-                      const isTip = line.includes('ℹ️');
-
-                      return (
-                        <div
-                          key={idx}
-                          className={`truncate ${isErr
-                              ? 'text-red-600 dark:text-red-400 font-medium'
-                              : isOk
-                                ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                                : isTip
-                                  ? 'text-amber-700 dark:text-amber-300/90'
-                                  : 'text-fg-muted'
-                            }`}
-                        >
-                          {line}
-                        </div>
-                      );
-                    })}
+                    {testResult.logs.map((line, idx) => (
+                      <div
+                        key={idx}
+                        className={`truncate ${LOG_LEVEL_CLASSES[line.level]}`}
+                      >
+                        {formatLogLine(line)}
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}

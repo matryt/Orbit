@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { savedProfileDefinition, useOrbitStore } from '../../store/useOrbitStore';
 import { X, Copy, Check, Download, Shield } from 'lucide-react';
 import { sanitizeProfileForExport } from '../../lib/profileExport';
 
@@ -9,7 +9,8 @@ export const ExportProfilesModal: React.FC = () => {
 
   if (!isExportModalOpen) return null;
 
-  const sanitizedProfiles = profiles.map(sanitizeProfileForExport);
+  // Orphan entries carry no usable configuration and are left out.
+  const sanitizedProfiles = profiles.filter((p) => !p.orphan).map((p) => sanitizeProfileForExport(savedProfileDefinition(p)));
 
   const jsonString = JSON.stringify(sanitizedProfiles, null, 2);
 

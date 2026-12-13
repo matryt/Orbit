@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod config_service;
+pub mod connection_log;
 pub mod error;
 pub mod keyring_service;
 pub mod local_edit;
@@ -11,6 +12,7 @@ pub mod provider;
 pub mod s3;
 pub mod session;
 pub mod sftp;
+pub mod shared_config;
 pub mod terminal;
 pub mod transfer;
 pub mod updater;
@@ -20,7 +22,6 @@ use std::sync::Arc;
 
 use session::SessionManager;
 use sftp::host_key::HostKeyPromptManager;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -90,11 +91,16 @@ pub fn run() {
             commands::transfer_cancel,
             commands::save_secret,
             commands::has_secret,
+            commands::copy_secret,
             commands::delete_secret,
             commands::load_profiles,
             commands::save_profile,
+            commands::set_profiles_folder,
             commands::import_profiles,
             commands::read_ssh_config,
+            commands::get_shared_sources,
+            commands::set_shared_sources,
+            commands::reset_profile_override,
             commands::delete_profile,
             commands::local_list_dir,
             commands::local_read_preview,
@@ -114,12 +120,15 @@ pub fn run() {
             commands::local_edit_list,
             commands::local_edit_resolve,
             commands::local_edit_close,
+            commands::transfer_discard,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 local_edit::purge_root(app);
+                app.state::<transfer::TransferManager>()
+                    .purge_local_partials_blocking();
             }
         });
 }

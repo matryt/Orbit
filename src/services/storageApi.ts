@@ -1,5 +1,9 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
-import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
+import i18n from '../i18n';
+import { errorMessage } from '../i18n/errors';
+import { rawErrorMessage } from '../lib/backendError';
+import { localLogLine } from '../lib/connectionLog';
+import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
 
@@ -17,6 +21,17 @@ export interface SftpConnectParams {
   sudo_password?: string;
   bastion?: BastionConfig;
   proxy?: ProxyConfig;
+  secret_profile_id?: string;
+  bastion_secret_profile_id?: string;
+  proxy_secret_profile_id?: string;
+}
+
+/** Folder state of a profile after `setProfilesFolder`. */
+export interface FolderUpdate {
+  id: string;
+  folder: string | null;
+  /** Shared profiles only: overridden fields once the folder override is updated. */
+  overriddenFields: string[] | null;
 }
 
 export interface SystemIdentities {
@@ -36,33 +51,24 @@ export const isTauri = () => {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 };
 
-export { isPermissionDeniedError } from '../lib/permissionError';
+export { isCancelledError, isPermissionDeniedError } from '../lib/backendError';
 
-export function isCancelledError(err: any): boolean {
-  if (err?.type === 'Cancelled') return true;
-  const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
-  return msg.includes('Connexion annulée') || msg.includes('Cancelled');
+/** Replaces the raw message of a connection test with its translation. */
+function withTranslatedMessage(
+  res: ConnectionTestResult,
+  successKey: 'connection:test.sftp_success' | 'connection:test.s3_success'
+): ConnectionTestResult {
+  if (res.success) return { ...res, message: i18n.t(successKey) };
+  return res.error ? { ...res, message: errorMessage(res.error, res.message) } : res;
 }
 
-export function formatConnectionError(err: any): string {
-  const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
-
-  if (msg.includes('Failed to connect to host') || msg.includes('Connection refused') || msg.includes('timed out')) {
-    return 'Hôte injoignable : Vérifiez l\'adresse IP/domaine, le port et l\'état du serveur SSH.';
-  }
-  if (msg.includes('Could not load SSH key')) {
-    return 'Clé SSH introuvable ou illisible : Vérifiez le chemin du fichier et les permissions.';
-  }
-  if (msg.includes('SSH key authentication rejected') || msg.includes('Invalid username or password') || msg.includes('auth failed')) {
-    return 'Authentification refusée : Nom d\'utilisateur, clé SSH ou mot de passe incorrect.';
-  }
-  if (msg.includes('No password or valid SSH key provided')) {
-    return 'Authentification manquante : Veuillez indiquer un mot de passe ou sélectionner une clé SSH valide.';
-  }
-  if (msg.includes('Keyring error')) {
-    return 'Erreur de trousseau OS : Impossible d\'accéder au trousseau de clés du système.';
-  }
-  return msg;
+/** Connection test result for a command that failed before producing one. */
+function failedTest(err: unknown): ConnectionTestResult {
+  return {
+    success: false,
+    message: errorMessage(err),
+    logs: [localLogLine('error', 'unexpected_error', { detail: rawErrorMessage(err) })],
+  };
 }
 
 export const storageApi = {
@@ -73,36 +79,29 @@ export const storageApi = {
         return {
           success: false,
           message: 'Veuillez renseigner une adresse d\'hôte valide.',
-          logs: [
-            `[${new Date().toLocaleTimeString()}] Validation des paramètres...`,
-            `[${new Date().toLocaleTimeString()}] ❌ Erreur : Hôte manquant`,
-          ],
+          logs: [localLogLine('error', 'validation.host_required')],
         };
       }
+      const addr = `${params.host}:${params.port}`;
       return {
         success: true,
-        message: 'Test réussi (mode simulé) : Serveur accessible et authentification validée.',
+        message: i18n.t('connection:test.sftp_success'),
         logs: [
-          `[${new Date().toLocaleTimeString()}] Démarrage de la séquence de test...`,
-          `[${new Date().toLocaleTimeString()}] Connexion socket TCP vers ${params.host}:${params.port}...`,
-          `[${new Date().toLocaleTimeString()}] Socket connecté. Négociation SSH KEX réussie.`,
-          `[${new Date().toLocaleTimeString()}] Authentification utilisateur '${params.username}' validée.`,
-          `[${new Date().toLocaleTimeString()}] ✅ Sous-système SFTP ouvert avec succès.`,
+          localLogLine('info', 'sftp.start'),
+          localLogLine('ok', 'tcp.connected', { addr }),
+          localLogLine('ok', 'ssh.established', { addr }),
+          localLogLine('ok', 'password.accepted'),
+          localLogLine('ok', 'sftp.ready'),
         ],
       };
     }
     try {
-      const res = await invoke<ConnectionTestResult>('test_sftp_connection', { config: params });
-      return {
-        ...res,
-        message: res.success ? res.message : formatConnectionError(res.message),
-      };
-    } catch (err: any) {
-      return {
-        success: false,
-        message: formatConnectionError(err),
-        logs: [`[Erreur Système] ${err?.message || err}`],
-      };
+      return withTranslatedMessage(
+        await invoke<ConnectionTestResult>('test_sftp_connection', { config: params }),
+        'connection:test.sftp_success'
+      );
+    } catch (err: unknown) {
+      return failedTest(err);
     }
   },
 
@@ -115,39 +114,32 @@ export const storageApi = {
         sudo_capability: 'passwordless',
       };
     }
-    try {
-      return await invoke<SftpSessionInfo>('connect_sftp', { config: params });
-    } catch (err: any) {
-      if (isCancelledError(err)) {
-        const error = new Error('Connexion annulée : le profil a été déconnecté.');
-        (error as any).type = 'Cancelled';
-        throw error;
-      }
-      throw new Error(formatConnectionError(err));
-    }
+    // Errors keep their structure (type / code) for isCancelledError and errorMessage.
+    return await invoke<SftpSessionInfo>('connect_sftp', { config: params });
   },
 
   async testS3Connection(params: S3ConnectParams): Promise<ConnectionTestResult> {
     if (!isTauri()) {
       return {
         success: true,
-        message: 'Connexion S3 établie avec succès ! Accès au bucket validé.',
+        message: i18n.t('connection:test.s3_success'),
         logs: [
-          `[${new Date().toLocaleTimeString()}] Résolution du bucket '${params.bucket}'`,
-          `[${new Date().toLocaleTimeString()}] Endpoint : ${params.endpoint || 'AWS S3 Standard'}`,
-          `[${new Date().toLocaleTimeString()}] Région : ${params.region || 'auto'}`,
-          `[${new Date().toLocaleTimeString()}] ✅ Accès au bucket validé avec succès.`,
+          localLogLine('info', 's3.target_bucket', { bucket: params.bucket }),
+          params.endpoint
+            ? localLogLine('info', 's3.custom_endpoint', { endpoint: params.endpoint })
+            : localLogLine('info', 's3.default_endpoint'),
+          localLogLine('info', 's3.region', { region: params.region || 'auto' }),
+          localLogLine('ok', 's3.bucket_ok', { bucket: params.bucket }),
         ],
       };
     }
     try {
-      return await invoke<ConnectionTestResult>('test_s3_connection', { config: params });
-    } catch (err: any) {
-      return {
-        success: false,
-        message: err?.message || String(err),
-        logs: [`[Erreur Système] ${err?.message || err}`],
-      };
+      return withTranslatedMessage(
+        await invoke<ConnectionTestResult>('test_s3_connection', { config: params }),
+        'connection:test.s3_success'
+      );
+    } catch (err: unknown) {
+      return failedTest(err);
     }
   },
 
@@ -167,16 +159,8 @@ export const storageApi = {
         sudo_capability: 'none',
       };
     }
-    try {
-      return await invoke<SftpSessionInfo>('connect_s3', { config: params });
-    } catch (err: any) {
-      if (isCancelledError(err)) {
-        const error = new Error('Connexion annulée : le profil a été déconnecté.');
-        (error as any).type = 'Cancelled';
-        throw error;
-      }
-      throw new Error(err?.message || String(err));
-    }
+    // Errors keep their structure (type / code) for isCancelledError and errorMessage.
+    return await invoke<SftpSessionInfo>('connect_s3', { config: params });
   },
 
   async getSessionInfo(profileId?: string): Promise<SftpSessionInfo | null> {
@@ -408,6 +392,12 @@ export const storageApi = {
     await invoke('transfer_cancel', { transferId });
   },
 
+  /** Drops what a failed transfer kept to be resumed (partial file, remote temporary file). */
+  async discardTransfer(transferId: string): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('transfer_discard', { transferId });
+  },
+
   async walkRemote(profileId: string | undefined, path: string): Promise<WalkEntry[]> {
     if (!isTauri()) return [];
     return await invoke<WalkEntry[]>('storage_walk', { profileId: profileId || null, path });
@@ -568,6 +558,12 @@ export const storageApi = {
     return await invoke<boolean>('has_secret', { profileId });
   },
 
+  /** Copies a stored secret inside the OS keyring without exposing it to the webview. */
+  async copySecret(fromProfileId: string, toProfileId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    return await invoke<boolean>('copy_secret', { fromProfileId, toProfileId });
+  },
+
   async deleteSecret(profileId: string): Promise<void> {
     if (!isTauri()) return;
     await invoke('delete_secret', { profileId });
@@ -597,6 +593,20 @@ export const storageApi = {
     await invoke('save_profile', { profile });
   },
 
+  /** Moves profiles to `folder` atomically, changing only their folder. Unknown ids are skipped. */
+  async setProfilesFolder(ids: string[], folder: string | undefined): Promise<FolderUpdate[]> {
+    if (!isTauri()) {
+      const stored = localStorage.getItem('orbit_connections');
+      const list: ConnectionProfile[] = stored ? JSON.parse(stored) : [];
+      const wanted = new Set(ids);
+      const moved = list.filter((p) => wanted.has(p.id));
+      for (const p of moved) p.folder = folder;
+      localStorage.setItem('orbit_connections', JSON.stringify(list));
+      return moved.map((p) => ({ id: p.id, folder: folder ?? null, overriddenFields: null }));
+    }
+    return await invoke<FolderUpdate[]>('set_profiles_folder', { ids, folder: folder ?? null });
+  },
+
   async importProfiles(profiles: ConnectionProfile[]): Promise<number> {
     if (!isTauri()) {
       const stored = localStorage.getItem('orbit_connections');
@@ -610,6 +620,21 @@ export const storageApi = {
       return profiles.length;
     }
     return await invoke<number>('import_profiles', { profiles });
+  },
+
+  async getSharedSources(): Promise<SharedSourcesStatus> {
+    if (!isTauri()) return { sources: [], warnings: [] };
+    return await invoke<SharedSourcesStatus>('get_shared_sources');
+  },
+
+  async setSharedSources(sources: string[]): Promise<SharedSourcesStatus> {
+    if (!isTauri()) return { sources: [], warnings: [] };
+    return await invoke<SharedSourcesStatus>('set_shared_sources', { sources });
+  },
+
+  async resetProfileOverride(profileId: string): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('reset_profile_override', { profileId });
   },
 
   async readSshConfig(path?: string): Promise<SshConfigImportResult> {

@@ -433,6 +433,10 @@ pub fn parse_ssh_config(
             use_sudo: false,
             bastion: None,
             proxy: None,
+            folder: None,
+            shared_source: None,
+            overridden_fields: Vec::new(),
+            orphan: false,
         };
 
         let idx = intermediate_profiles.len();
@@ -563,18 +567,24 @@ pub fn load_and_parse_ssh_config(
     };
 
     if !resolved_path.exists() {
-        return Err(AppError::Config(format!(
-            "Le fichier de configuration SSH est introuvable : {}",
-            resolved_path.display()
-        )));
+        return Err(AppError::Config(
+            format!(
+                "Le fichier de configuration SSH est introuvable : {}",
+                resolved_path.display()
+            )
+            .into(),
+        ));
     }
 
     let content = std::fs::read_to_string(&resolved_path).map_err(|e| {
-        AppError::Io(format!(
-            "Erreur lors de la lecture de '{}' : {}",
-            resolved_path.display(),
-            e
-        ))
+        AppError::Io(
+            format!(
+                "Erreur lors de la lecture de '{}' : {}",
+                resolved_path.display(),
+                e
+            )
+            .into(),
+        )
     })?;
 
     Ok(parse_ssh_config(

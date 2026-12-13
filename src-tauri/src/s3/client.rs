@@ -6,17 +6,20 @@ use async_trait::async_trait;
 use aws_config::Region;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::Credentials;
+use aws_sdk_s3::error::ProvideErrorMetadata;
 use aws_sdk_s3::presigning::PresigningConfig;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 
-use crate::error::AppError;
+use crate::connection_log::{LogLine, Logs};
+use crate::error::{AppError, coded};
 use crate::models::{DirSize, FileEntry, RemoteFingerprint, S3ConnectConfig};
 use crate::provider::StorageProvider;
 use crate::transfer::{
-    TransferHandle, create_partial_download_file, finalize_partial_download, partial_download_path,
+    LocalFileStamp, ResumePoint, TransferHandle, create_partial_download_file,
+    finalize_partial_download, partial_download_path, reopen_partial_download_file,
 };
 use crate::walk::{
     MAX_WALK_ENTRIES, WalkEntry, is_safe_relative_path, is_same_or_inside, too_many_entries,
@@ -67,21 +70,39 @@ pub fn is_metadata_host(host: &str) -> bool {
 
 /// Checks a custom S3 endpoint (already prefixed with a scheme) before any signed request.
 pub fn validate_s3_endpoint(endpoint_url: &str) -> Result<(), AppError> {
-    let url = reqwest::Url::parse(endpoint_url)
-        .map_err(|e| AppError::Config(format!("Endpoint S3 invalide ({endpoint_url}) : {e}")))?;
+    let url = reqwest::Url::parse(endpoint_url).map_err(|e| {
+        AppError::Config(
+            coded(
+                "s3.endpoint_invalid",
+                format!("Endpoint S3 invalide ({endpoint_url}) : {e}"),
+            )
+            .with("endpoint", endpoint_url)
+            .with("detail", e),
+        )
+    })?;
     if url.scheme() != "http" && url.scheme() != "https" {
-        return Err(AppError::Config(
-            "Le protocole de l'endpoint S3 doit être http ou https.".into(),
-        ));
+        return Err(AppError::Config(coded(
+            "s3.endpoint_scheme",
+            "Le protocole de l'endpoint S3 doit être http ou https.",
+        )));
     }
     // The URL parser normalises numeric hosts (`http://2852039166/` -> `169.254.169.254`).
-    let host = url
-        .host_str()
-        .ok_or_else(|| AppError::Config("L'endpoint S3 n'a pas d'hôte.".into()))?;
+    let host = url.host_str().ok_or_else(|| {
+        AppError::Config(coded(
+            "s3.endpoint_no_host",
+            "L'endpoint S3 n'a pas d'hôte.",
+        ))
+    })?;
     if is_metadata_host(host) {
-        return Err(AppError::Config(format!(
-            "L'endpoint S3 cible un service de métadonnées d'instance ({host}) : refusé (SSRF)."
-        )));
+        return Err(AppError::Config(
+            coded(
+                "s3.endpoint_metadata_host",
+                format!(
+                    "L'endpoint S3 cible un service de métadonnées d'instance ({host}) : refusé (SSRF)."
+                ),
+            )
+            .with("host", host),
+        ));
     }
     Ok(())
 }
@@ -187,9 +208,10 @@ impl S3Provider {
         } else {
             let bucket = config.bucket.trim().to_string();
             if bucket.is_empty() {
-                return Err(AppError::Config(
-                    "Indiquez un bucket, ou activez l'option « Tous les buckets »".into(),
-                ));
+                return Err(AppError::Config(coded(
+                    "s3.bucket_required",
+                    "Indiquez un bucket, ou activez l'option « Tous les buckets »",
+                )));
             }
             Some(bucket)
         };
@@ -234,107 +256,90 @@ impl S3Provider {
             .max_keys(1)
             .send()
             .await
-            .map_err(|e| AppError::S3(format!("Échec d'accès au bucket '{}' : {}", bucket, e)))?;
+            .map_err(|e| {
+                let detail = sdk_error_text(&e);
+                AppError::S3(
+                    coded(
+                        "s3.bucket_access_failed",
+                        format!("Échec d'accès au bucket '{bucket}' : {detail}"),
+                    )
+                    .with("bucket", bucket)
+                    .with("detail", detail),
+                )
+            })?;
         Ok(())
     }
 
     pub async fn test_connection(
         config: S3ConnectConfig,
-    ) -> Result<(Self, Vec<String>), (AppError, Vec<String>)> {
-        let mut logs = Vec::new();
-        let now_fmt = || chrono::Utc::now().format("%H:%M:%S%.3f").to_string();
+    ) -> Result<(Self, Logs), (AppError, Logs)> {
+        let mut logs = Logs::new();
 
-        logs.push(format!("[{}] 🚀 Initialisation du client S3...", now_fmt()));
+        logs.push(LogLine::info("s3.init"));
         if config.all_buckets {
-            logs.push(format!(
-                "[{}] Mode : tous les buckets accessibles",
-                now_fmt()
-            ));
+            logs.push(LogLine::info("s3.all_buckets_mode"));
         } else {
-            logs.push(format!(
-                "[{}] Bucket cible : '{}'",
-                now_fmt(),
-                config.bucket
-            ));
+            logs.push(LogLine::info("s3.target_bucket").with("bucket", &config.bucket));
         }
-        logs.push(format!(
-            "[{}] Région configurée : '{}'",
-            now_fmt(),
-            config.region.as_deref().unwrap_or("auto")
-        ));
+        logs.push(
+            LogLine::info("s3.region").with("region", config.region.as_deref().unwrap_or("auto")),
+        );
         if let Some(ref ep) = config.endpoint {
             if ep.starts_with("http://") {
                 let is_loopback =
                     ep.contains("localhost") || ep.contains("127.0.0.1") || ep.contains("[::1]");
                 if !is_loopback {
-                    logs.push(format!(
-                        "[{}] ⚠️ Avertissement : endpoint HTTP distant non chiffré ('{}'). Les données transitent en clair.",
-                        now_fmt(),
-                        ep
-                    ));
+                    logs.push(LogLine::warn("s3.plain_http").with("endpoint", ep));
                 }
             }
-            logs.push(format!("[{}] Endpoint personnalisé : '{}'", now_fmt(), ep));
+            logs.push(LogLine::info("s3.custom_endpoint").with("endpoint", ep));
         } else {
-            logs.push(format!("[{}] Endpoint : AWS S3 Standard", now_fmt()));
+            logs.push(LogLine::info("s3.default_endpoint"));
         }
 
         let provider = match Self::new(config).await {
             Ok(p) => p,
             Err(e) => {
-                logs.push(format!(
-                    "[{}] ❌ Échec de création du client S3 : {}",
-                    now_fmt(),
-                    e
-                ));
+                logs.push(LogLine::error(&e));
                 return Err((e, logs));
             }
         };
 
         let Some(bucket) = provider.bucket.clone() else {
-            logs.push(format!(
-                "[{}] Envoi d'une requête de vérification (ListBuckets)...",
-                now_fmt()
-            ));
+            logs.push(LogLine::info("s3.checking_buckets"));
             return match provider.list_buckets().await {
                 Ok(buckets) => {
-                    logs.push(format!(
-                        "[{}] ✅ {} bucket(s) accessible(s) : {}",
-                        now_fmt(),
-                        buckets.len(),
-                        buckets
-                            .iter()
-                            .map(|b| b.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
+                    logs.push(
+                        LogLine::ok("s3.buckets_listed")
+                            .with("count", buckets.len())
+                            .with(
+                                "buckets",
+                                buckets
+                                    .iter()
+                                    .map(|b| b.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                            ),
+                    );
                     Ok((provider, logs))
                 }
                 Err(e) => {
-                    logs.push(format!("[{}] ❌ {}", now_fmt(), e));
+                    logs.push(LogLine::error(&e));
                     Err((e, logs))
                 }
             };
         };
 
-        logs.push(format!(
-            "[{}] Envoi d'une requête de vérification (HeadBucket / ListObjects)...",
-            now_fmt()
-        ));
+        logs.push(LogLine::info("s3.checking_bucket"));
 
         // Test listing with max_keys=1 to verify access
         match provider.validate_access().await {
             Ok(_) => {
-                logs.push(format!(
-                    "[{}] ✅ Accès au bucket '{}' validé avec succès !",
-                    now_fmt(),
-                    bucket
-                ));
+                logs.push(LogLine::ok("s3.bucket_ok").with("bucket", bucket));
                 Ok((provider, logs))
             }
             Err(e) => {
-                let err_msg = e.to_string();
-                logs.push(format!("[{}] ❌ {}", now_fmt(), err_msg));
+                logs.push(LogLine::error(&e));
                 Err((e, logs))
             }
         }
@@ -354,9 +359,14 @@ impl S3Provider {
                 .send()
                 .await
                 .map_err(|e| {
-                    AppError::S3(format!(
-                        "Impossible de lister les buckets (droit s3:ListAllMyBuckets requis) : {e}"
-                    ))
+                    let detail = sdk_error_text(&e);
+                    AppError::S3(
+                        coded(
+                            "s3.list_buckets_failed",
+                            format!("Impossible de lister les buckets (droit s3:ListAllMyBuckets requis) : {detail}"),
+                        )
+                        .with("detail", detail),
+                    )
                 })?;
             for bucket in resp.buckets() {
                 let Some(name) = bucket.name() else { continue };
@@ -461,6 +471,84 @@ impl S3Provider {
         .filter(|region| !region.is_empty())
     }
 
+    /// Carries on a download interrupted by a previous attempt with a ranged `GetObject`.
+    ///
+    /// Returns the reopened partial file, the resume offset, the object size, its ETag and the
+    /// body of the remaining bytes; `None` when the download must start over (no usable point,
+    /// object replaced). An error means S3 could not be reached: the point is then kept on the
+    /// handle for the next attempt.
+    #[allow(clippy::type_complexity)]
+    async fn resume_download(
+        loc: &Location,
+        key: &str,
+        remote_path: &str,
+        local_path: &std::path::Path,
+        partial_path: &std::path::Path,
+        transfer: &mut TransferHandle,
+    ) -> Result<Option<(tokio::fs::File, u64, u64, Option<String>, ByteStream)>, AppError> {
+        let Some(point) = transfer.take_resume_from() else {
+            return Ok(None);
+        };
+        let usable = match &point {
+            ResumePoint::Download {
+                remote_path: rp,
+                local_path: lp,
+                offset,
+                remote_size,
+                remote_version: Some(etag),
+                ..
+            } if rp == remote_path && lp == local_path && *offset > 0 && offset < remote_size => {
+                Some((*offset, *remote_size, etag.clone()))
+            }
+            _ => None,
+        };
+        let Some((offset, size, etag)) = usable else {
+            crate::provider::discard_local_partial(&point).await;
+            return Ok(None);
+        };
+        let Some(file) = reopen_partial_download_file(partial_path, offset).await else {
+            crate::provider::discard_local_partial(&point).await;
+            return Ok(None);
+        };
+
+        // `If-Match` guarantees the object has not been replaced since the first attempt.
+        let ranged = transfer
+            .guard(async {
+                Ok(loc
+                    .client
+                    .get_object()
+                    .bucket(&loc.bucket)
+                    .key(key)
+                    .range(format!("bytes={offset}-"))
+                    .if_match(&etag)
+                    .send()
+                    .await)
+            })
+            .await;
+        match ranged {
+            Ok(Ok(resp)) => Ok(Some((file, offset, size, Some(etag), resp.body))),
+            Ok(Err(e)) => {
+                let status = e.raw_response().map(|r| r.status().as_u16());
+                if matches!(status, Some(412) | Some(416)) {
+                    // The object changed (412) or shrank (416): start over.
+                    drop(file);
+                    crate::provider::discard_local_partial(&point).await;
+                    Ok(None)
+                } else {
+                    transfer.save_resume_point(point);
+                    Err(AppError::S3(
+                        format!("Erreur de téléchargement S3 : {}", e).into(),
+                    ))
+                }
+            }
+            Err(err) => {
+                drop(file);
+                crate::provider::discard_local_partial(&point).await;
+                Err(err)
+            }
+        }
+    }
+
     fn normalize_key(path: &str) -> String {
         path.trim_start_matches('/').to_string()
     }
@@ -477,9 +565,9 @@ impl S3Provider {
         {
             Ok(resp) => Ok(Some(resp.content_length().unwrap_or(0).max(0) as u64)),
             Err(e) if e.as_service_error().is_some_and(|se| se.is_not_found()) => Ok(None),
-            Err(e) => Err(AppError::S3(format!(
-                "Impossible de lire les métadonnées de '{key}' : {e}"
-            ))),
+            Err(e) => Err(AppError::S3(
+                format!("Impossible de lire les métadonnées de '{key}' : {e}").into(),
+            )),
         }
     }
 
@@ -493,7 +581,9 @@ impl S3Provider {
             .max_keys(1)
             .send()
             .await
-            .map_err(|e| AppError::S3(format!("Erreur lors du listage de '{prefix}' : {e}")))?;
+            .map_err(|e| {
+                AppError::S3(format!("Erreur lors du listage de '{prefix}' : {e}").into())
+            })?;
         Ok(!resp.contents().is_empty())
     }
 
@@ -513,7 +603,9 @@ impl S3Provider {
                 .key(dst_key)
                 .send()
                 .await
-                .map_err(|e| AppError::S3(format!("Erreur de copie de '{src_key}' : {e}")))?;
+                .map_err(|e| {
+                    AppError::S3(format!("Erreur de copie de '{src_key}' : {e}").into())
+                })?;
             return Ok(());
         }
 
@@ -528,9 +620,9 @@ impl S3Provider {
             .send()
             .await
             .map_err(|e| {
-                AppError::S3(format!(
-                    "Impossible de lire les métadonnées de '{src_key}' : {e}"
-                ))
+                AppError::S3(
+                    format!("Impossible de lire les métadonnées de '{src_key}' : {e}").into(),
+                )
             })?;
         let size = source
             .content_length()
@@ -552,7 +644,7 @@ impl S3Provider {
             .send()
             .await
             .map_err(|e| {
-                AppError::S3(format!("Impossible de démarrer la copie multipart : {e}"))
+                AppError::S3(format!("Impossible de démarrer la copie multipart : {e}").into())
             })?;
         let upload_id = upload
             .upload_id()
@@ -578,7 +670,9 @@ impl S3Provider {
                     .send()
                     .await
                     .map_err(|e| {
-                        AppError::S3(format!("Erreur de copie de la partie {part_number} : {e}"))
+                        AppError::S3(
+                            format!("Erreur de copie de la partie {part_number} : {e}").into(),
+                        )
                     })?;
                 let etag = resp
                     .copy_part_result()
@@ -605,7 +699,9 @@ impl S3Provider {
                 )
                 .send()
                 .await
-                .map_err(|e| AppError::S3(format!("Impossible de finaliser la copie : {e}")))?;
+                .map_err(|e| {
+                    AppError::S3(format!("Impossible de finaliser la copie : {e}").into())
+                })?;
             Ok::<(), AppError>(())
         }
         .await;
@@ -630,6 +726,53 @@ impl S3Provider {
         } else {
             format!("{}/", trimmed)
         }
+    }
+}
+
+const NO_SUCH_UPLOAD: &str = "NoSuchUpload";
+
+/// Whether S3 reported that a multipart upload no longer exists (aborted, completed, expired).
+fn is_no_such_upload<E: ProvideErrorMetadata>(err: &E) -> bool {
+    err.code() == Some(NO_SUCH_UPLOAD)
+}
+
+/// Text of an SDK error with its S3 code: the bare `Display` of a service error only says
+/// "service error", which neither the user nor callers matching on the code can use.
+fn sdk_error_text<E: ProvideErrorMetadata + std::fmt::Display>(err: &E) -> String {
+    match err.code() {
+        Some(code) => format!("{err} ({code})"),
+        None => err.to_string(),
+    }
+}
+
+/// Whether the multipart ETag `etag` (`"<md5>-<parts>"`) is consistent with `part_count` parts.
+/// ETags without a part suffix (some S3-compatible servers) are accepted.
+fn multipart_etag_matches(etag: Option<&str>, part_count: usize) -> bool {
+    match etag
+        .map(|e| e.trim_matches('"'))
+        .and_then(|e| e.rsplit_once('-'))
+    {
+        Some((_, parts)) => parts == part_count.to_string(),
+        None => true,
+    }
+}
+
+/// Whether the object `key` looks like the result of completing our multipart upload:
+/// same size and an ETag built from the same number of parts.
+async fn multipart_landed(loc: &Location, key: &str, total_bytes: u64, part_count: usize) -> bool {
+    match loc
+        .client
+        .head_object()
+        .bucket(&loc.bucket)
+        .key(key)
+        .send()
+        .await
+    {
+        Ok(head) => {
+            head.content_length() == Some(total_bytes as i64)
+                && multipart_etag_matches(head.e_tag(), part_count)
+        }
+        Err(_) => false,
     }
 }
 
@@ -659,10 +802,13 @@ impl StorageProvider for S3Provider {
             }
 
             let resp = req.send().await.map_err(|e| {
-                AppError::S3(format!(
-                    "Erreur lors du listage du bucket '{}' (prefix: '{}'): {}",
-                    loc.bucket, prefix, e
-                ))
+                AppError::S3(
+                    format!(
+                        "Erreur lors du listage du bucket '{}' (prefix: '{}'): {}",
+                        loc.bucket, prefix, e
+                    )
+                    .into(),
+                )
             })?;
 
             // 1. Common prefixes (folders)
@@ -786,10 +932,7 @@ impl StorageProvider for S3Provider {
             .send()
             .await
             .map_err(|e| {
-                AppError::S3(format!(
-                    "Impossible de créer le dossier S3 '{}' : {}",
-                    key, e
-                ))
+                AppError::S3(format!("Impossible de créer le dossier S3 '{}' : {}", key, e).into())
             })?;
 
         Ok(())
@@ -810,7 +953,9 @@ impl StorageProvider for S3Provider {
                 .key(key)
                 .send()
                 .await
-                .map_err(|e| AppError::S3(format!("Impossible de supprimer l'objet S3 : {}", e)))?;
+                .map_err(|e| {
+                    AppError::S3(format!("Impossible de supprimer l'objet S3 : {}", e).into())
+                })?;
             return Ok(());
         }
 
@@ -835,7 +980,7 @@ impl StorageProvider for S3Provider {
             }
 
             let resp = req.send().await.map_err(|e| {
-                AppError::S3(format!("Erreur lors du listage pour suppression : {}", e))
+                AppError::S3(format!("Erreur lors du listage pour suppression : {}", e).into())
             })?;
 
             for obj in resp.contents() {
@@ -847,10 +992,9 @@ impl StorageProvider for S3Provider {
                         .send()
                         .await
                         .map_err(|e| {
-                            AppError::S3(format!(
-                                "Erreur lors de la suppression de '{}': {}",
-                                key, e
-                            ))
+                            AppError::S3(
+                                format!("Erreur lors de la suppression de '{}': {}", key, e).into(),
+                            )
                         })?;
                 }
             }
@@ -899,10 +1043,9 @@ impl StorageProvider for S3Provider {
                 .send()
                 .await
                 .map_err(|e| {
-                    AppError::S3(format!(
-                        "Erreur lors de la suppression après renommage : {}",
-                        e
-                    ))
+                    AppError::S3(
+                        format!("Erreur lors de la suppression après renommage : {}", e).into(),
+                    )
                 })?;
 
             return Ok(());
@@ -931,7 +1074,7 @@ impl StorageProvider for S3Provider {
             }
 
             let resp = req.send().await.map_err(|e| {
-                AppError::S3(format!("Erreur lors du listage pour renommage : {}", e))
+                AppError::S3(format!("Erreur lors du listage pour renommage : {}", e).into())
             })?;
 
             for obj in resp.contents() {
@@ -949,7 +1092,9 @@ impl StorageProvider for S3Provider {
                         .send()
                         .await
                         .map_err(|e| {
-                            AppError::S3(format!("Erreur de suppression de '{}': {}", key, e))
+                            AppError::S3(
+                                format!("Erreur de suppression de '{}': {}", key, e).into(),
+                            )
                         })?;
                 }
             }
@@ -968,16 +1113,16 @@ impl StorageProvider for S3Provider {
         let loc = self.locate(path).await?;
         let key = Self::normalize_key(&loc.path);
         if key.is_empty() || key.ends_with('/') {
-            return Err(AppError::InvalidPath(format!(
-                "Nom de fichier invalide : {path}"
-            )));
+            return Err(AppError::InvalidPath(
+                format!("Nom de fichier invalide : {path}").into(),
+            ));
         }
         if Self::object_size(&loc, &key).await?.is_some()
             || Self::prefix_exists(&loc, &format!("{key}/")).await?
         {
-            return Err(AppError::InvalidPath(format!(
-                "Un élément nommé '{path}' existe déjà"
-            )));
+            return Err(AppError::InvalidPath(
+                format!("Un élément nommé '{path}' existe déjà").into(),
+            ));
         }
         loc.client
             .put_object()
@@ -987,7 +1132,9 @@ impl StorageProvider for S3Provider {
             .body(ByteStream::from(Vec::new()))
             .send()
             .await
-            .map_err(|e| AppError::S3(format!("Impossible de créer le fichier '{key}' : {e}")))?;
+            .map_err(|e| {
+                AppError::S3(format!("Impossible de créer le fichier '{key}' : {e}").into())
+            })?;
         Ok(())
     }
 
@@ -1002,14 +1149,14 @@ impl StorageProvider for S3Provider {
             }
             let size = Self::object_size(&src_loc, &src_key)
                 .await?
-                .ok_or_else(|| AppError::NotFound(format!("Objet introuvable : {src}")))?;
+                .ok_or_else(|| AppError::NotFound(format!("Objet introuvable : {src}").into()))?;
             // A visible name is taken by an object or by a folder prefix.
             if Self::object_size(&dst_loc, &dst_key).await?.is_some()
                 || Self::prefix_exists(&dst_loc, &format!("{dst_key}/")).await?
             {
-                return Err(AppError::InvalidPath(format!(
-                    "Un élément nommé '{dst}' existe déjà"
-                )));
+                return Err(AppError::InvalidPath(
+                    format!("Un élément nommé '{dst}' existe déjà").into(),
+                ));
             }
             return Self::copy_object_key(&src_loc, &src_key, &dst_loc, &dst_key, size).await;
         }
@@ -1031,9 +1178,9 @@ impl StorageProvider for S3Provider {
                 .await?
                 .is_some()
         {
-            return Err(AppError::InvalidPath(format!(
-                "Un élément nommé '{dst}' existe déjà"
-            )));
+            return Err(AppError::InvalidPath(
+                format!("Un élément nommé '{dst}' existe déjà").into(),
+            ));
         }
 
         // Snapshot the listing first so objects created by the copy itself are never revisited.
@@ -1048,10 +1195,9 @@ impl StorageProvider for S3Provider {
             if let Some(token) = continuation_token {
                 req = req.continuation_token(token);
             }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| AppError::S3(format!("Erreur lors du listage pour copie : {e}")))?;
+            let resp = req.send().await.map_err(|e| {
+                AppError::S3(format!("Erreur lors du listage pour copie : {e}").into())
+            })?;
             for obj in resp.contents() {
                 if let Some(key) = obj.key() {
                     objects.push((key.to_string(), obj.size().unwrap_or(0).max(0) as u64));
@@ -1093,9 +1239,9 @@ impl StorageProvider for S3Provider {
                 req = req.continuation_token(token);
             }
             let resp = req.send().await.map_err(|e| {
-                AppError::S3(format!(
-                    "Erreur lors du calcul de la taille de '{prefix}' : {e}"
-                ))
+                AppError::S3(
+                    format!("Erreur lors du calcul de la taille de '{prefix}' : {e}").into(),
+                )
             })?;
             for obj in resp.contents() {
                 let Some(relative) = obj.key().and_then(|k| k.strip_prefix(prefix.as_str())) else {
@@ -1131,7 +1277,9 @@ impl StorageProvider for S3Provider {
         let loc = self.locate(path).await?;
         let key = Self::normalize_key(&loc.path);
         if key.is_empty() || key.ends_with('/') {
-            return Err(AppError::InvalidPath(format!("{path} est un dossier")));
+            return Err(AppError::InvalidPath(
+                format!("{path} est un dossier").into(),
+            ));
         }
         let resp = loc
             .client
@@ -1142,11 +1290,11 @@ impl StorageProvider for S3Provider {
             .await
             .map_err(|e| {
                 if e.as_service_error().is_some_and(|se| se.is_not_found()) {
-                    AppError::NotFound(format!("Objet introuvable : {path}"))
+                    AppError::NotFound(format!("Objet introuvable : {path}").into())
                 } else {
-                    AppError::S3(format!(
-                        "Impossible de lire les métadonnées de {path} : {e}"
-                    ))
+                    AppError::S3(
+                        format!("Impossible de lire les métadonnées de {path} : {e}").into(),
+                    )
                 }
             })?;
         Ok(RemoteFingerprint {
@@ -1176,14 +1324,16 @@ impl StorageProvider for S3Provider {
             .range(range)
             .send()
             .await
-            .map_err(|e| AppError::S3(format!("Impossible de lire la prévisualisation : {}", e)))?;
+            .map_err(|e| {
+                AppError::S3(format!("Impossible de lire la prévisualisation : {}", e).into())
+            })?;
 
         // Stream with a hard cap: a server ignoring `Range` must not make us buffer the object.
         let mut body = resp.body;
         let mut data = Vec::new();
         while let Some(chunk) = body.next().await {
-            let chunk =
-                chunk.map_err(|e| AppError::S3(format!("Erreur de lecture du flux : {}", e)))?;
+            let chunk = chunk
+                .map_err(|e| AppError::S3(format!("Erreur de lecture du flux : {}", e).into()))?;
             let remaining = max_bytes - data.len();
             data.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
             if data.len() >= max_bytes {
@@ -1193,21 +1343,53 @@ impl StorageProvider for S3Provider {
         Ok(data)
     }
 
+    async fn discard_resume_point(&self, point: ResumePoint) -> bool {
+        match point {
+            ResumePoint::S3Multipart {
+                remote_path,
+                upload_id,
+                ..
+            } => {
+                let Ok(loc) = self.locate(&remote_path).await else {
+                    return false;
+                };
+                match loc
+                    .client
+                    .abort_multipart_upload()
+                    .bucket(&loc.bucket)
+                    .key(Self::normalize_key(&loc.path))
+                    .upload_id(upload_id)
+                    .send()
+                    .await
+                {
+                    Ok(_) => true,
+                    // The server answered (upload already gone, or refused): retrying later
+                    // would not do better. Only an unreachable server is worth another try.
+                    Err(e) => matches!(e, aws_sdk_s3::error::SdkError::ServiceError(_)),
+                }
+            }
+            other => {
+                crate::provider::discard_local_partial(&other).await;
+                true
+            }
+        }
+    }
+
     async fn presigned_url(&self, path: &str, expires_in_secs: u64) -> Result<String, AppError> {
         if expires_in_secs == 0 || expires_in_secs > MAX_PRESIGN_EXPIRY_SECS {
             return Err(AppError::Config(format!(
                 "La durée de validité doit être comprise entre 1 seconde et 7 jours (reçu : {expires_in_secs} s)"
-            )));
+            ).into()));
         }
         let loc = self.locate(path).await?;
         let key = Self::normalize_key(&loc.path);
         if key.is_empty() || key.ends_with('/') {
-            return Err(AppError::InvalidPath(format!(
-                "{path} est un dossier : seuls les fichiers peuvent être partagés"
-            )));
+            return Err(AppError::InvalidPath(
+                format!("{path} est un dossier : seuls les fichiers peuvent être partagés").into(),
+            ));
         }
         let presigning = PresigningConfig::expires_in(Duration::from_secs(expires_in_secs))
-            .map_err(|e| AppError::Config(format!("Durée de validité invalide : {e}")))?;
+            .map_err(|e| AppError::Config(format!("Durée de validité invalide : {e}").into()))?;
         let request = loc
             .client
             .get_object()
@@ -1215,7 +1397,9 @@ impl StorageProvider for S3Provider {
             .key(&key)
             .presigned(presigning)
             .await
-            .map_err(|e| AppError::S3(format!("Impossible de générer le lien de partage : {e}")))?;
+            .map_err(|e| {
+                AppError::S3(format!("Impossible de générer le lien de partage : {e}").into())
+            })?;
         Ok(request.uri().to_string())
     }
 
@@ -1236,10 +1420,9 @@ impl StorageProvider for S3Provider {
                 req = req.continuation_token(token);
             }
             let resp = req.send().await.map_err(|e| {
-                AppError::S3(format!(
-                    "Erreur lors du listage récursif de '{}' : {}",
-                    prefix, e
-                ))
+                AppError::S3(
+                    format!("Erreur lors du listage récursif de '{}' : {}", prefix, e).into(),
+                )
             })?;
 
             for obj in resp.contents() {
@@ -1303,35 +1486,51 @@ impl StorageProvider for S3Provider {
         let loc = self.locate(&remote_path).await?;
         let key = Self::normalize_key(&loc.path);
         if key.is_empty() || key.ends_with('/') {
-            return Err(AppError::InvalidPath(format!(
-                "{remote_path} est un dossier"
-            )));
+            return Err(AppError::InvalidPath(
+                format!("{remote_path} est un dossier").into(),
+            ));
         }
-
-        let resp = transfer
-            .guard(async {
-                loc.client
-                    .get_object()
-                    .bucket(&loc.bucket)
-                    .key(&key)
-                    .send()
-                    .await
-                    .map_err(|e| AppError::S3(format!("Erreur de téléchargement S3 : {}", e)))
-            })
-            .await?;
-
-        let total_bytes = resp.content_length().unwrap_or(0) as u64;
 
         if let Some(parent) = local_path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-
         let partial_path = partial_download_path(&local_path, transfer.id());
-        let mut file = create_partial_download_file(&partial_path).await?;
-        let mut body = resp.body;
 
-        transfer.start(total_bytes);
+        let resumed = Self::resume_download(
+            &loc,
+            &key,
+            &remote_path,
+            &local_path,
+            &partial_path,
+            transfer,
+        )
+        .await?;
+        let (mut file, offset, total_bytes, etag, mut body) = match resumed {
+            Some(resumed) => resumed,
+            None => {
+                let resp = transfer
+                    .guard(async {
+                        loc.client
+                            .get_object()
+                            .bucket(&loc.bucket)
+                            .key(&key)
+                            .send()
+                            .await
+                            .map_err(|e| {
+                                AppError::S3(format!("Erreur de téléchargement S3 : {}", e).into())
+                            })
+                    })
+                    .await?;
+                let total_bytes = resp.content_length().unwrap_or(0) as u64;
+                let etag = resp.e_tag().map(String::from);
+                let file = create_partial_download_file(&partial_path).await?;
+                (file, 0, total_bytes, etag, resp.body)
+            }
+        };
 
+        transfer.start_at(total_bytes, offset);
+
+        let mut written = offset;
         let copy_result: Result<(), AppError> = async {
             loop {
                 transfer.checkpoint().await?;
@@ -1341,12 +1540,13 @@ impl StorageProvider for S3Provider {
                         body.next()
                             .await
                             .transpose()
-                            .map_err(|e| AppError::S3(format!("Erreur de flux S3 : {}", e)))
+                            .map_err(|e| AppError::S3(format!("Erreur de flux S3 : {}", e).into()))
                     })
                     .await?;
                 let Some(chunk) = next else { break };
 
                 file.write_all(&chunk).await?;
+                written += chunk.len() as u64;
                 transfer.advance(chunk.len() as u64);
             }
             file.flush().await?;
@@ -1354,11 +1554,29 @@ impl StorageProvider for S3Provider {
         }
         .await;
 
-        drop(file);
         if let Err(err) = copy_result {
-            let _ = tokio::fs::remove_file(&partial_path).await;
+            // Without an ETag a resumed request could not be pinned to this revision of the
+            // object, so the partial data is only kept when there is one.
+            let kept = !matches!(err, AppError::Cancelled(_))
+                && written > 0
+                && etag.is_some()
+                && file.flush().await.is_ok();
+            drop(file);
+            if kept {
+                transfer.save_resume_point(ResumePoint::Download {
+                    remote_path,
+                    local_path,
+                    partial_path,
+                    offset: written,
+                    remote_size: total_bytes,
+                    remote_version: etag,
+                });
+            } else {
+                let _ = tokio::fs::remove_file(&partial_path).await;
+            }
             return Err(err);
         }
+        drop(file);
         finalize_partial_download(&partial_path, &local_path).await?;
 
         transfer.complete();
@@ -1374,21 +1592,50 @@ impl StorageProvider for S3Provider {
         let loc = self.locate(&remote_path).await?;
         let key = Self::normalize_key(&loc.path);
         if key.is_empty() || key.ends_with('/') {
-            return Err(AppError::InvalidPath(format!(
-                "Destination invalide : {remote_path}"
-            )));
+            return Err(AppError::InvalidPath(
+                format!("Destination invalide : {remote_path}").into(),
+            ));
         }
 
         let metadata = tokio::fs::metadata(&local_path).await?;
         let total_bytes = metadata.len();
+        let source = LocalFileStamp::of(&metadata);
 
         transfer.start(total_bytes);
 
         const MULTIPART_THRESHOLD: u64 = 32 * 1024 * 1024; // 32 MB
         const CHUNK_SIZE: usize = 8 * 1024 * 1024; // 8 MB
 
+        // Multipart upload left by an interrupted attempt: its parts are still on S3.
+        let mut resumed: Option<(String, Vec<(i32, Option<String>)>)> = None;
+        if let Some(point) = transfer.take_resume_from() {
+            match point {
+                ResumePoint::S3Multipart {
+                    local_path: ref lp,
+                    remote_path: ref rp,
+                    ref upload_id,
+                    part_size,
+                    ref parts,
+                    source: ref src,
+                } if lp == &local_path
+                    && rp == &remote_path
+                    && src.matches(&source)
+                    && part_size == CHUNK_SIZE as u64
+                    && total_bytes > MULTIPART_THRESHOLD =>
+                {
+                    resumed = Some((upload_id.clone(), parts.clone()));
+                }
+                other => {
+                    self.discard_resume_point(other).await;
+                }
+            }
+        }
+
         if total_bytes > MULTIPART_THRESHOLD {
-            let multipart = transfer
+            let resumed_upload_id = resumed.as_ref().map(|(id, _)| id.clone());
+            let multipart = match resumed_upload_id {
+                Some(id) => Ok(id),
+                None => transfer
                 .guard(async {
                     loc.client
                         .create_multipart_upload()
@@ -1401,24 +1648,47 @@ impl StorageProvider for S3Provider {
                                 "[Orbit S3] ❌ multipart init failed for key='{}' in bucket='{}': {}",
                                 key, loc.bucket, e
                             );
-                            AppError::S3(format!("Erreur d'initialisation multipart S3 : {}", e))
+                            AppError::S3(format!("Erreur d'initialisation multipart S3 : {}", e).into())
                         })
                 })
-                .await?;
+                .await
+                .and_then(|multipart| {
+                    multipart.upload_id().map(String::from).ok_or_else(|| {
+                        AppError::S3("UploadId manquant dans la réponse multipart".into())
+                    })
+                }),
+            };
+            let upload_id_owned = multipart?;
+            let upload_id = upload_id_owned.as_str();
 
-            let upload_id = multipart.upload_id().ok_or_else(|| {
-                AppError::S3("UploadId manquant dans la réponse multipart".into())
-            })?;
+            let previous_parts = resumed.map(|(_, parts)| parts).unwrap_or_default();
+            let mut uploaded: Vec<(i32, Option<String>)> = previous_parts.clone();
 
             let upload_result: Result<(), AppError> = async {
-                use tokio::io::AsyncReadExt;
+                use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
                 let mut file = tokio::fs::File::open(&local_path).await.map_err(|e| {
-                    AppError::Io(format!("Erreur d'ouverture du fichier local : {}", e))
+                    AppError::Io(format!("Erreur d'ouverture du fichier local : {}", e).into())
                 })?;
 
-                let mut part_number = 1;
-                let mut completed_parts = Vec::new();
+                let offset = previous_parts.len() as u64 * CHUNK_SIZE as u64;
+                if offset > 0 {
+                    file.seek(std::io::SeekFrom::Start(offset))
+                        .await
+                        .map_err(|e| AppError::Io(e.to_string().into()))?;
+                    transfer.start_at(total_bytes, offset);
+                }
+
+                let mut part_number = previous_parts.len() as i32 + 1;
+                let mut completed_parts: Vec<CompletedPart> = previous_parts
+                    .iter()
+                    .map(|(number, etag)| {
+                        CompletedPart::builder()
+                            .part_number(*number)
+                            .set_e_tag(etag.clone())
+                            .build()
+                    })
+                    .collect();
                 let mut buffer = vec![0u8; CHUNK_SIZE];
 
                 loop {
@@ -1429,7 +1699,7 @@ impl StorageProvider for S3Provider {
                         let n = file
                             .read(&mut buffer[bytes_read_total..])
                             .await
-                            .map_err(|e| AppError::Io(e.to_string()))?;
+                            .map_err(|e| AppError::Io(e.to_string().into()))?;
                         if n == 0 {
                             break;
                         }
@@ -1457,15 +1727,20 @@ impl StorageProvider for S3Provider {
                                         "[Orbit S3] ❌ upload_part {} failed for key='{}': {}",
                                         part_number, key, e
                                     );
-                                    AppError::S3(format!(
-                                        "Erreur d'envoi de la part {} : {}",
-                                        part_number, e
-                                    ))
+                                    AppError::S3(
+                                        format!(
+                                            "Erreur d'envoi de la part {} : {}",
+                                            part_number,
+                                            sdk_error_text(&e)
+                                        )
+                                        .into(),
+                                    )
                                 })
                         })
                         .await?;
 
                     let etag = part_resp.e_tag().map(String::from);
+                    uploaded.push((part_number, etag.clone()));
                     completed_parts.push(
                         CompletedPart::builder()
                             .part_number(part_number)
@@ -1479,27 +1754,47 @@ impl StorageProvider for S3Provider {
 
                 transfer.checkpoint().await?;
 
+                let part_count = completed_parts.len();
                 let completed_upload = CompletedMultipartUpload::builder()
                     .set_parts(Some(completed_parts))
                     .build();
 
                 transfer
                     .guard(async {
-                        loc.client
+                        let completed = loc
+                            .client
                             .complete_multipart_upload()
                             .bucket(&loc.bucket)
                             .key(&key)
                             .upload_id(upload_id)
                             .multipart_upload(completed_upload)
                             .send()
-                            .await
-                            .map_err(|e| {
+                            .await;
+                        match completed {
+                            Ok(_) => Ok(()),
+                            // A previous completion may have succeeded with its response lost:
+                            // the upload ID is then gone but the object is in place.
+                            Err(e)
+                                if is_no_such_upload(&e)
+                                    && multipart_landed(&loc, &key, total_bytes, part_count)
+                                        .await =>
+                            {
+                                Ok(())
+                            }
+                            Err(e) => {
                                 eprintln!(
                                     "[Orbit S3] ❌ complete_multipart failed for key='{}': {}",
                                     key, e
                                 );
-                                AppError::S3(format!("Erreur de finalisation multipart : {}", e))
-                            })
+                                Err(AppError::S3(
+                                    format!(
+                                        "Erreur de finalisation multipart : {}",
+                                        sdk_error_text(&e)
+                                    )
+                                    .into(),
+                                ))
+                            }
+                        }
                     })
                     .await?;
                 Ok(())
@@ -1507,6 +1802,23 @@ impl StorageProvider for S3Provider {
             .await;
 
             if let Err(err) = upload_result {
+                // After a failure the parts already sent are kept for a retry; the manager
+                // aborts the upload if the transfer is discarded instead.
+                // An upload aborted or expired server-side (NoSuchUpload) cannot be resumed.
+                if !matches!(err, AppError::Cancelled(_))
+                    && !uploaded.is_empty()
+                    && !err.to_string().contains(NO_SUCH_UPLOAD)
+                {
+                    transfer.save_resume_point(ResumePoint::S3Multipart {
+                        local_path,
+                        remote_path,
+                        upload_id: upload_id_owned,
+                        part_size: CHUNK_SIZE as u64,
+                        parts: uploaded,
+                        source,
+                    });
+                    return Err(err);
+                }
                 // Release already-uploaded parts (otherwise the provider keeps billing for them).
                 let _ = loc
                     .client
@@ -1519,9 +1831,9 @@ impl StorageProvider for S3Provider {
                 return Err(err);
             }
         } else {
-            let data = tokio::fs::read(&local_path)
-                .await
-                .map_err(|e| AppError::Io(format!("Erreur de lecture du fichier local : {}", e)))?;
+            let data = tokio::fs::read(&local_path).await.map_err(|e| {
+                AppError::Io(format!("Erreur de lecture du fichier local : {}", e).into())
+            })?;
             let body = ByteStream::from(data);
 
             transfer.checkpoint().await?;
@@ -1540,7 +1852,7 @@ impl StorageProvider for S3Provider {
                                 "[Orbit S3] ❌ put_object failed for key='{}' in bucket='{}': {}",
                                 key, loc.bucket, e
                             );
-                            AppError::S3(format!("Erreur d'envoi vers S3 : {}", e))
+                            AppError::S3(format!("Erreur d'envoi vers S3 : {}", e).into())
                         })
                 })
                 .await?;
@@ -1567,6 +1879,15 @@ impl StorageProvider for S3Provider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multipart_etag_must_match_part_count() {
+        assert!(multipart_etag_matches(Some("\"abc-3\""), 3));
+        assert!(!multipart_etag_matches(Some("\"abc-2\""), 3));
+        // Servers that do not suffix multipart ETags cannot be checked on that.
+        assert!(multipart_etag_matches(Some("\"abc\""), 3));
+        assert!(multipart_etag_matches(None, 3));
+    }
 
     #[test]
     fn test_normalize_key() {

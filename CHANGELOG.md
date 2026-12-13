@@ -5,6 +5,50 @@ Toutes les modifications notables apportées au projet Orbit sont documentées d
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [0.7.0] - 2026-12-12
+
+### 🚀 Nouveautés majeures
+
+* **Sources de profils partagées avec surcharges locales** :
+  - Lecture de profils de connexion depuis des fichiers JSON partagés (par exemple un dépôt git cloné par l'équipe), déclarés dans la nouvelle modale « Sources » (`shared_sources.json`), avec résolution locale de `${USER}` et `${env:NOM}`.
+  - Chaque utilisateur peut personnaliser localement un profil partagé (nom, utilisateur, méthode d'authentification, clé, socket d'agent, sudo, clé d'accès S3, dossier) : seuls les champs modifiés sont stockés dans `overrides.json`, et l'action « Réinitialiser » revient à la version partagée.
+  - Badges « partagé » et « orphelin » dans la barre latérale ; les champs imposés par la source sont verrouillés dans le formulaire d'édition.
+  - Une surcharge dont le profil partagé a disparu devient orpheline : connexion, test, édition et usage comme bastion sont refusés, elle peut seulement être supprimée. Une source illisible masque ses profils au lieu de bloquer l'application.
+
+* **Dossiers de connexions dans la barre latérale** :
+  - Champ « Dossier » facultatif dans le formulaire de connexion, avec suggestions des dossiers existants.
+  - Dossiers repliables (état mémorisé), menu de dossier (nouvelle connexion ici, renommer / fusionner, retirer le dossier) et action « Déplacer vers... » sur chaque connexion, sans couper la session ouverte.
+  - Le dossier est conservé à l'export et à l'import JSON.
+
+* **Duplication de profils de connexion** : nouvelle action pour créer une copie d'un profil existant.
+
+* **Reprise des transferts interrompus** :
+  - Les envois et téléchargements interrompus (coupure réseau, reconnexion) reprennent là où ils s'étaient arrêtés au lieu de repartir de zéro ; les envois SFTP passent par un fichier temporaire jusqu'à leur fin.
+  - Bouton « Réessayer » sur les transferts en échec, indication de reconnexion dans la file, et nettoyage des fichiers partiels lorsqu'un transfert est abandonné.
+
+### 🐧 Support Linux
+
+* **Paquets Linux x64** : la release publie désormais un `.deb` (Debian / Ubuntu), un `.rpm` (Fedora / openSUSE) et un AppImage, construits sur Ubuntu 22.04 (glibc 2.35 minimum).
+* **Mises à jour intégrées** : chaque format se met à jour avec son propre paquet (`latest.json` indexé par type de bundle) ; le lien de téléchargement manuel propose le format installé et l'architecture de la machine.
+* **Fenêtre** : décorations GTK natives et fenêtre opaque sous Linux (`tauri.linux.conf.json`), sans la marge réservée aux boutons macOS dans la barre latérale.
+* **Pilote NVIDIA** : `WEBKIT_DISABLE_DMABUF_RENDERER=1` est défini automatiquement lorsque le pilote propriétaire est chargé, pour éviter la fenêtre blanche de WebKitGTK.
+* **Terminal externe** : prise en charge de `ptyxis`, `kgx` (GNOME Console), `wezterm`, `ghostty`, `foot` et `terminator`, et des options dans `$TERMINAL`, guillemets compris (ex. `alacritty -o 'font.size=12'`).
+* **Trousseau** : message d'erreur dédié lorsque aucun fournisseur Secret Service (GNOME Keyring, KWallet, KeePassXC) n'est disponible.
+
+### 🔒 Sécurité
+
+* **Terminal externe via bastion avec clé** : un nom d'utilisateur ou d'hôte de bastion contenant des métacaractères shell (`x$(commande)`) était recopié tel quel dans le `ProxyCommand` d'OpenSSH, qui l'exécute via un shell : ouvrir le terminal d'un profil importé ou partagé pouvait lancer une commande locale (macOS, Windows et Linux). Ces noms sont désormais refusés sur ce chemin.
+* **Dépendances** : `p521` passe en 0.14.1 (RUSTSEC-2026-0662, fuite possible de clés privées via les API de signature avec prehash), et mise à jour de `ecdsa` 0.17.0 (version retirée) et `pin-project-lite`.
+
+### ⚡ Améliorations & Stabilité
+
+* **Clés PuTTY (`.ppk`) dans le terminal externe** : les clés de la cible et du bastion sont converties en copie OpenSSH (droits `0600` sous Unix) avant de lancer `ssh`, qui refuse le format PuTTY. Une clé chiffrée est rechiffrée avec la même phrase secrète, lue dans le trousseau. PuTTY reçoit toujours le `.ppk` d'origine.
+* **Fondations de la traduction** : mise en place d'i18next, erreurs du backend et journaux de test de connexion structurés en codes traduisibles. L'interface reste **uniquement en français** dans cette version, le temps de terminer la traduction ; la version anglaise arrivera dans une prochaine release.
+* **Édition de profils** : une session devenue invalide après la modification d'un profil est fermée avant que la nouvelle définition soit appliquée.
+* **Dépendances** : mise à jour de `russh-sftp` (4.0), `notify` (9.0) et des dépendances frontend.
+
+---
+
 ## [0.6.0] - 2026-12-03
 
 ### 🚀 Nouveautés majeures

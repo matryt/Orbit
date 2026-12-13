@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Copy, Link2, Loader2, X } from 'lucide-react';
 import { FileEntry } from '../../types';
 import { storageApi } from '../../services/storageApi';
+import { useOrbitStore } from '../../store/useOrbitStore';
 import {
   DURATION_PRESETS,
   DurationUnit,
@@ -9,6 +10,7 @@ import {
   parseDuration,
 } from '../../lib/presignDuration';
 import { isInsecureRemoteEndpoint } from '../../lib/s3Utils';
+import { errorMessage } from '../../i18n/errors';
 
 interface ShareLinkModalProps {
   file: FileEntry | null;
@@ -25,6 +27,7 @@ interface GeneratedLink {
 }
 
 export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId, endpoint, onClose }) => {
+  const locale = useOrbitStore((s) => s.resolvedLanguage);
   const [amount, setAmount] = useState('1');
   const [unit, setUnit] = useState<DurationUnit>('hours');
   const [link, setLink] = useState<GeneratedLink | null>(null);
@@ -84,7 +87,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
       const url = await storageApi.presignedUrl(profileId, file.path, parsed.seconds);
       setLink({ url, seconds: parsed.seconds, expiresAt: new Date(Date.now() + parsed.seconds * 1000) });
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       setError(msg);
     } finally {
       setIsGenerating(false);
@@ -242,7 +245,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
               </div>
               <p className="text-[11px] text-fg-subtle">
                 Valide {formatDuration(link.seconds)}, jusqu'au{' '}
-                {link.expiresAt.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.
+                {link.expiresAt.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}.
               </p>
             </div>
           )}

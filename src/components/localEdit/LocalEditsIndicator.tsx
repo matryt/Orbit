@@ -5,6 +5,7 @@ import { unsyncedLocalEdits } from '../../lib/localEdits';
 import type { LocalEditInfo } from '../../types';
 import { formatDate } from '../../lib/utils';
 import { ask } from '@tauri-apps/plugin-dialog';
+import { errorMessage } from '../../i18n/errors';
 
 const STATUS_LABEL: Record<LocalEditInfo['status'], string> = {
   synced: 'Synchronisé',
@@ -29,6 +30,7 @@ function StatusIcon({ status }: { status: LocalEditInfo['status'] }) {
 /** Header pill listing the files opened in a local editor. */
 export const LocalEditsIndicator: React.FC = () => {
   const { localEdits, profiles, openLocalEdit, resolveLocalEdit, closeLocalEdit, activeProfileId } = useOrbitStore();
+  const locale = useOrbitStore((s) => s.resolvedLanguage);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -83,11 +85,11 @@ export const LocalEditsIndicator: React.FC = () => {
                 </div>
                 {edit.message && (
                   <div className={`mt-1 text-[11px] ${edit.status === 'synced' ? 'text-fg-muted' : 'text-amber-700 dark:text-amber-300'}`}>
-                    {edit.message}
+                    {errorMessage(edit.message)}
                   </div>
                 )}
                 {edit.last_synced_at && edit.status === 'synced' && !edit.message && (
-                  <div className="mt-0.5 text-[10px] text-fg-subtle">Dernier envoi : {formatDate(edit.last_synced_at)}</div>
+                  <div className="mt-0.5 text-[10px] text-fg-subtle">Dernier envoi : {formatDate(edit.last_synced_at, undefined, locale)}</div>
                 )}
                 <div className="mt-1.5 flex items-center gap-1.5">
                   {canReopen && (

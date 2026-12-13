@@ -46,6 +46,8 @@ import {
 } from '../../lib/fileSort';
 import { localDownloadTarget } from '../../lib/transferGroups';
 import { isAllBucketsRoot } from '../../lib/s3Utils';
+import { errorMessage } from '../../i18n/errors';
+import { MOD_KEY } from '../../lib/platform';
 
 interface ExplorerViewProps {
   files: FileEntry[];
@@ -56,10 +58,6 @@ interface ExplorerViewProps {
   title?: string;
   isLocal?: boolean;
 }
-
-// Shortcut label shown in menus: ⌘ on macOS, Ctrl+ elsewhere.
-const MOD_KEY =
-  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 interface ContextMenuState {
   x: number;
@@ -119,6 +117,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     pasteClipboard,
     duplicateItems,
   } = useOrbitStore();
+  const locale = useOrbitStore((s) => s.resolvedLanguage);
 
   const pane = isLocal ? 'local' : 'remote';
   // `clipboard` is read so the menu re-renders when it changes.
@@ -492,7 +491,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       clearDirSizes();
       setActionStatus(null);
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       setActionStatus({ kind: 'error', message: msg });
     }
   };
@@ -534,7 +533,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     } catch (err: any) {
       if (generation !== dirSizesGeneration.current) return;
       setDirSizes((prev) => ({ ...prev, [path]: 'error' }));
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       setActionStatus({ kind: 'error', message: `Taille de « ${file.name} » : ${msg}` });
     }
   };
@@ -562,7 +561,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       setNewFileOpen(false);
       setNewFileNameInput('');
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || 'Erreur lors de la création du fichier';
+      const msg = errorMessage(err, 'Erreur lors de la création du fichier');
       setModalError(msg);
     } finally {
       setIsSubmitting(false);
@@ -586,7 +585,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       setNewFolderModalOpen(false);
       setNewFolderNameInput('');
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || 'Erreur lors de la création du dossier';
+      const msg = errorMessage(err, 'Erreur lors de la création du dossier');
       setModalError(msg);
     } finally {
       setIsSubmitting(false);
@@ -613,7 +612,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       }
       setRenameTarget(null);
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || 'Erreur lors du renommage';
+      const msg = errorMessage(err, 'Erreur lors du renommage');
       setModalError(msg);
     } finally {
       setIsSubmitting(false);
@@ -634,7 +633,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       }
       setDeleteTarget(null);
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || 'Erreur lors de la suppression';
+      const msg = errorMessage(err, 'Erreur lors de la suppression');
       setModalError(msg);
     } finally {
       setIsSubmitting(false);
@@ -1207,9 +1206,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 {/* Modified date */}
                 <div
                   className="col-span-2 text-right text-[11px] text-fg-muted"
-                  title={formatDateTimeFull(file.modified_at)}
+                  title={formatDateTimeFull(file.modified_at, locale)}
                 >
-                  {formatDate(file.modified_at)}
+                  {formatDate(file.modified_at, undefined, locale)}
                 </div>
 
                 {/* Permissions / Attr */}

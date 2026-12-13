@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Orbit",
+        "width": 1180,
+        "height": 760,
+        "minWidth": 840,
+        "minHeight": 540,
+        "transparent": false,
+        "decorations": true
+      }
+    ]
+  },
+  "bundle": {
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage"
+    ],
+    "category": "Utility",
+    "shortDescription": "Modern SFTP & S3 desktop client",
+    "linux": {
+      "deb": {
+        "section": "net"
+      }
+    },
+    "longDescription": "Orbit is a fast SFTP and S3 desktop client: dual-pane drag and drop, Quick Look previews, editing remote files locally and credentials kept in the system keyring."
+  }
+}

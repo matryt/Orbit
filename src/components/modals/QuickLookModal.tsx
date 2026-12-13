@@ -4,9 +4,11 @@ import { FileIcon } from '../explorer/FileIcon';
 import { formatBytes, formatDate } from '../../lib/utils';
 import { storageApi } from '../../services/storageApi';
 import { X, Copy, Loader2, Folder } from 'lucide-react';
+import { errorMessage } from '../../i18n/errors';
 
 export const QuickLookModal: React.FC = () => {
   const { quickLookFile, setQuickLookFile, activeProfileId, activePane } = useOrbitStore();
+  const locale = useOrbitStore((s) => s.resolvedLanguage);
   const [content, setContent] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
@@ -49,7 +51,7 @@ export const QuickLookModal: React.FC = () => {
       })
       .catch((err) => {
         if (!isCancelled) {
-          const errMsg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+          const errMsg = errorMessage(err);
           setContent(`// Erreur de lecture de l'aperçu:\n// ${errMsg}`);
           setIsLoading(false);
         }
@@ -82,7 +84,7 @@ export const QuickLookModal: React.FC = () => {
                 {quickLookFile.name}
               </h3>
               <p className="text-[10px] text-fg-subtle font-mono">
-                {quickLookFile.is_dir ? 'Dossier' : formatBytes(quickLookFile.size)} • {formatDate(quickLookFile.modified_at)}
+                {quickLookFile.is_dir ? 'Dossier' : formatBytes(quickLookFile.size)} • {formatDate(quickLookFile.modified_at, undefined, locale)}
                 {quickLookFile.owner && ` • ${quickLookFile.owner}${quickLookFile.group ? `:${quickLookFile.group}` : ''}`}
               </p>
             </div>

@@ -51,6 +51,25 @@ export interface ConnectionProfile {
   useSudo?: boolean;
   bastion?: BastionConfig;
   proxy?: ProxyConfig;
+  /** Sidebar folder (flat); absent = top level. See `lib/profileFolders.ts`. */
+  folder?: string;
+  /** Set by the backend: shared file this profile comes from (absent for local profiles). */
+  sharedSource?: string;
+  /** Set by the backend: fields of a shared profile customised locally. */
+  overriddenFields?: string[];
+  /** Set by the backend: local override whose shared profile no longer exists. Unusable. */
+  orphan?: boolean;
+}
+
+export interface SharedSourceStatus {
+  path: string;
+  profileCount: number;
+  error: string | null;
+}
+
+export interface SharedSourcesStatus {
+  sources: SharedSourceStatus[];
+  warnings: string[];
 }
 
 export interface SshConfigImportResult {
@@ -86,13 +105,22 @@ export type LocalEditStatus = 'synced' | 'uploading' | 'conflict' | 'error';
 /** User decision for a local edit in conflict or in error. */
 export type LocalEditAction = 'overwrite' | 'reload' | 'retry';
 
+export interface LocalEditMessage {
+  /** Raw technical text, shown when there is no code or no translation. */
+  message: string;
+  /** Translation key under the `errors` namespace, e.g. 'local_edit.remote_modified'. */
+  code?: string;
+  params?: Record<string, string>;
+}
+
 export interface LocalEditInfo {
   id: string;
   profile_id: string;
   remote_path: string;
   file_name: string;
   status: LocalEditStatus;
-  message: string | null;
+  /** Status note, translated like a backend error (`errorMessage`): code under `errors`, raw text as fallback. */
+  message: LocalEditMessage | null;
   /** RFC 3339 timestamp of the last successful upload. */
   last_synced_at: string | null;
 }
@@ -116,6 +144,8 @@ export interface TransferItem {
    * side still has to stop and clean up, so the destination stays reserved until then.
    */
   inFlight?: boolean;
+  /** True while the backend waits for the connection to come back before retrying. */
+  reconnecting?: boolean;
   /** Folder transfer this file belongs to, if any. */
   groupId?: string;
   error?: string;
@@ -124,7 +154,9 @@ export interface TransferItem {
 export interface ConnectionTestResult {
   success: boolean;
   message: string;
-  logs: string[];
+  logs: import('../lib/connectionLog').ConnectionLogLine[];
+  /** Structured failure from the backend (see `src/lib/backendError.ts`). */
+  error?: import('../lib/backendError').BackendError;
 }
 
 export interface HostKeyPromptRequest {

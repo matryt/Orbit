@@ -11,7 +11,19 @@ import {
   resolveTheme,
   saveThemePreference,
 } from '../lib/theme';
+import {
+  LanguagePreference,
+  SupportedLanguage,
+  effectiveLanguagePreference,
+  getSystemLocales,
+  loadLanguagePreference,
+  resolveLanguage,
+  saveLanguagePreference,
+} from '../i18n/language';
+import i18n, { changeLanguage } from '../i18n';
 import { MOCK_REMOTE_FILES } from '../data/mockData';
+import { editInvalidatesSession, sessionsToDrop } from '../lib/profileSharing';
+import { normalizeFolderName } from '../lib/profileFolders';
 import { storageApi, BackendTransferProgress, isCancelledError, isPermissionDeniedError, isTauri, SftpConnectParams } from '../services/storageApi';
 import { closeSessionsWarning, removeLocalEdit, shouldRefreshAfterSync, upsertLocalEdit } from '../lib/localEdits';
 import {
@@ -43,6 +55,8 @@ import {
   generateTransferId,
   isFinishedStatus,
   pickTransfersToStart,
+  canRetry,
+  prepareRetry,
 } from '../lib/transferQueue';
 import {
   ConflictDecision,
@@ -52,6 +66,7 @@ import {
   planTransferBatch,
   splitDestination,
 } from '../lib/transferConflicts';
+import { errorMessage } from '../i18n/errors';
 
 export interface ActiveDragState {
   source: 'local' | 'remote';
@@ -78,22 +93,47 @@ export interface ExplorerClipboard {
   entries: Pick<FileEntry, 'name' | 'path' | 'is_dir'>[];
 }
 
+export interface CopySecretsFrom {
+  main?: string;
+  bastion?: string;
+  proxy?: string;
+}
+
 interface OrbitState {
   // Profiles
   profiles: ConnectionProfile[];
   activeProfileId: string;
   loadPersistedProfiles: () => Promise<void>;
   setActiveProfile: (id: string) => Promise<void>;
-  addProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
+  addProfile: (
+    profile: ConnectionProfile,
+    secret?: string,
+    bastionSecret?: string,
+    proxySecret?: string,
+    copySecretsFrom?: CopySecretsFrom
+  ) => Promise<void>;
   importProfiles: (profiles: ConnectionProfile[]) => Promise<number>;
   updateProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
   deleteProfile: (id: string) => Promise<void>;
+  /** Drops the local customisations of a shared profile, then reloads profiles. */
+  resetProfileOverride: (id: string) => Promise<void>;
+  /** Reloads profile definitions (e.g. after changing shared sources), keeping connection status. */
+  refreshProfiles: () => Promise<void>;
+  /**
+   * Moves profiles to a sidebar folder (`undefined` = top level) without touching their sessions.
+   * Also used to rename or dissolve a folder.
+   */
+  moveProfilesToFolder: (ids: string[], folder: string | undefined) => Promise<void>;
+  isSharedSourcesModalOpen: boolean;
+  setSharedSourcesModalOpen: (open: boolean) => void;
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
   disconnectProfile: (id: string) => Promise<void>;
 
-  // Editing profile modal state
+  // Editing / duplicating profile modal state
   editingProfile: ConnectionProfile | null;
   setEditingProfile: (profile: ConnectionProfile | null) => void;
+  duplicatingProfile: ConnectionProfile | null;
+  setDuplicatingProfile: (profile: ConnectionProfile | null) => void;
 
   // Connection state & error
   isConnecting: boolean;
@@ -162,6 +202,12 @@ interface OrbitState {
   setTheme: (theme: ThemePreference) => void;
   syncSystemTheme: () => void;
 
+  // UI language
+  language: LanguagePreference;
+  resolvedLanguage: SupportedLanguage;
+  setLanguage: (language: LanguagePreference) => void;
+  syncSystemLanguage: () => void;
+
   // Quick Look modal
   quickLookFile: FileEntry | null;
   setQuickLookFile: (file: FileEntry | null) => void;
@@ -175,6 +221,8 @@ interface OrbitState {
   pauseTransfer: (id: string) => void;
   resumeTransfer: (id: string) => void;
   cancelTransfer: (id: string) => void;
+  /** Re-queues a failed transfer; it resumes where the failed attempt stopped when possible. */
+  retryTransfer: (id: string) => void;
   clearCompletedTransfers: () => void;
   /** Starts queued transfers within the available concurrency slots. */
   processTransferQueue: () => void;
@@ -207,6 +255,8 @@ interface OrbitState {
   pauseTransferGroup: (groupId: string) => void;
   resumeTransferGroup: (groupId: string) => void;
   cancelTransferGroup: (groupId: string) => void;
+  /** Re-queues the failed files of a folder transfer. */
+  retryTransferGroup: (groupId: string) => void;
   transferConflict: TransferConflictPrompt | null;
   /** Answers the current conflict prompt; `null` cancels the whole batch. */
   resolveTransferConflict: (decision: ConflictDecision | null) => void;
@@ -232,6 +282,9 @@ interface OrbitState {
   // Modals
   isNewConnectionModalOpen: boolean;
   setNewConnectionModalOpen: (open: boolean) => void;
+  /** Folder pre-filled in the new connection form (set by `openNewConnectionInFolder`). */
+  newConnectionFolder: string | undefined;
+  openNewConnectionInFolder: (folder: string) => void;
   isExportModalOpen: boolean;
   setExportModalOpen: (open: boolean) => void;
   isImportModalOpen: boolean;
@@ -270,6 +323,17 @@ function shouldAutoPromptUpdate(state: OrbitState, result: UpdateCheckResult | n
 
 let remoteNavGen = 0;
 let localNavGen = 0;
+// Profiles whose in-memory `useSudo: true` comes from a runtime sudo elevation, not from the
+// saved definition. Reloading profiles must neither drop those sessions nor reset the flag.
+const elevatedProfileIds = new Set<string>();
+
+/**
+ * The profile as saved: drops a runtime sudo elevation, which lives in memory only. Use it
+ * wherever a profile is copied into a definition (edit form, duplicate, export).
+ */
+export function savedProfileDefinition(profile: ConnectionProfile): ConnectionProfile {
+  return elevatedProfileIds.has(profile.id) ? { ...profile, useSudo: false } : profile;
+}
 
 // ─── Transfers ────────────────────────────────────────────────────────────────
 
@@ -443,14 +507,14 @@ async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
       await storageApi.downloadFile(tx.profileId ?? undefined, tx.id, tx.remotePath, tx.localPath, onProgress);
     }
     // The file made it: show it as completed even if a late cancellation was requested.
-    updateTransfer(set, tx.id, { status: 'completed', speedBps: 0 });
+    updateTransfer(set, tx.id, { status: 'completed', speedBps: 0, reconnecting: false });
   } catch (err: any) {
     if (isCancelledError(err) || pendingCancels.has(tx.id)) {
-      updateTransfer(set, tx.id, { status: 'cancelled', speedBps: 0 });
+      updateTransfer(set, tx.id, { status: 'cancelled', speedBps: 0, reconnecting: false });
     } else {
       console.error(`[Orbit] ${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
-      const errorMsg = typeof err === 'string' ? err : err?.message || 'Erreur lors du transfert';
-      updateTransfer(set, tx.id, { status: 'failed', speedBps: 0, error: errorMsg });
+      const errorMsg = errorMessage(err, 'Erreur lors du transfert');
+      updateTransfer(set, tx.id, { status: 'failed', speedBps: 0, error: errorMsg, reconnecting: false });
     }
   } finally {
     pendingCancels.delete(tx.id);
@@ -512,7 +576,7 @@ async function copyEntriesInto(
         await storageApi.copyLocalItem(entry.path, dstPath);
       }
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       errors.push(`${entry.name} : ${msg}`);
     }
   }
@@ -526,6 +590,7 @@ async function copyEntriesInto(
 }
 
 const initialThemePreference = loadThemePreference();
+const initialLanguagePreference = effectiveLanguagePreference(loadLanguagePreference());
 
 function syncNativeWindowTheme(theme: ThemePreference): void {
   if (!isTauri()) return;
@@ -551,6 +616,21 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     syncNativeWindowTheme(preference);
     if (resolved !== get().resolvedTheme) {
       set({ resolvedTheme: resolved });
+    }
+  },
+  language: initialLanguagePreference,
+  resolvedLanguage: resolveLanguage(initialLanguagePreference, getSystemLocales()),
+  setLanguage: (language) => {
+    saveLanguagePreference(language);
+    const resolved = resolveLanguage(language, getSystemLocales());
+    changeLanguage(resolved);
+    set({ language, resolvedLanguage: resolved });
+  },
+  syncSystemLanguage: () => {
+    const resolved = resolveLanguage(get().language, getSystemLocales());
+    if (resolved !== get().resolvedLanguage) {
+      changeLanguage(resolved);
+      set({ resolvedLanguage: resolved });
     }
   },
   profiles: [],
@@ -608,22 +688,35 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
   },
 
-  addProfile: async (profile, secret, bastionSecret, proxySecret) => {
+  addProfile: async (profile, secret, bastionSecret, proxySecret, copySecretsFrom) => {
+    const writtenSecretIds: string[] = [];
+    const writeOrCopySecret = async (
+      targetId: string,
+      explicitSecret: string | undefined,
+      sourceId: string | undefined,
+      label: string
+    ) => {
+      if (explicitSecret) {
+        await storageApi.saveSecret(targetId, explicitSecret);
+        writtenSecretIds.push(targetId);
+      } else if (sourceId) {
+        const copied = await storageApi.copySecret(sourceId, targetId);
+        if (!copied) {
+          throw new Error(`Le secret ${label} de la connexion source est introuvable dans le trousseau.`);
+        }
+        writtenSecretIds.push(targetId);
+      }
+    };
+
     try {
+      await writeOrCopySecret(profile.id, secret, copySecretsFrom?.main, 'principal');
+      await writeOrCopySecret(`${profile.id}:bastion`, bastionSecret, copySecretsFrom?.bastion, 'du bastion');
+      await writeOrCopySecret(`${profile.id}:proxy`, proxySecret, copySecretsFrom?.proxy, 'du proxy');
       await storageApi.saveProfile(profile);
     } catch (err) {
-      console.error('Failed to persist profile to connections.json:', err);
+      await Promise.allSettled(writtenSecretIds.map((id) => storageApi.deleteSecret(id)));
+      console.error('Failed to persist profile or secrets:', err);
       throw err;
-    }
-
-    if (secret) {
-      await storageApi.saveSecret(profile.id, secret);
-    }
-    if (bastionSecret) {
-      await storageApi.saveSecret(`${profile.id}:bastion`, bastionSecret);
-    }
-    if (proxySecret) {
-      await storageApi.saveSecret(`${profile.id}:proxy`, proxySecret);
     }
 
     set((state) => {
@@ -664,9 +757,17 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
 
   editingProfile: null,
-  setEditingProfile: (profile) => set({ editingProfile: profile, isNewConnectionModalOpen: profile !== null }),
+  setEditingProfile: (profile) =>
+    set({ editingProfile: profile && savedProfileDefinition(profile), duplicatingProfile: null, isNewConnectionModalOpen: profile !== null }),
+  duplicatingProfile: null,
+  setDuplicatingProfile: (profile) =>
+    set({ duplicatingProfile: profile && savedProfileDefinition(profile), editingProfile: null, isNewConnectionModalOpen: profile !== null }),
 
   updateProfile: async (profile, secret, bastionSecret, proxySecret) => {
+    // Compare with the definition the live session was opened with, before it is replaced.
+    const previous = get().profiles.find((p) => p.id === profile.id);
+    const staleSession = editInvalidatesSession(previous, profile, elevatedProfileIds);
+    const wasConnected = previous?.status === 'connected';
     try {
       await storageApi.saveProfile(profile);
     } catch (err) {
@@ -696,15 +797,38 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     }
 
+    // Close a session opened with the old definition *before* publishing the new one, so it can
+    // never be used under the edited definition (even if the reload below fails).
+    if (staleSession) {
+      await get().disconnectProfile(profile.id);
+    }
+    // A kept session stays elevated, unless sudo is now part of the saved definition.
+    if (staleSession || profile.useSudo) elevatedProfileIds.delete(profile.id);
+    const keepsElevation = elevatedProfileIds.has(profile.id);
+
     const nextNamespace = storageNamespaceKey(profile);
     set((state) => ({
-      profiles: state.profiles.map((p) => (p.id === profile.id ? profile : p)),
+      profiles: state.profiles.map((p) => {
+        if (p.id !== profile.id) return p;
+        // The form works from a snapshot: a kept session keeps its live status.
+        if (staleSession) return { ...profile, status: 'idle' };
+        return { ...profile, status: p.status, ...(keepsElevation ? { useSudo: true } : {}) };
+      }),
       ...(state.clipboard?.profileId === profile.id && state.clipboard.namespace !== nextNamespace
         ? { clipboard: null }
         : {}),
     }));
 
-    if (get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
+    // Shared profiles: reload the merged view so overridden fields reflect what was stored.
+    if (profile.sharedSource) {
+      await get().refreshProfiles();
+    }
+
+    // Reconnect only when needed: an edit that keeps the connection definition and secrets
+    // (name, folder, favorite...) must not restart a live session and reset its view.
+    const newSecret = Boolean(secret || bastionSecret || proxySecret);
+    const needsConnection = staleSession || newSecret || !wasConnected;
+    if (needsConnection && get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
       await get().connectProfile(profile.id, secret);
     }
   },
@@ -738,9 +862,12 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       console.error('Failed to disconnect session:', err);
     }
 
+    // A runtime sudo elevation ends with its session: the next connection must use the saved
+    // definition, never start as root without a new elevation.
+    const wasElevated = elevatedProfileIds.delete(id);
     set((state) => ({
       profiles: state.profiles.map((p) =>
-        p.id === id ? { ...p, status: 'idle' } : p
+        p.id === id ? { ...p, status: 'idle', ...(wasElevated ? { useSudo: false } : {}) } : p
       ),
       ...(state.activeProfileId === id
         ? {
@@ -758,6 +885,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   deleteProfile: async (id: string) => {
     try {
       await storageApi.deleteProfile(id);
+      elevatedProfileIds.delete(id);
     } catch (err) {
       console.error('Failed to delete profile from storage:', err);
       throw err;
@@ -790,6 +918,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   connectProfile: async (profileId, secret) => {
     const profile = get().profiles.find((p) => p.id === profileId);
     if (!profile) return;
+    if (profile.orphan) {
+      if (get().activeProfileId === profileId) set({ connectionError: i18n.t('profiles.orphanMessage') });
+      return;
+    }
 
     set({ isConnecting: true, connectionError: null });
 
@@ -867,7 +999,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         }));
         return;
       }
-      const errMsg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const errMsg = errorMessage(err);
       set((state) => ({
         profiles: state.profiles.map((p) =>
           p.id === profileId ? { ...p, status: 'error' } : p
@@ -927,7 +1059,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
         ? `Accès refusé : permissions insuffisantes pour ouvrir « ${path} »`
-        : `Impossible d'accéder au dossier distant « ${path} » : ${err?.message || err}`;
+        : `Impossible d'accéder au dossier distant « ${path} » : ${errorMessage(err)}`;
 
       set({
         isLoadingFiles: false,
@@ -957,7 +1089,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await storageApi.openInExternalTerminal(initiatingProfileId, targetPath);
     } catch (err: any) {
       if (get().activeProfileId !== initiatingProfileId) return;
-      const errMsg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const errMsg = errorMessage(err);
       console.error('Failed to open external terminal:', errMsg);
       set({ connectionError: `Erreur terminal : ${errMsg}` });
     }
@@ -995,6 +1127,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
       if (get().activeProfileId !== initiatingProfileId) return;
 
+      if (!profile.useSudo) elevatedProfileIds.add(initiatingProfileId);
       set((state) => ({
         profiles: state.profiles.map((p) =>
           p.id === initiatingProfileId ? { ...p, status: 'connected', useSudo: true } : p
@@ -1008,7 +1141,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await setCurrentPath(destination);
     } catch (err: any) {
       if (get().activeProfileId !== initiatingProfileId) return;
-      const errMsg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const errMsg = errorMessage(err);
       // Retain existing connected status on profile rather than destroying the session
       set({
         isConnecting: false,
@@ -1112,7 +1245,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
         ? `Accès refusé : permissions insuffisantes pour ouvrir « ${path} »`
-        : `Impossible d'accéder au dossier local « ${path} » : ${err?.message || err}`;
+        : `Impossible d'accéder au dossier local « ${path} » : ${errorMessage(err)}`;
 
       set({
         isLoadingLocalFiles: false,
@@ -1325,21 +1458,41 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     get().processTransferQueue();
   },
 
+  retryTransfer: (id) => {
+    const tx = get().transfers.find((t) => t.id === id);
+    if (!tx || !canRetry(tx)) return;
+    set((state) => ({
+      transfers: state.transfers.map((t) => (t.id === id ? prepareRetry(t) : t)),
+      isTransferDrawerOpen: true,
+    }));
+    get().processTransferQueue();
+  },
+
   clearCompletedTransfers: () => {
+    const removedFailed: string[] = [];
     set((state) => {
       const settledGroups = new Set(
         state.transferGroups
           .filter((g) => isGroupSettled(g, state.transfers.filter((t) => t.groupId === g.id)))
           .map((g) => g.id)
       );
+      const kept: TransferItem[] = [];
+      for (const tx of state.transfers) {
+        // Keep cancelled transfers whose backend call is still stopping: they hold their destination.
+        const keep =
+          (!isFinishedStatus(tx.status) || tx.inFlight) && !(tx.groupId && settledGroups.has(tx.groupId));
+        if (keep) kept.push(tx);
+        else if (tx.status === 'failed') removedFailed.push(tx.id);
+      }
       return {
         transferGroups: state.transferGroups.filter((g) => !settledGroups.has(g.id)),
-        // Keep cancelled transfers whose backend call is still stopping: they hold their destination.
-        transfers: state.transfers.filter(
-          (tx) => (!isFinishedStatus(tx.status) || tx.inFlight) && !(tx.groupId && settledGroups.has(tx.groupId))
-        ),
+        transfers: kept,
       };
     });
+    // A failed transfer that will not be retried no longer needs its partial data.
+    for (const id of removedFailed) {
+      storageApi.discardTransfer(id).catch(() => {});
+    }
   },
 
   uploadFile: (localPath, remotePath, fileName) =>
@@ -1464,7 +1617,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       } catch (err: any) {
         console.error('[Orbit] Folder transfer failed:', err);
         if (!isCancelled()) {
-          setPhase('failed', typeof err === 'string' ? err : err?.message || 'Erreur lors du transfert du dossier');
+          setPhase('failed', errorMessage(err, 'Erreur lors du transfert du dossier'));
         }
       }
     };
@@ -1519,6 +1672,17 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
   },
 
+  retryTransferGroup: (groupId) => {
+    const group = get().transferGroups.find((g) => g.id === groupId);
+    if (!group || group.phase !== 'ready') return;
+    set((state) => ({
+      transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, paused: false } : g)),
+      transfers: state.transfers.map((t) => (t.groupId === groupId && canRetry(t) ? prepareRetry(t) : t)),
+      isTransferDrawerOpen: true,
+    }));
+    get().processTransferQueue();
+  },
+
   transferConflict: null,
   resolveTransferConflict: (decision) => {
     const resolve = conflictResolver;
@@ -1550,8 +1714,103 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   setActiveDrag: (drag) => set({ activeDrag: drag }),
 
   isNewConnectionModalOpen: false,
-  setNewConnectionModalOpen: (open) => set({ isNewConnectionModalOpen: open }),
+  setNewConnectionModalOpen: (open) =>
+    set({ isNewConnectionModalOpen: open, editingProfile: null, duplicatingProfile: null, newConnectionFolder: undefined }),
+  newConnectionFolder: undefined,
+  openNewConnectionInFolder: (folder) =>
+    set({ isNewConnectionModalOpen: true, editingProfile: null, duplicatingProfile: null, newConnectionFolder: folder }),
 
+  isSharedSourcesModalOpen: false,
+  setSharedSourcesModalOpen: (open) => set({ isSharedSourcesModalOpen: open }),
+  resetProfileOverride: async (id: string) => {
+    await storageApi.resetProfileOverride(id);
+    await get().refreshProfiles();
+  },
+  moveProfilesToFolder: async (ids, folder) => {
+    const target = normalizeFolderName(folder);
+    const wanted = new Set(ids);
+    // Orphans cannot be saved anymore; profiles already in place need no write.
+    const toMove = get()
+      .profiles.filter((p) => wanted.has(p.id) && !p.orphan && normalizeFolderName(p.folder) !== target)
+      .map((p) => p.id);
+    if (toMove.length === 0) return;
+
+    // A single backend write that changes only the folder: the move is all-or-nothing, never
+    // overwrites fields saved meanwhile and skips profiles deleted meanwhile. It returns the
+    // resulting folder state, so no reload is needed (a reload could drop live sessions).
+    let updates: Awaited<ReturnType<typeof storageApi.setProfilesFolder>>;
+    try {
+      updates = await storageApi.setProfilesFolder(toMove, target);
+    } catch (err) {
+      // Local and shared profiles are stored in two files: the first write may have succeeded.
+      // Reload so the sidebar shows what was actually stored (elevated sessions are kept).
+      try {
+        await get().refreshProfiles();
+      } catch (reloadErr) {
+        console.error('Failed to reload profiles after a failed move:', reloadErr);
+      }
+      throw err;
+    }
+    const byId = new Map(updates.map((u) => [u.id, u]));
+    set((state) => ({
+      profiles: state.profiles.map((p) => {
+        const update = byId.get(p.id);
+        if (!update) return p;
+        return {
+          ...p,
+          folder: update.folder ?? undefined,
+          ...(update.overriddenFields ? { overriddenFields: update.overriddenFields } : {}),
+        };
+      }),
+    }));
+
+    // The backend skips profiles it cannot find (deleted meanwhile, or a shared source that
+    // became unreadable). One that is still listed was not moved: report it.
+    const notMoved = get().profiles.filter((p) => toMove.includes(p.id) && !byId.has(p.id));
+    if (notMoved.length > 0) {
+      throw new Error(
+        `${notMoved.map((p) => p.name).join(', ')} : profil introuvable, rechargez les connexions (source partagée illisible ?).`
+      );
+    }
+  },
+
+  refreshProfiles: async () => {
+    const persisted = await storageApi.loadProfiles();
+    // Close sessions that no longer match their definition (removed, orphaned or redefined)
+    // before exposing the new definitions, so no operation reaches a stale server.
+    for (const id of sessionsToDrop(get().profiles, persisted, elevatedProfileIds)) {
+      await get().disconnectProfile(id);
+    }
+    // The marker only tracks an elevation beyond the saved definition: drop it once the profile
+    // is gone or its saved definition enables sudo itself.
+    for (const id of elevatedProfileIds) {
+      const saved = persisted.find((p) => p.id === id);
+      if (!saved || saved.useSudo) elevatedProfileIds.delete(id);
+    }
+    const activeProfileRemoved = !persisted.some((p) => p.id === get().activeProfileId);
+    // Discard directory reads started for the removed active profile.
+    if (activeProfileRemoved) remoteNavGen++;
+    // Keep live connection status of the sessions that are still valid.
+    set((state) => ({
+      profiles: persisted.map((p) => ({
+        ...p,
+        status: state.profiles.find((old) => old.id === p.id)?.status ?? 'idle',
+        ...(elevatedProfileIds.has(p.id) ? { useSudo: true } : {}),
+      })),
+      // The active profile may have vanished from a removed source: fall back without connecting.
+      ...(activeProfileRemoved
+        ? {
+          activeProfileId: persisted[0]?.id ?? '',
+          remoteFiles: [],
+          currentPath: '/',
+          selectedRemotePath: null,
+          selectedRemotePaths: [],
+          isLoadingFiles: false,
+          remoteNavigationError: null,
+        }
+        : {}),
+    }));
+  },
   isExportModalOpen: false,
   setExportModalOpen: (open) => set({ isExportModalOpen: open }),
 
@@ -1590,7 +1849,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const info = await storageApi.localEditOpen(activeProfileId, remotePath);
       get().applyLocalEditStatus(info);
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       set({ connectionError: `Édition locale : ${msg}` });
     }
   },
@@ -1602,7 +1861,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.localEditResolve(id, action);
     } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || JSON.stringify(err);
+      const msg = errorMessage(err);
       set({ connectionError: `Édition locale : ${msg}` });
     }
   },
@@ -1684,7 +1943,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     } catch (err: any) {
       console.warn('Erreur vérification mise à jour:', err);
-      const msg = typeof err === 'string' ? err : err?.message || 'Impossible de vérifier les mises à jour';
+      const msg = errorMessage(err, 'Impossible de vérifier les mises à jour');
       set({ isCheckingUpdate: false, updateCheckError: msg });
       if (notifyIfUpToDate) {
         set({ isUpdateModalOpen: true });

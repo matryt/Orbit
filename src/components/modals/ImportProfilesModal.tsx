@@ -14,6 +14,7 @@ import {
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import type { ConnectionProfile } from '../../types';
 import { parseAndValidateProfilesJson } from '../../lib/profileImport';
+import { errorMessage } from '../../i18n/errors';
 
 type ImportTab = 'ssh' | 'json';
 
@@ -85,7 +86,7 @@ export const ImportProfilesModal: React.FC = () => {
       if (sshLoadSeqRef.current !== currentSeq) return;
       setDetectedSshProfiles([]);
       setSelectedProfileIds(new Set());
-      setSshError(err.message || 'Erreur lors de la lecture du fichier .ssh/config');
+      setSshError(errorMessage(err, 'Erreur lors de la lecture du fichier .ssh/config'));
     } finally {
       if (sshLoadSeqRef.current === currentSeq) {
         setIsLoadingSsh(false);
@@ -129,7 +130,7 @@ export const ImportProfilesModal: React.FC = () => {
         } catch (readErr: any) {
           setJsonInput('');
           setParsedJsonProfiles([]);
-          setJsonError(`Erreur lors de la lecture du fichier : ${readErr?.message || 'Fichier illisible'}`);
+          setJsonError(`Erreur lors de la lecture du fichier : ${errorMessage(readErr, 'Fichier illisible')}`);
         }
       }
     } catch (err) {
@@ -236,7 +237,7 @@ export const ImportProfilesModal: React.FC = () => {
         handleClose();
       }, 1200);
     } catch (err: any) {
-      alert(`Erreur d'importation : ${err.message || 'Erreur inconnue'}`);
+      alert(`Erreur d'importation : ${errorMessage(err, 'Erreur inconnue')}`);
     } finally {
       setIsImporting(false);
     }

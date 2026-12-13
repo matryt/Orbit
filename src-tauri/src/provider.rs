@@ -1,6 +1,6 @@
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::models::{DirSize, FileEntry, RemoteFingerprint, SudoCapability};
-use crate::transfer::TransferHandle;
+use crate::transfer::{ResumePoint, TransferHandle};
 use crate::walk::WalkEntry;
 use async_trait::async_trait;
 use std::path::PathBuf;
@@ -8,6 +8,13 @@ use std::path::PathBuf;
 /// Largest preview the webview may request (the UI asks for 2 MiB). The size comes from the
 /// IPC caller: unbounded, a huge value would allocate gigabytes or abort the app.
 pub const MAX_PREVIEW_BYTES: usize = 8 * 1024 * 1024;
+
+/// Deletes the local partial file a resume point holds, if any.
+pub async fn discard_local_partial(point: &ResumePoint) {
+    if let Some(partial) = point.local_partial() {
+        let _ = tokio::fs::remove_file(partial).await;
+    }
+}
 
 /// Bounds a preview size requested over IPC to `MAX_PREVIEW_BYTES`.
 pub fn clamp_preview_len(max_bytes: usize) -> usize {
@@ -89,9 +96,16 @@ pub trait StorageProvider: Send + Sync {
             .await?
             .into_iter()
             .find(|e| e.path == trimmed)
-            .ok_or_else(|| AppError::NotFound(format!("Fichier distant introuvable : {path}")))?;
+            .ok_or_else(|| {
+                AppError::NotFound(
+                    coded("remote.not_found", format!("Remote file not found: {path}"))
+                        .with("path", path),
+                )
+            })?;
         if entry.is_dir {
-            return Err(AppError::InvalidPath(format!("{path} est un dossier")));
+            return Err(AppError::InvalidPath(
+                coded("remote.is_directory", format!("{path} is a directory")).with("path", path),
+            ));
         }
         Ok(RemoteFingerprint {
             size: entry.size,
@@ -104,13 +118,33 @@ pub trait StorageProvider: Send + Sync {
     /// Only object storages support it; the default implementation rejects the request.
     async fn presigned_url(&self, path: &str, expires_in_secs: u64) -> Result<String, AppError> {
         let _ = (path, expires_in_secs);
-        Err(AppError::Config(
-            "Les liens de partage ne sont disponibles que pour les connexions S3".to_string(),
-        ))
+        Err(AppError::Config(coded(
+            "share.s3_only",
+            "Share links are only available for S3 connections",
+        )))
     }
 
     fn is_elevated(&self) -> bool {
         false
+    }
+
+    /// Cheap check that the underlying connection is still open. Providers without a
+    /// long-lived session (S3) are always connected.
+    fn is_connected(&self) -> bool {
+        true
+    }
+
+    /// Round trip (bounded in time) checking that the connection still answers.
+    async fn health_check(&self) -> bool {
+        self.is_connected()
+    }
+
+    /// Releases what an abandoned resume point holds: local partial file, remote temporary
+    /// file or pending multipart upload. The local partial is always deleted; returns whether
+    /// the server-side leftovers are gone (`false` when the server could not be reached).
+    async fn discard_resume_point(&self, point: ResumePoint) -> bool {
+        discard_local_partial(&point).await;
+        true
     }
 
     fn sudo_capability(&self) -> SudoCapability {

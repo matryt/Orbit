@@ -40,6 +40,58 @@ pub struct ConnectionProfile {
     pub bastion: Option<BastionConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyConfig>,
+    /// Sidebar folder the profile is grouped under (`None` = top level). Flat, no nesting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Runtime only: path of the shared file this profile comes from (`None` for local profiles).
+    /// Never persisted in `connections.json`.
+    #[serde(
+        rename = "sharedSource",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub shared_source: Option<String>,
+    /// Runtime only: fields of a shared profile customised by a local override.
+    #[serde(
+        rename = "overriddenFields",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub overridden_fields: Vec<String>,
+    /// Runtime only: local override whose shared profile no longer exists. Unusable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub orphan: bool,
+}
+
+impl ConnectionProfile {
+    /// Clears the runtime-only metadata so the profile can be persisted locally.
+    pub fn strip_shared_metadata(&mut self) {
+        self.shared_source = None;
+        self.overridden_fields.clear();
+        self.orphan = false;
+    }
+
+    /// Trims the folder name and maps a blank one to "no folder".
+    pub fn normalize_folder(&mut self) {
+        self.folder = normalize_folder_name(self.folder.as_deref());
+    }
+}
+
+/// Longest folder name, in UTF-16 code units to match the frontend's `String.length` check.
+pub const MAX_FOLDER_NAME_LENGTH: usize = 64;
+
+/// Trimmed folder name capped at `MAX_FOLDER_NAME_LENGTH`, or `None` when blank.
+pub fn normalize_folder_name(folder: Option<&str>) -> Option<String> {
+    let trimmed = folder.map(str::trim).filter(|f| !f.is_empty())?;
+    let mut units = 0;
+    let capped: String = trimmed
+        .chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= MAX_FOLDER_NAME_LENGTH
+        })
+        .collect();
+    Some(capped.trim_end().to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,6 +208,15 @@ pub struct SftpConnectConfig {
     pub bastion: Option<BastionConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyConfig>,
+    /// Optional profile ID override for resolving the target secret (`Some("")` skips keyring).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_profile_id: Option<String>,
+    /// Optional profile ID override for resolving the custom bastion secret (`Some("")` skips keyring).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bastion_secret_profile_id: Option<String>,
+    /// Optional profile ID override for resolving the proxy secret (`Some("")` skips keyring).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_secret_profile_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,11 +259,14 @@ pub struct SftpSessionInfo {
     pub sudo_capability: SudoCapability,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ConnectionTestResult {
     pub success: bool,
     pub message: String,
-    pub logs: Vec<String>,
+    pub logs: Vec<crate::connection_log::LogLine>,
+    /// Structured failure, translated by the frontend; `message` stays the raw text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<crate::error::AppError>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +323,39 @@ mod tests {
     }
 
     #[test]
+    fn test_connection_profile_folder_serde_and_normalization() {
+        let json = r#"{"id": "p", "name": "P", "type": "sftp", "folder": "  Clients  "}"#;
+        let mut profile: ConnectionProfile = serde_json::from_str(json).unwrap();
+        profile.normalize_folder();
+        assert_eq!(profile.folder.as_deref(), Some("Clients"));
+
+        profile.folder = Some("   ".into());
+        profile.normalize_folder();
+        assert_eq!(profile.folder, None);
+        // No folder: the key is omitted so older files stay unchanged.
+        let serialized = serde_json::to_string(&profile).unwrap();
+        assert!(!serialized.contains("folder"));
+    }
+
+    #[test]
+    fn folder_names_are_capped_in_utf16_units() {
+        let long = "a".repeat(80);
+        assert_eq!(normalize_folder_name(Some(&long)).unwrap().len(), 64);
+        // An emoji (2 UTF-16 units) straddling the limit is dropped whole, never split.
+        let straddling = format!("{}😀", "a".repeat(63));
+        assert_eq!(
+            normalize_folder_name(Some(&straddling)).as_deref(),
+            Some("a".repeat(63).as_str())
+        );
+        // Spaces exposed by the cut are trimmed.
+        let spaced = format!("{} b", "a".repeat(63));
+        assert_eq!(
+            normalize_folder_name(Some(&spaced)).as_deref(),
+            Some("a".repeat(63).as_str())
+        );
+    }
+
+    #[test]
     fn test_connection_profile_bastion_and_proxy_serde() {
         let json = r#"{
             "id": "prof-with-jump",
@@ -298,5 +395,36 @@ mod tests {
         assert_eq!(parsed["bastion"]["enabled"], true);
         assert_eq!(parsed["proxy"]["proxyType"], "socks5");
         assert_eq!(parsed["proxy"]["port"], 1080);
+    }
+
+    #[test]
+    fn test_sftp_connect_config_secret_source_overrides_default_to_none() {
+        let json = r#"{
+            "profile_id": "test-1",
+            "host": "example.com",
+            "port": 22,
+            "username": "deploy"
+        }"#;
+        let cfg: SftpConnectConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.secret_profile_id, None);
+        assert_eq!(cfg.bastion_secret_profile_id, None);
+        assert_eq!(cfg.proxy_secret_profile_id, None);
+
+        let with_overrides = r#"{
+            "profile_id": "test-1",
+            "host": "example.com",
+            "port": 22,
+            "username": "deploy",
+            "secret_profile_id": "",
+            "bastion_secret_profile_id": "prof-source",
+            "proxy_secret_profile_id": "prof-source"
+        }"#;
+        let cfg2: SftpConnectConfig = serde_json::from_str(with_overrides).unwrap();
+        assert_eq!(cfg2.secret_profile_id.as_deref(), Some(""));
+        assert_eq!(
+            cfg2.bastion_secret_profile_id.as_deref(),
+            Some("prof-source")
+        );
+        assert_eq!(cfg2.proxy_secret_profile_id.as_deref(), Some("prof-source"));
     }
 }

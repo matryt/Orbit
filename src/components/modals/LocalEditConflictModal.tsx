@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { GitCompare } from 'lucide-react';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { pendingConflict } from '../../lib/localEdits';
+import { errorMessage } from '../../i18n/errors';
 
 /** Asks what to do when a locally edited file also changed on the server. */
 export const LocalEditConflictModal: React.FC = () => {
@@ -47,7 +48,7 @@ export const LocalEditConflictModal: React.FC = () => {
         </div>
 
         <p className="text-xs text-fg-muted mb-4 bg-fill-subtle p-2.5 rounded-lg border border-border-subtle">
-          {conflict.message || 'Le fichier a été modifié sur le serveur depuis son ouverture.'} Votre dernier
+          {errorMessage(conflict.message, 'Le fichier a été modifié sur le serveur depuis son ouverture.')} Votre dernier
           enregistrement n'a pas été envoyé.
         </p>
 
