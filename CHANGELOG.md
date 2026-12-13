@@ -5,7 +5,26 @@ Toutes les modifications notables apportées au projet Orbit sont documentées d
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-12
+
+### 🚀 Nouveautés majeures
+
+* **Sources de profils partagées avec surcharges locales** :
+  - Lecture de profils de connexion depuis des fichiers JSON partagés (par exemple un dépôt git cloné par l'équipe), déclarés dans la nouvelle modale « Sources » (`shared_sources.json`), avec résolution locale de `${USER}` et `${env:NOM}`.
+  - Chaque utilisateur peut personnaliser localement un profil partagé (nom, utilisateur, méthode d'authentification, clé, socket d'agent, sudo, clé d'accès S3, dossier) : seuls les champs modifiés sont stockés dans `overrides.json`, et l'action « Réinitialiser » revient à la version partagée.
+  - Badges « partagé » et « orphelin » dans la barre latérale ; les champs imposés par la source sont verrouillés dans le formulaire d'édition.
+  - Une surcharge dont le profil partagé a disparu devient orpheline : connexion, test, édition et usage comme bastion sont refusés, elle peut seulement être supprimée. Une source illisible masque ses profils au lieu de bloquer l'application.
+
+* **Dossiers de connexions dans la barre latérale** :
+  - Champ « Dossier » facultatif dans le formulaire de connexion, avec suggestions des dossiers existants.
+  - Dossiers repliables (état mémorisé), menu de dossier (nouvelle connexion ici, renommer / fusionner, retirer le dossier) et action « Déplacer vers... » sur chaque connexion, sans couper la session ouverte.
+  - Le dossier est conservé à l'export et à l'import JSON.
+
+* **Duplication de profils de connexion** : nouvelle action pour créer une copie d'un profil existant.
+
+* **Reprise des transferts interrompus** :
+  - Les envois et téléchargements interrompus (coupure réseau, reconnexion) reprennent là où ils s'étaient arrêtés au lieu de repartir de zéro ; les envois SFTP passent par un fichier temporaire jusqu'à leur fin.
+  - Bouton « Réessayer » sur les transferts en échec, indication de reconnexion dans la file, et nettoyage des fichiers partiels lorsqu'un transfert est abandonné.
 
 ### 🐧 Support Linux
 
@@ -19,6 +38,16 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ### 🔒 Sécurité
 
 * **Terminal externe via bastion avec clé** : un nom d'utilisateur ou d'hôte de bastion contenant des métacaractères shell (`x$(commande)`) était recopié tel quel dans le `ProxyCommand` d'OpenSSH, qui l'exécute via un shell : ouvrir le terminal d'un profil importé ou partagé pouvait lancer une commande locale (macOS, Windows et Linux). Ces noms sont désormais refusés sur ce chemin.
+* **Dépendances** : `p521` passe en 0.14.1 (RUSTSEC-2026-0662, fuite possible de clés privées via les API de signature avec prehash), et mise à jour de `ecdsa` 0.17.0 (version retirée) et `pin-project-lite`.
+
+### ⚡ Améliorations & Stabilité
+
+* **Clés PuTTY (`.ppk`) dans le terminal externe** : les clés de la cible et du bastion sont converties en copie OpenSSH (droits `0600` sous Unix) avant de lancer `ssh`, qui refuse le format PuTTY. Une clé chiffrée est rechiffrée avec la même phrase secrète, lue dans le trousseau. PuTTY reçoit toujours le `.ppk` d'origine.
+* **Fondations de la traduction** : mise en place d'i18next, erreurs du backend et journaux de test de connexion structurés en codes traduisibles. L'interface reste **uniquement en français** dans cette version, le temps de terminer la traduction ; la version anglaise arrivera dans une prochaine release.
+* **Édition de profils** : une session devenue invalide après la modification d'un profil est fermée avant que la nouvelle définition soit appliquée.
+* **Dépendances** : mise à jour de `russh-sftp` (4.0), `notify` (9.0) et des dépendances frontend.
+
+---
 
 ## [0.6.0] - 2026-12-03
 
