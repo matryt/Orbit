@@ -3,7 +3,7 @@ import i18n from '../i18n';
 import { errorMessage } from '../i18n/errors';
 import { rawErrorMessage } from '../lib/backendError';
 import { localLogLine } from '../lib/connectionLog';
-import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
+import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HistoryEntry, HistorySettings, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
 
@@ -63,6 +63,12 @@ function withTranslatedMessage(
 }
 
 /** Connection test result for a command that failed before producing one. */
+/** In-memory history used outside Tauri (browser dev mode). */
+const mockHistory: { settings: HistorySettings; entries: HistoryEntry[] } = {
+  settings: { enabled: null, maxEntries: 100 },
+  entries: [],
+};
+
 function failedTest(err: unknown): ConnectionTestResult {
   return {
     success: false,
@@ -681,5 +687,47 @@ export const storageApi = {
       profileId,
       remotePath: remotePath || null,
     });
+  },
+
+  async historyGetSettings(): Promise<HistorySettings> {
+    if (!isTauri()) return { ...mockHistory.settings };
+    return await invoke<HistorySettings>('history_get_settings');
+  },
+
+  /** Saves the settings; `clearExisting` also deletes the recorded entries. */
+  async historySetSettings(settings: HistorySettings, clearExisting = false): Promise<HistorySettings> {
+    if (!isTauri()) {
+      mockHistory.settings = { ...settings };
+      if (clearExisting) mockHistory.entries = [];
+      mockHistory.entries = mockHistory.entries.slice(0, settings.maxEntries);
+      return { ...mockHistory.settings };
+    }
+    return await invoke<HistorySettings>('history_set_settings', { settings, clearExisting });
+  },
+
+  /** Inserts or updates an entry; the backend ignores it unless the history is enabled. */
+  async historyRecord(entry: HistoryEntry): Promise<void> {
+    if (!isTauri()) {
+      if (mockHistory.settings.enabled !== true) return;
+      const others = mockHistory.entries.filter((e) => e.id !== entry.id);
+      mockHistory.entries = [...others, entry]
+        .sort((a, b) => b.startedAt - a.startedAt)
+        .slice(0, mockHistory.settings.maxEntries);
+      return;
+    }
+    await invoke('history_record', { entry });
+  },
+
+  async historyList(): Promise<HistoryEntry[]> {
+    if (!isTauri()) return [...mockHistory.entries];
+    return await invoke<HistoryEntry[]>('history_list');
+  },
+
+  async historyClear(): Promise<void> {
+    if (!isTauri()) {
+      mockHistory.entries = [];
+      return;
+    }
+    await invoke('history_clear');
   },
 };

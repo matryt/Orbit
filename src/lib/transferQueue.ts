@@ -96,7 +96,7 @@ export function canRetry(tx: Pick<TransferItem, 'status' | 'inFlight'>): boolean
  * the data the failed attempt left behind instead of starting over.
  */
 export function prepareRetry<T extends TransferItem>(tx: T): T {
-  return { ...tx, status: 'queued', error: undefined, speedBps: 0, reconnecting: false };
+  return { ...tx, status: 'queued', error: undefined, errorDetail: undefined, speedBps: 0, reconnecting: false };
 }
 
 let transferCounter = 0;
