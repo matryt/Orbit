@@ -288,7 +288,8 @@ describe('report', () => {
   it('flags partial, failed and interrupted entries as problems', () => {
     assert.equal(isProblem(baseEntry()), true);
     assert.equal(isProblem(baseEntry({ status: 'interrupted' })), true);
-    assert.equal(isProblem(baseEntry({ status: 'success' })), false);
-    assert.equal(isProblem(baseEntry({ status: 'cancelled' })), false);
+    assert.equal(isProblem(baseEntry({ status: 'success', filesFailed: 0 })), false);
+    assert.equal(isProblem(baseEntry({ status: 'cancelled', filesFailed: 0 })), false);
+    assert.equal(isProblem(baseEntry({ status: 'cancelled', filesFailed: 2 })), true);
   });
 });

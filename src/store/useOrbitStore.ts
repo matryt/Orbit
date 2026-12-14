@@ -579,10 +579,31 @@ async function copyEntriesInto(
   destDir: string,
 ): Promise<void> {
   const { activeProfileId } = get();
-  const listing =
-    pane === 'remote'
-      ? await storageApi.listDir(activeProfileId, destDir)
-      : (await storageApi.listLocalDir(destDir)).entries;
+  // Only server-side copies are recorded: the history covers actions on remote storage.
+  const record = (failures: HistoryFileFailure[], error?: unknown) => {
+    if (pane !== 'remote' || entries.length === 0) return;
+    recordOperation({
+      kind: 'copy',
+      profile: historyProfile(get, activeProfileId),
+      source: entries.length === 1 ? entries[0].path : parentPath(entries[0].path),
+      destination: destDir,
+      isFolder: entries.length > 1 || entries[0].is_dir,
+      filesTotal: entries.length,
+      failures,
+      error,
+    });
+  };
+
+  let listing: Pick<FileEntry, 'name'>[];
+  try {
+    listing =
+      pane === 'remote'
+        ? await storageApi.listDir(activeProfileId, destDir)
+        : (await storageApi.listLocalDir(destDir)).entries;
+  } catch (err) {
+    record([], err);
+    throw err;
+  }
   const taken = new Set(listing.map((f) => f.name));
   const errors: string[] = [];
   const failures: HistoryFileFailure[] = [];
@@ -590,7 +611,12 @@ async function copyEntriesInto(
   for (const entry of entries) {
     const name = taken.has(entry.name) ? buildCopyName(entry.name, entry.is_dir, taken) : entry.name;
     const dstPath = joinChildPath(destDir, name);
-    if (!dstPath) continue;
+    if (!dstPath) {
+      const msg = `Nom invalide : « ${name} »`;
+      errors.push(`${entry.name} : ${msg}`);
+      failures.push({ source: entry.path, error: { type: 'InvalidPath', message: msg } });
+      continue;
+    }
     taken.add(name);
     try {
       if (pane === 'remote') {
@@ -605,18 +631,7 @@ async function copyEntriesInto(
     }
   }
 
-  // Only server-side copies are recorded: the history covers actions on remote storage.
-  if (pane === 'remote' && entries.length > 0) {
-    recordOperation({
-      kind: 'copy',
-      profile: historyProfile(get, activeProfileId),
-      source: entries.length === 1 ? entries[0].path : parentPath(entries[0].path),
-      destination: destDir,
-      isFolder: entries.length > 1 || entries[0].is_dir,
-      filesTotal: entries.length,
-      failures,
-    });
-  }
+  record(failures);
 
   if (pane === 'remote') await get().refreshRemote();
   else await get().refreshLocal();
@@ -625,6 +640,9 @@ async function copyEntriesInto(
     throw new Error(`Copie impossible pour ${errors.length} élément(s) — ${errors.join(' ; ')}`);
   }
 }
+
+/** Bumped by each history settings load or save, so a stale response is ignored. */
+let historySettingsGeneration = 0;
 
 /** Profile fields kept in history entries (never secrets). */
 function historyProfile(get: StoreGet, profileId: string | null | undefined) {
@@ -1632,7 +1650,12 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     const run = async () => {
       try {
         // Cancelled or disconnected while waiting behind earlier batches: skip the (possibly large) walk.
-        if (isCancelled() || get().profiles.find((p) => p.id === profileId)?.status !== 'connected') return;
+        if (isCancelled()) return;
+        if (get().profiles.find((p) => p.id === profileId)?.status !== 'connected') {
+          // Settle the group, otherwise it would stay `scanning` (and its history entry running).
+          setPhase('cancelled');
+          return;
+        }
         const entries =
           direction === 'upload'
             ? (await storageApi.walkLocal(sourcePath)).entries
@@ -1930,8 +1953,11 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   historySettings: null,
   historyRevision: 0,
   loadHistorySettings: async () => {
+    const generation = ++historySettingsGeneration;
     try {
       const settings = await storageApi.historyGetSettings();
+      // A save (or a newer load) started meanwhile: its result is the current one.
+      if (generation !== historySettingsGeneration) return;
       setHistoryRecording(settings.enabled === true);
       set({ historySettings: settings });
     } catch (err) {
@@ -1940,7 +1966,17 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
   },
   saveHistorySettings: async (settings, clearExisting = false) => {
-    const saved = await storageApi.historySetSettings(settings, clearExisting);
+    const generation = ++historySettingsGeneration;
+    let saved: HistorySettings;
+    try {
+      saved = await storageApi.historySetSettings(settings, clearExisting);
+    } catch (err) {
+      // The backend may have applied the settings before failing: resync with what it uses.
+      await get().loadHistorySettings();
+      set((state) => ({ historyRevision: state.historyRevision + 1 }));
+      throw err;
+    }
+    if (generation !== historySettingsGeneration) return;
     setHistoryRecording(saved.enabled === true);
     set((state) => ({ historySettings: saved, historyRevision: state.historyRevision + 1 }));
   },

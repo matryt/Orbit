@@ -275,9 +275,11 @@ export class HistoryTracker {
   }
 }
 
-/** Entries to show with the "problems only" filter. */
+/** Entries to show with the "problems only" filter; a cancelled action keeps its failed files visible. */
 export function isProblem(entry: HistoryEntry): boolean {
-  return entry.status === 'partial' || entry.status === 'failed' || entry.status === 'interrupted';
+  return (
+    entry.status === 'partial' || entry.status === 'failed' || entry.status === 'interrupted' || entry.filesFailed > 0
+  );
 }
 
 /** Retry from the history: only failed files of a transfer, with both paths known. */

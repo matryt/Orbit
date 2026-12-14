@@ -245,10 +245,13 @@ impl HistoryFiles {
         clear_existing: bool,
     ) -> Result<HistorySettings, AppError> {
         let settings = settings.normalized();
-        write_json(&self.settings, &settings)?;
+        // Clear first: if it fails, the settings stay unchanged. A failed trim below leaves the
+        // new settings applied; the frontend reloads them on error and the next record trims.
         if clear_existing {
             remove_file(&self.history)?;
-        } else if self.history.exists() {
+        }
+        write_json(&self.settings, &settings)?;
+        if !clear_existing && self.history.exists() {
             // A lower limit applies right away.
             let mut entries = load_entries(&self.history);
             if entries.len() > settings.max_entries as usize {
