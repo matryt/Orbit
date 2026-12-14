@@ -42,6 +42,7 @@
     "macOS": {
       "frameworks": [],
       "minimumSystemVersion": "10.15",
+      "signingIdentity": "-",
       "infoPlist": "Info.plist"
     },
     "windows": {
