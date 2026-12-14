@@ -220,6 +220,10 @@ interface OrbitState {
   isTransferDrawerOpen: boolean;
   toggleTransferDrawer: () => void;
   setTransferDrawerOpen: (open: boolean) => void;
+  transferDrawerTab: 'transfers' | 'history';
+  setTransferDrawerTab: (tab: 'transfers' | 'history') => void;
+  /** Opens the drawer on the history tab, or closes it when the history is already shown. */
+  toggleHistory: () => void;
   pauseTransfer: (id: string) => void;
   resumeTransfer: (id: string) => void;
   cancelTransfer: (id: string) => void;
@@ -410,6 +414,7 @@ function enqueueTransferBatch(set: StoreSet, get: StoreGet, batch: EnqueueParams
   set((state) => ({
     transfers: [...items, ...state.transfers],
     isTransferDrawerOpen: true,
+    transferDrawerTab: 'transfers',
   }));
   get().processTransferQueue();
 }
@@ -1471,6 +1476,14 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   toggleTransferDrawer: () =>
     set((state) => ({ isTransferDrawerOpen: !state.isTransferDrawerOpen })),
   setTransferDrawerOpen: (open) => set({ isTransferDrawerOpen: open }),
+  transferDrawerTab: 'transfers',
+  setTransferDrawerTab: (tab) => set({ transferDrawerTab: tab }),
+  toggleHistory: () =>
+    set((state) =>
+      state.isTransferDrawerOpen && state.transferDrawerTab === 'history'
+        ? { isTransferDrawerOpen: false }
+        : { isTransferDrawerOpen: true, transferDrawerTab: 'history' }
+    ),
 
   pauseTransfer: (id) => {
     const tx = get().transfers.find((t) => t.id === id);
@@ -1518,6 +1531,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set((state) => ({
       transfers: state.transfers.map((t) => (t.id === id ? prepareRetry(t) : t)),
       isTransferDrawerOpen: true,
+      transferDrawerTab: 'transfers',
     }));
     get().processTransferQueue();
   },
@@ -1605,6 +1619,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         ...state.transferGroups,
       ],
       isTransferDrawerOpen: true,
+      transferDrawerTab: 'transfers',
     }));
     if (destRoot === null) return Promise.resolve();
 
@@ -1662,6 +1677,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
             transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, phase: 'ready' } : g)),
             transfers: [...items, ...state.transfers],
             isTransferDrawerOpen: true,
+            transferDrawerTab: 'transfers',
           };
         });
         if (!published) return;
@@ -1735,6 +1751,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, paused: false } : g)),
       transfers: state.transfers.map((t) => (t.groupId === groupId && canRetry(t) ? prepareRetry(t) : t)),
       isTransferDrawerOpen: true,
+      transferDrawerTab: 'transfers',
     }));
     get().processTransferQueue();
   },

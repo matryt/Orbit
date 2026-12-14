@@ -46,7 +46,8 @@
     "clearFilter": "Clear filter (Esc)",
     "dualPaneTitle": "Toggle dual pane mode (Local | Remote) [{{shortcut}}]",
     "dualPane": "Dual",
-    "openTransfers": "Open the transfer queue"
+    "openTransfers": "Open the transfer queue",
+    "openHistory": "Action history"
   },
   "sidebar": {
     "connections": "Connections",

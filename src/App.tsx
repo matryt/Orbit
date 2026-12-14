@@ -15,6 +15,7 @@ import { HostKeyVerificationModal } from './components/modals/HostKeyVerificatio
 import { UpdateModal } from './components/modals/UpdateModal';
 import { TransferConflictModal } from './components/modals/TransferConflictModal';
 import { LocalEditConflictModal } from './components/modals/LocalEditConflictModal';
+import { HistoryConsentModal } from './components/modals/HistoryConsentModal';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { LocalEditInfo } from './types';
@@ -39,6 +40,7 @@ export function App() {
     confirmCloseLocalEdits,
     syncSystemTheme,
     syncSystemLanguage,
+    loadHistorySettings,
   } = useOrbitStore();
 
   // Keep resolved theme & native window appearance synced with OS preference changes
@@ -99,8 +101,9 @@ export function App() {
   // Load saved profiles from disk on startup & check for updates silently
   useEffect(() => {
     loadPersistedProfiles();
+    loadHistorySettings();
     checkForUpdates(false);
-  }, [loadPersistedProfiles, checkForUpdates]);
+  }, [loadPersistedProfiles, loadHistorySettings, checkForUpdates]);
 
   // Re-check hourly so long-running sessions see new releases and expired snoozes.
   // One unauthenticated GitHub API call per hour stays far below the rate limit.
@@ -264,6 +267,7 @@ export function App() {
       <UpdateModal />
       <TransferConflictModal />
       <LocalEditConflictModal />
+      <HistoryConsentModal />
     </div>
   );
 }
