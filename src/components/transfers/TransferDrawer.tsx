@@ -1,9 +1,11 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { formatBytes } from '../../lib/utils';
 import { collapsedIndicatorLabel, isGroupSettled, summarizeGroup } from '../../lib/transferGroups';
 import { canRetry } from '../../lib/transferQueue';
 import type { TransferGroup, TransferItem } from '../../types';
+import { HistoryPanel } from './HistoryPanel';
 import {
   ArrowUpRight,
   ArrowDownLeft,
@@ -218,6 +220,9 @@ export const TransferDrawer: React.FC = () => {
     cancelTransferGroup,
     retryTransferGroup,
   } = useOrbitStore();
+  const { t } = useTranslation('history');
+  const tab = useOrbitStore((s) => s.transferDrawerTab);
+  const setTab = useOrbitStore((s) => s.setTransferDrawerTab);
 
   if (!isTransferDrawerOpen && transfers.length === 0 && transferGroups.length === 0) return null;
 
@@ -281,17 +286,36 @@ export const TransferDrawer: React.FC = () => {
       {/* Drawer Header */}
       <div className="h-9 px-4 flex items-center justify-between border-b border-border-subtle bg-surface-muted/60 select-none">
         <div className="flex items-center gap-2.5">
-          <span className="text-xs font-semibold text-fg">Transferts de fichiers</span>
-          <span className="text-[11px] font-mono text-fg-muted bg-fill-subtle border border-border-subtle px-2 py-0.5 rounded">
-            {formatBytes(totalSpeed)}/s
-          </span>
-          {queuedCount > 0 && (
-            <span className="text-[11px] text-fg-muted">{queuedCount} en attente</span>
+          <div className="flex items-center gap-0.5" role="tablist">
+            {(['transfers', 'history'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={tab === value}
+                onClick={() => setTab(value)}
+                className={`px-2 py-0.5 rounded text-xs transition-colors ${
+                  tab === value ? 'font-semibold text-fg bg-fill-subtle' : 'text-fg-muted hover:text-fg'
+                }`}
+              >
+                {t(`tabs.${value}`)}
+              </button>
+            ))}
+          </div>
+          {tab === 'transfers' && (
+            <>
+              <span className="text-[11px] font-mono text-fg-muted bg-fill-subtle border border-border-subtle px-2 py-0.5 rounded">
+                {formatBytes(totalSpeed)}/s
+              </span>
+              {queuedCount > 0 && (
+                <span className="text-[11px] text-fg-muted">{queuedCount} en attente</span>
+              )}
+            </>
           )}
         </div>
 
         <div className="flex items-center gap-2">
-          {hasFinishedTransfers && (
+          {tab === 'transfers' && hasFinishedTransfers && (
             <button
               onClick={clearCompletedTransfers}
               className="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg px-2 py-0.5 rounded hover:bg-fill-subtle transition-colors"
@@ -311,162 +335,167 @@ export const TransferDrawer: React.FC = () => {
         </div>
       </div>
 
-      {/* Transfers List */}
-      <div className="overflow-y-auto p-2 space-y-2 max-h-52">
-        {transferGroups.map((group) => (
-          <GroupRow
-            key={group.id}
-            group={group}
-            files={childrenOf(group.id)}
-            onCancel={() => cancelTransferGroup(group.id)}
-            onPause={() => pauseTransferGroup(group.id)}
-            onResume={() => resumeTransferGroup(group.id)}
-            onRetry={() => retryTransferGroup(group.id)}
-          />
-        ))}
-        {transfers.filter((tx) => !tx.groupId).map((tx) => {
-          const progress = Math.min(100, Math.round((tx.bytesTransferred / (tx.totalBytes || 1)) * 100));
+      {tab === 'history' ? (
+        <div className="overflow-y-auto max-h-52">
+          <HistoryPanel onRetried={() => setTab('transfers')} />
+        </div>
+      ) : (
+        <div className="overflow-y-auto p-2 space-y-2 max-h-52">
+          {transferGroups.map((group) => (
+            <GroupRow
+              key={group.id}
+              group={group}
+              files={childrenOf(group.id)}
+              onCancel={() => cancelTransferGroup(group.id)}
+              onPause={() => pauseTransferGroup(group.id)}
+              onResume={() => resumeTransferGroup(group.id)}
+              onRetry={() => retryTransferGroup(group.id)}
+            />
+          ))}
+          {transfers.filter((tx) => !tx.groupId).map((tx) => {
+            const progress = Math.min(100, Math.round((tx.bytesTransferred / (tx.totalBytes || 1)) * 100));
 
-          return (
-            <div
-              key={tx.id}
-              className="p-2.5 rounded bg-surface-muted/50 border border-border-subtle flex flex-col gap-2 text-xs"
-            >
-              {/* Top row: File info + Server Name badge */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  {tx.direction === 'upload' ? (
-                    <ArrowUpRight className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 flex-shrink-0" />
-                  ) : (
-                    <ArrowDownLeft className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 flex-shrink-0" />
-                  )}
-                  <span className="font-medium text-fg-secondary truncate">{tx.fileName}</span>
+            return (
+              <div
+                key={tx.id}
+                className="p-2.5 rounded bg-surface-muted/50 border border-border-subtle flex flex-col gap-2 text-xs"
+              >
+                {/* Top row: File info + Server Name badge */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {tx.direction === 'upload' ? (
+                      <ArrowUpRight className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 flex-shrink-0" />
+                    ) : (
+                      <ArrowDownLeft className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400 flex-shrink-0" />
+                    )}
+                    <span className="font-medium text-fg-secondary truncate">{tx.fileName}</span>
 
-                  {/* Server Badge */}
-                  {tx.serverName && (
-                    <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-mono text-fg-muted bg-fill-subtle border border-border-subtle flex-shrink-0">
-                      {tx.serverType === 's3' ? (
-                        <Cloud className="w-3 h-3 text-amber-500 dark:text-amber-400/80" />
-                      ) : (
-                        <Server className="w-3 h-3 text-sky-500 dark:text-sky-400/80" />
-                      )}
-                      <span>{tx.serverName}</span>
-                    </span>
-                  )}
-                </div>
-
-                {/* Status / Metric + Control Buttons */}
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  <div className="font-mono text-[11px] text-fg-muted">
-                    {tx.status === 'completed' && (
-                      <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                        <CheckCircle2 className="w-3 h-3" /> Terminé
+                    {/* Server Badge */}
+                    {tx.serverName && (
+                      <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-mono text-fg-muted bg-fill-subtle border border-border-subtle flex-shrink-0">
+                        {tx.serverType === 's3' ? (
+                          <Cloud className="w-3 h-3 text-amber-500 dark:text-amber-400/80" />
+                        ) : (
+                          <Server className="w-3 h-3 text-sky-500 dark:text-sky-400/80" />
+                        )}
+                        <span>{tx.serverName}</span>
                       </span>
                     )}
-                    {tx.status === 'failed' && (
-                      <span
-                        className="flex items-center gap-1 text-red-600 dark:text-red-400 font-medium"
-                        title={tx.error}
-                      >
-                        <AlertTriangle className="w-3 h-3 flex-shrink-0" />
-                        <span className="truncate max-w-[200px]">
-                          Échec{tx.error ? ` : ${tx.error}` : ''}
+                  </div>
+
+                  {/* Status / Metric + Control Buttons */}
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <div className="font-mono text-[11px] text-fg-muted">
+                      {tx.status === 'completed' && (
+                        <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                          <CheckCircle2 className="w-3 h-3" /> Terminé
                         </span>
-                      </span>
-                    )}
-                    {tx.status === 'paused' && (
-                      <span className="text-amber-600 dark:text-amber-400 font-medium">En pause</span>
-                    )}
-                    {tx.status === 'cancelled' && (
-                      <span className="text-fg-subtle line-through">Arrêté</span>
-                    )}
-                    {tx.status === 'queued' && (
-                      <span className="text-fg-muted">En attente</span>
-                    )}
-                    {tx.status === 'transferring' && tx.reconnecting && (
-                      <span
-                        className="flex items-center gap-1 text-amber-600 dark:text-amber-400"
-                        title="Connexion perdue : nouvelle tentative automatique, le transfert reprendra là où il s'est arrêté"
-                      >
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        <span>Reconnexion… · {progress}%</span>
-                      </span>
-                    )}
-                    {tx.status === 'transferring' && !tx.reconnecting && (
-                      <span className="flex items-center gap-1.5">
-                        <span>{formatBytes(tx.bytesTransferred)} / {formatBytes(tx.totalBytes)}</span>
-                        <span className="text-fg-subtle">•</span>
-                        <span className="text-fg font-semibold">{progress}%</span>
-                      </span>
-                    )}
-                  </div>
+                      )}
+                      {tx.status === 'failed' && (
+                        <span
+                          className="flex items-center gap-1 text-red-600 dark:text-red-400 font-medium"
+                          title={tx.error}
+                        >
+                          <AlertTriangle className="w-3 h-3 flex-shrink-0" />
+                          <span className="truncate max-w-[200px]">
+                            Échec{tx.error ? ` : ${tx.error}` : ''}
+                          </span>
+                        </span>
+                      )}
+                      {tx.status === 'paused' && (
+                        <span className="text-amber-600 dark:text-amber-400 font-medium">En pause</span>
+                      )}
+                      {tx.status === 'cancelled' && (
+                        <span className="text-fg-subtle line-through">Arrêté</span>
+                      )}
+                      {tx.status === 'queued' && (
+                        <span className="text-fg-muted">En attente</span>
+                      )}
+                      {tx.status === 'transferring' && tx.reconnecting && (
+                        <span
+                          className="flex items-center gap-1 text-amber-600 dark:text-amber-400"
+                          title="Connexion perdue : nouvelle tentative automatique, le transfert reprendra là où il s'est arrêté"
+                        >
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Reconnexion… · {progress}%</span>
+                        </span>
+                      )}
+                      {tx.status === 'transferring' && !tx.reconnecting && (
+                        <span className="flex items-center gap-1.5">
+                          <span>{formatBytes(tx.bytesTransferred)} / {formatBytes(tx.totalBytes)}</span>
+                          <span className="text-fg-subtle">•</span>
+                          <span className="text-fg font-semibold">{progress}%</span>
+                        </span>
+                      )}
+                    </div>
 
-                  {/* Transfer Controls: Pause, Resume, Stop */}
-                  <div className="flex items-center gap-1 border-l border-border-subtle pl-2">
-                    {tx.status === 'transferring' && (
-                      <button
-                        onClick={() => pauseTransfer(tx.id)}
-                        className="p-1 rounded hover:bg-amber-500/20 text-fg-muted hover:text-amber-600 dark:hover:text-amber-300 transition-colors"
-                        title="Mettre en pause"
-                      >
-                        <Pause className="w-3 h-3" />
-                      </button>
-                    )}
+                    {/* Transfer Controls: Pause, Resume, Stop */}
+                    <div className="flex items-center gap-1 border-l border-border-subtle pl-2">
+                      {tx.status === 'transferring' && (
+                        <button
+                          onClick={() => pauseTransfer(tx.id)}
+                          className="p-1 rounded hover:bg-amber-500/20 text-fg-muted hover:text-amber-600 dark:hover:text-amber-300 transition-colors"
+                          title="Mettre en pause"
+                        >
+                          <Pause className="w-3 h-3" />
+                        </button>
+                      )}
 
-                    {tx.status === 'paused' && (
-                      <button
-                        onClick={() => resumeTransfer(tx.id)}
-                        className="p-1 rounded hover:bg-emerald-500/20 text-fg-muted hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors"
-                        title="Reprendre"
-                      >
-                        <Play className="w-3 h-3" />
-                      </button>
-                    )}
+                      {tx.status === 'paused' && (
+                        <button
+                          onClick={() => resumeTransfer(tx.id)}
+                          className="p-1 rounded hover:bg-emerald-500/20 text-fg-muted hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors"
+                          title="Reprendre"
+                        >
+                          <Play className="w-3 h-3" />
+                        </button>
+                      )}
 
-                    {canRetry(tx) && (
-                      <button
-                        onClick={() => retryTransfer(tx.id)}
-                        className="p-1 rounded hover:bg-indigo-500/20 text-fg-muted hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors"
-                        title="Réessayer (reprend là où le transfert s'est arrêté)"
-                      >
-                        <RotateCw className="w-3 h-3" />
-                      </button>
-                    )}
+                      {canRetry(tx) && (
+                        <button
+                          onClick={() => retryTransfer(tx.id)}
+                          className="p-1 rounded hover:bg-indigo-500/20 text-fg-muted hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors"
+                          title="Réessayer (reprend là où le transfert s'est arrêté)"
+                        >
+                          <RotateCw className="w-3 h-3" />
+                        </button>
+                      )}
 
-                    {(tx.status === 'transferring' || tx.status === 'paused' || tx.status === 'queued') && (
-                      <button
-                        onClick={() => cancelTransfer(tx.id)}
-                        className="p-1 rounded hover:bg-red-500/20 text-fg-muted hover:text-red-600 dark:hover:text-red-400 transition-colors"
-                        title="Arrêter le transfert"
-                      >
-                        <Square className="w-3 h-3" />
-                      </button>
-                    )}
+                      {(tx.status === 'transferring' || tx.status === 'paused' || tx.status === 'queued') && (
+                        <button
+                          onClick={() => cancelTransfer(tx.id)}
+                          className="p-1 rounded hover:bg-red-500/20 text-fg-muted hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                          title="Arrêter le transfert"
+                        >
+                          <Square className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Progress Bar */}
-              <div className="w-full bg-surface-inset h-1.5 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-300 ${
-                    tx.status === 'completed'
-                      ? 'bg-emerald-500'
-                      : tx.status === 'failed'
-                      ? 'bg-red-500'
-                      : tx.status === 'paused'
-                      ? 'bg-amber-500'
-                      : tx.status === 'cancelled' || tx.status === 'queued'
-                      ? 'bg-zinc-400 dark:bg-zinc-600'
-                      : 'bg-indigo-500'
-                  }`}
-                  style={{ width: `${progress}%` }}
-                />
+                {/* Progress Bar */}
+                <div className="w-full bg-surface-inset h-1.5 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      tx.status === 'completed'
+                        ? 'bg-emerald-500'
+                        : tx.status === 'failed'
+                        ? 'bg-red-500'
+                        : tx.status === 'paused'
+                        ? 'bg-amber-500'
+                        : tx.status === 'cancelled' || tx.status === 'queued'
+                        ? 'bg-zinc-400 dark:bg-zinc-600'
+                        : 'bg-indigo-500'
+                    }`}
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

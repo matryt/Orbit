@@ -149,6 +149,8 @@ export interface TransferItem {
   /** Folder transfer this file belongs to, if any. */
   groupId?: string;
   error?: string;
+  /** Raw backend error behind `error`, kept for the action history. */
+  errorDetail?: StoredError;
 }
 
 export interface ConnectionTestResult {
@@ -228,5 +230,61 @@ export interface TransferGroup {
   /** scanning: walking the source tree; ready: files enqueued; failed/cancelled before enqueuing. */
   phase: 'scanning' | 'ready' | 'failed' | 'cancelled';
   error?: string;
+  /** Raw backend error behind `error`, kept for the action history. */
+  errorDetail?: StoredError;
   paused?: boolean;
+  /** The folder itself on the source side. */
+  sourcePath?: string;
+  /** The folder created on the destination side. */
+  destPath?: string;
+}
+
+/** Answer of the history consent prompt and the size of the history. */
+export interface HistorySettings {
+  /** null until the user answers the consent prompt. */
+  enabled: boolean | null;
+  maxEntries: number;
+}
+
+export type HistoryActionKind = 'upload' | 'download' | 'delete' | 'rename' | 'copy' | 'chmod' | 'local_edit_sync';
+
+export type HistoryActionStatus = 'running' | 'success' | 'partial' | 'failed' | 'cancelled' | 'interrupted';
+
+/** A backend error as received (`{ type, message, code?, params? }`), translated when displayed. */
+export interface StoredError {
+  type: string;
+  message: string;
+  code?: string;
+  params?: Record<string, string>;
+}
+
+export interface HistoryFileFailure {
+  source: string;
+  destination?: string;
+  error: StoredError;
+}
+
+/** One user action and its outcome; a folder transfer is a single entry. */
+export interface HistoryEntry {
+  id: string;
+  kind: HistoryActionKind;
+  status: HistoryActionStatus;
+  /** Unix time in milliseconds. */
+  startedAt: number;
+  finishedAt: number | null;
+  profileId: string | null;
+  profileName: string | null;
+  storageType: string | null;
+  source: string;
+  destination: string | null;
+  isFolder: boolean;
+  filesTotal: number;
+  filesOk: number;
+  filesFailed: number;
+  bytes: number;
+  /** Failure of the action as a whole (e.g. the folder could not be listed). */
+  error: StoredError | null;
+  failures: HistoryFileFailure[];
+  /** Failed files beyond the detailed ones. */
+  failedOmitted: number;
 }

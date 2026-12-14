@@ -29,7 +29,7 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
 }
 
 /// Reads a JSON file, returning `T::default()` when it is missing or empty.
-fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(
+pub(crate) fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(
     path: &Path,
 ) -> Result<T, AppError> {
     if !path.exists() {
@@ -44,14 +44,14 @@ fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(
         .map_err(|e| AppError::Io(format!("Failed to parse {}: {e}", path.display()).into()))
 }
 
-fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), AppError> {
+pub(crate) fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), AppError> {
     let json = serde_json::to_string_pretty(value)
         .map_err(|e| AppError::Io(format!("JSON serialization failed: {e}").into()))?;
     write_atomic(path, &json)
 }
 
 impl ConfigService {
-    fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, AppError> {
+    pub(crate) fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, AppError> {
         let config_dir = app.path().app_config_dir().map_err(|e| {
             AppError::Io(format!("Cannot resolve the config directory: {e}").into())
         })?;

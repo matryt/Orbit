@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ConnectionProfile, FileEntry, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult } from '../types';
+import { ConnectionProfile, FileEntry, HistoryFileFailure, HistorySettings, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult } from '../types';
 import {
   ResolvedTheme,
   ThemePreference,
@@ -67,6 +67,8 @@ import {
   splitDestination,
 } from '../lib/transferConflicts';
 import { errorMessage } from '../i18n/errors';
+import { toStoredError } from '../lib/history';
+import { recordOperation, setHistoryRecordedListener, setHistoryRecording, trackTransfers } from '../services/historyRecorder';
 
 export interface ActiveDragState {
   source: 'local' | 'remote';
@@ -218,6 +220,10 @@ interface OrbitState {
   isTransferDrawerOpen: boolean;
   toggleTransferDrawer: () => void;
   setTransferDrawerOpen: (open: boolean) => void;
+  transferDrawerTab: 'transfers' | 'history';
+  setTransferDrawerTab: (tab: 'transfers' | 'history') => void;
+  /** Opens the drawer on the history tab, or closes it when the history is already shown. */
+  toggleHistory: () => void;
   pauseTransfer: (id: string) => void;
   resumeTransfer: (id: string) => void;
   cancelTransfer: (id: string) => void;
@@ -260,6 +266,15 @@ interface OrbitState {
   transferConflict: TransferConflictPrompt | null;
   /** Answers the current conflict prompt; `null` cancels the whole batch. */
   resolveTransferConflict: (decision: ConflictDecision | null) => void;
+
+  // Action history (opt-in)
+  /** null until loaded from the backend. */
+  historySettings: HistorySettings | null;
+  /** Bumped after each recorded entry, so the history view refreshes. */
+  historyRevision: number;
+  loadHistorySettings: () => Promise<void>;
+  /** Saves the settings; `clearExisting` also deletes the recorded entries. */
+  saveHistorySettings: (settings: HistorySettings, clearExisting?: boolean) => Promise<void>;
 
   // Local edits: remote files opened in a local editor, uploaded back on each save
   localEdits: LocalEditInfo[];
@@ -399,6 +414,7 @@ function enqueueTransferBatch(set: StoreSet, get: StoreGet, batch: EnqueueParams
   set((state) => ({
     transfers: [...items, ...state.transfers],
     isTransferDrawerOpen: true,
+    transferDrawerTab: 'transfers',
   }));
   get().processTransferQueue();
 }
@@ -514,7 +530,13 @@ async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
     } else {
       console.error(`[Orbit] ${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
       const errorMsg = errorMessage(err, 'Erreur lors du transfert');
-      updateTransfer(set, tx.id, { status: 'failed', speedBps: 0, error: errorMsg, reconnecting: false });
+      updateTransfer(set, tx.id, {
+        status: 'failed',
+        speedBps: 0,
+        error: errorMsg,
+        errorDetail: toStoredError(err, 'Transfer'),
+        reconnecting: false,
+      });
     }
   } finally {
     pendingCancels.delete(tx.id);
@@ -557,17 +579,44 @@ async function copyEntriesInto(
   destDir: string,
 ): Promise<void> {
   const { activeProfileId } = get();
-  const listing =
-    pane === 'remote'
-      ? await storageApi.listDir(activeProfileId, destDir)
-      : (await storageApi.listLocalDir(destDir)).entries;
+  // Only server-side copies are recorded: the history covers actions on remote storage.
+  const record = (failures: HistoryFileFailure[], error?: unknown) => {
+    if (pane !== 'remote' || entries.length === 0) return;
+    recordOperation({
+      kind: 'copy',
+      profile: historyProfile(get, activeProfileId),
+      source: entries.length === 1 ? entries[0].path : parentPath(entries[0].path),
+      destination: destDir,
+      isFolder: entries.length > 1 || entries[0].is_dir,
+      filesTotal: entries.length,
+      failures,
+      error,
+    });
+  };
+
+  let listing: Pick<FileEntry, 'name'>[];
+  try {
+    listing =
+      pane === 'remote'
+        ? await storageApi.listDir(activeProfileId, destDir)
+        : (await storageApi.listLocalDir(destDir)).entries;
+  } catch (err) {
+    record([], err);
+    throw err;
+  }
   const taken = new Set(listing.map((f) => f.name));
   const errors: string[] = [];
+  const failures: HistoryFileFailure[] = [];
 
   for (const entry of entries) {
     const name = taken.has(entry.name) ? buildCopyName(entry.name, entry.is_dir, taken) : entry.name;
     const dstPath = joinChildPath(destDir, name);
-    if (!dstPath) continue;
+    if (!dstPath) {
+      const msg = `Nom invalide : « ${name} »`;
+      errors.push(`${entry.name} : ${msg}`);
+      failures.push({ source: entry.path, error: { type: 'InvalidPath', message: msg } });
+      continue;
+    }
     taken.add(name);
     try {
       if (pane === 'remote') {
@@ -578,8 +627,11 @@ async function copyEntriesInto(
     } catch (err: any) {
       const msg = errorMessage(err);
       errors.push(`${entry.name} : ${msg}`);
+      failures.push({ source: entry.path, destination: dstPath, error: toStoredError(err) });
     }
   }
+
+  record(failures);
 
   if (pane === 'remote') await get().refreshRemote();
   else await get().refreshLocal();
@@ -587,6 +639,15 @@ async function copyEntriesInto(
   if (errors.length > 0) {
     throw new Error(`Copie impossible pour ${errors.length} élément(s) — ${errors.join(' ; ')}`);
   }
+}
+
+/** Bumped by each history settings load or save, so a stale response is ignored. */
+let historySettingsGeneration = 0;
+
+/** Profile fields kept in history entries (never secrets). */
+function historyProfile(get: StoreGet, profileId: string | null | undefined) {
+  const profile = get().profiles.find((p) => p.id === profileId);
+  return profile ? { id: profile.id, name: profile.name, type: profile.type } : profileId ? { id: profileId } : null;
 }
 
 const initialThemePreference = loadThemePreference();
@@ -1168,13 +1229,29 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     const parentDir = lastSlash > 0 ? oldPath.substring(0, lastSlash) : (lastSlash === 0 ? '' : '');
     const newPath = `${parentDir}/${cleanName}`;
     if (newPath === oldPath) return;
-    await storageApi.renameFile(activeProfileId, oldPath, newPath);
+    const record = (error?: unknown) =>
+      recordOperation({ kind: 'rename', profile: historyProfile(get, activeProfileId), source: oldPath, destination: newPath, error });
+    try {
+      await storageApi.renameFile(activeProfileId, oldPath, newPath);
+    } catch (err) {
+      record(err);
+      throw err;
+    }
+    record();
     await refreshRemote();
   },
 
   deleteRemoteItem: async (path: string, isDir: boolean) => {
     const { activeProfileId, refreshRemote, selectedRemotePath } = get();
-    await storageApi.deleteFile(activeProfileId, path, isDir);
+    const record = (error?: unknown) =>
+      recordOperation({ kind: 'delete', profile: historyProfile(get, activeProfileId), source: path, isFolder: isDir, error });
+    try {
+      await storageApi.deleteFile(activeProfileId, path, isDir);
+    } catch (err) {
+      record(err);
+      throw err;
+    }
+    record();
     if (selectedRemotePath === path) {
       set({ selectedRemotePath: null, selectedRemotePaths: [] });
     }
@@ -1417,6 +1494,14 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   toggleTransferDrawer: () =>
     set((state) => ({ isTransferDrawerOpen: !state.isTransferDrawerOpen })),
   setTransferDrawerOpen: (open) => set({ isTransferDrawerOpen: open }),
+  transferDrawerTab: 'transfers',
+  setTransferDrawerTab: (tab) => set({ transferDrawerTab: tab }),
+  toggleHistory: () =>
+    set((state) =>
+      state.isTransferDrawerOpen && state.transferDrawerTab === 'history'
+        ? { isTransferDrawerOpen: false }
+        : { isTransferDrawerOpen: true, transferDrawerTab: 'history' }
+    ),
 
   pauseTransfer: (id) => {
     const tx = get().transfers.find((t) => t.id === id);
@@ -1464,6 +1549,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set((state) => ({
       transfers: state.transfers.map((t) => (t.id === id ? prepareRetry(t) : t)),
       isTransferDrawerOpen: true,
+      transferDrawerTab: 'transfers',
     }));
     get().processTransferQueue();
   },
@@ -1542,6 +1628,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
           profileId,
           serverName: profile?.name || 'SFTP Server',
           serverType: profile?.type || 'sftp',
+          sourcePath,
+          destPath: destRoot ?? undefined,
           ...(destRoot === null
             ? { phase: 'failed' as const, error: `Nom de dossier invalide : « ${name} »` }
             : { phase: 'scanning' as const }),
@@ -1549,19 +1637,25 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         ...state.transferGroups,
       ],
       isTransferDrawerOpen: true,
+      transferDrawerTab: 'transfers',
     }));
     if (destRoot === null) return Promise.resolve();
 
-    const setPhase = (phase: TransferGroup['phase'], error?: string) =>
+    const setPhase = (phase: TransferGroup['phase'], error?: string, errorDetail?: TransferGroup['errorDetail']) =>
       set((state) => ({
-        transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, phase, error } : g)),
+        transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, phase, error, errorDetail } : g)),
       }));
     const isCancelled = () => get().transferGroups.find((g) => g.id === groupId)?.phase !== 'scanning';
 
     const run = async () => {
       try {
         // Cancelled or disconnected while waiting behind earlier batches: skip the (possibly large) walk.
-        if (isCancelled() || get().profiles.find((p) => p.id === profileId)?.status !== 'connected') return;
+        if (isCancelled()) return;
+        if (get().profiles.find((p) => p.id === profileId)?.status !== 'connected') {
+          // Settle the group, otherwise it would stay `scanning` (and its history entry running).
+          setPhase('cancelled');
+          return;
+        }
         const entries =
           direction === 'upload'
             ? (await storageApi.walkLocal(sourcePath)).entries
@@ -1606,6 +1700,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
             transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, phase: 'ready' } : g)),
             transfers: [...items, ...state.transfers],
             isTransferDrawerOpen: true,
+            transferDrawerTab: 'transfers',
           };
         });
         if (!published) return;
@@ -1617,7 +1712,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       } catch (err: any) {
         console.error('[Orbit] Folder transfer failed:', err);
         if (!isCancelled()) {
-          setPhase('failed', errorMessage(err, 'Erreur lors du transfert du dossier'));
+          setPhase('failed', errorMessage(err, 'Erreur lors du transfert du dossier'), toStoredError(err, 'Transfer'));
         }
       }
     };
@@ -1679,6 +1774,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, paused: false } : g)),
       transfers: state.transfers.map((t) => (t.groupId === groupId && canRetry(t) ? prepareRetry(t) : t)),
       isTransferDrawerOpen: true,
+      transferDrawerTab: 'transfers',
     }));
     get().processTransferQueue();
   },
@@ -1854,6 +1950,37 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
   },
 
+  historySettings: null,
+  historyRevision: 0,
+  loadHistorySettings: async () => {
+    const generation = ++historySettingsGeneration;
+    try {
+      const settings = await storageApi.historyGetSettings();
+      // A save (or a newer load) started meanwhile: its result is the current one.
+      if (generation !== historySettingsGeneration) return;
+      setHistoryRecording(settings.enabled === true);
+      set({ historySettings: settings });
+    } catch (err) {
+      // Without settings the consent prompt stays hidden and nothing is recorded.
+      console.warn('[Orbit] Failed to load history settings:', err);
+    }
+  },
+  saveHistorySettings: async (settings, clearExisting = false) => {
+    const generation = ++historySettingsGeneration;
+    let saved: HistorySettings;
+    try {
+      saved = await storageApi.historySetSettings(settings, clearExisting);
+    } catch (err) {
+      // The backend may have applied the settings before failing: resync with what it uses.
+      await get().loadHistorySettings();
+      set((state) => ({ historyRevision: state.historyRevision + 1 }));
+      throw err;
+    }
+    if (generation !== historySettingsGeneration) return;
+    setHistoryRecording(saved.enabled === true);
+    set((state) => ({ historySettings: saved, historyRevision: state.historyRevision + 1 }));
+  },
+
   resolveLocalEdit: async (id: string, action: LocalEditAction) => {
     set((state) => ({
       dismissedLocalEditConflicts: state.dismissedLocalEditConflicts.filter((d) => d !== id),
@@ -1886,6 +2013,16 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   applyLocalEditStatus: (info: LocalEditInfo) => {
     const { localEdits, activeProfileId, currentPath } = get();
     const previous = localEdits.find((e) => e.id === info.id);
+    const uploaded = previous?.status === 'uploading' && info.status === 'synced';
+    const failed = info.status === 'error' && previous?.status !== 'error';
+    if (uploaded || failed) {
+      recordOperation({
+        kind: 'local_edit_sync',
+        profile: historyProfile(get, info.profile_id),
+        source: info.remote_path,
+        error: failed ? { type: 'Transfer', message: '', ...info.message } : undefined,
+      });
+    }
     set((state) => ({
       localEdits: upsertLocalEdit(state.localEdits, info),
       // A new conflict (e.g. another save while in conflict) prompts again.
@@ -1979,3 +2116,14 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set({ updateSnooze: null, dismissedUpdateVersion: null });
   },
 }));
+
+// Every change of the transfers may settle an action of the history.
+useOrbitStore.subscribe((state, prev) => {
+  if (state.transfers !== prev.transfers || state.transferGroups !== prev.transferGroups) {
+    trackTransfers(state.transfers, state.transferGroups);
+  }
+});
+
+setHistoryRecordedListener(() =>
+  useOrbitStore.setState((state) => ({ historyRevision: state.historyRevision + 1 }))
+);

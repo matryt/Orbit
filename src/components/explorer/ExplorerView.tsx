@@ -38,6 +38,7 @@ import { PermissionsModal } from '../modals/PermissionsModal';
 import { ShareLinkModal } from '../modals/ShareLinkModal';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { isTauri, storageApi } from '../../services/storageApi';
+import { recordOperation } from '../../services/historyRecorder';
 import {
   SortColumn,
   SortDirection,
@@ -658,14 +659,28 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       );
       await refreshLocal();
     } else {
-      await storageApi.setPermissions(
-        activeProfileId,
-        permissionsTarget.path,
-        mode,
-        owner,
-        group,
-        recursive
-      );
+      const record = (error?: unknown) =>
+        recordOperation({
+          kind: 'chmod',
+          profile: activeProfile ? { id: activeProfile.id, name: activeProfile.name, type: activeProfile.type } : null,
+          source: permissionsTarget.path,
+          isFolder: permissionsTarget.is_dir,
+          error,
+        });
+      try {
+        await storageApi.setPermissions(
+          activeProfileId,
+          permissionsTarget.path,
+          mode,
+          owner,
+          group,
+          recursive
+        );
+      } catch (err) {
+        record(err);
+        throw err;
+      }
+      record();
       await refreshRemote();
     }
   };

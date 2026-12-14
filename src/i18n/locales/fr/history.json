@@ -1,0 +1,74 @@
+{
+  "consent": {
+    "title": "Historique des actions",
+    "subtitle": "Pour savoir ce qui s'est passé après coup",
+    "intro": "Orbit peut garder un historique de vos transferts et opérations (suppressions, renommages, permissions…) avec leur résultat : par exemple, quels fichiers d'un dossier n'ont pas pu être envoyés, et pourquoi.",
+    "local": "Tout reste sur cet ordinateur : rien n'est envoyé nulle part, et aucun mot de passe n'est enregistré. Seuls les noms de connexion, les chemins et les erreurs sont conservés.",
+    "sizeLabel": "Nombre d'actions conservées",
+    "sizeHint": "Entre {{min}} et {{max}}. Un dossier entier compte pour une seule action.",
+    "later": "Vous pourrez changer ce choix à tout moment depuis le bouton Historique (horloge) en haut à droite.",
+    "decline": "Non merci",
+    "accept": "Activer l'historique"
+  },
+  "tabs": {
+    "transfers": "Transferts",
+    "history": "Historique"
+  },
+  "filter": {
+    "all": "Tout",
+    "problems": "Problèmes"
+  },
+  "kind": {
+    "upload": "Envoi",
+    "download": "Téléchargement",
+    "delete": "Suppression",
+    "rename": "Renommage",
+    "copy": "Copie",
+    "chmod": "Permissions",
+    "local_edit_sync": "Édition locale"
+  },
+  "status": {
+    "running": "En cours",
+    "success": "Réussi",
+    "partial": "Partiel",
+    "failed": "Échec",
+    "cancelled": "Annulé",
+    "interrupted": "Interrompu"
+  },
+  "files_one": "{{ok}} / {{count}} fichier",
+  "files_other": "{{ok}} / {{count}} fichiers",
+  "failedFiles_one": "{{count}} fichier en échec",
+  "failedFiles_other": "{{count}} fichiers en échec",
+  "omitted_one": "… et {{count}} autre, non détaillé",
+  "omitted_other": "… et {{count}} autres, non détaillés",
+  "interruptedHint": "L'application s'est arrêtée avant la fin de cette action : vérifiez la destination.",
+  "empty": "Aucune action enregistrée pour l'instant.",
+  "emptyProblems": "Aucun problème enregistré.",
+  "loadFailed": "Impossible de lire l'historique : {{error}}",
+  "disabled": "L'historique est désactivé : les actions ne sont pas enregistrées.",
+  "enable": "Activer",
+  "actions": {
+    "retry": "Réessayer les échecs",
+    "retryNeedsConnection": "Connectez-vous à « {{profile}} » pour réessayer",
+    "retryUnknownProfile": "La connexion de cette action n'existe plus",
+    "copyReport": "Copier le rapport",
+    "copyAll": "Copier tout l'historique (JSON)",
+    "copied": "Copié",
+    "settings": "Réglages de l'historique",
+    "clear": "Vider l'historique"
+  },
+  "settings": {
+    "title": "Réglages",
+    "enabled": "Enregistrer les actions",
+    "maxEntries": "Actions conservées",
+    "save": "Enregistrer",
+    "disableTitle": "Désactiver l'historique",
+    "disableQuestion": "Que faire des {{count}} actions déjà enregistrées ?",
+    "keep": "Les conserver",
+    "erase": "Les effacer",
+    "cancel": "Annuler",
+    "clearConfirm": "Effacer définitivement tout l'historique ?",
+    "clearYes": "Effacer",
+    "saveFailed": "Impossible d'enregistrer les réglages : {{error}}"
+  }
+}

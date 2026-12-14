@@ -1,0 +1,74 @@
+{
+  "consent": {
+    "title": "Action history",
+    "subtitle": "To find out what happened afterwards",
+    "intro": "Orbit can keep a history of your transfers and operations (deletions, renames, permissions…) with their outcome: for example, which files of a folder could not be uploaded, and why.",
+    "local": "Everything stays on this computer: nothing is sent anywhere and no password is stored. Only connection names, paths and errors are kept.",
+    "sizeLabel": "Number of actions kept",
+    "sizeHint": "Between {{min}} and {{max}}. A whole folder counts as a single action.",
+    "later": "You can change this at any time from the History button (clock) at the top right.",
+    "decline": "No thanks",
+    "accept": "Enable history"
+  },
+  "tabs": {
+    "transfers": "Transfers",
+    "history": "History"
+  },
+  "filter": {
+    "all": "All",
+    "problems": "Problems"
+  },
+  "kind": {
+    "upload": "Upload",
+    "download": "Download",
+    "delete": "Deletion",
+    "rename": "Rename",
+    "copy": "Copy",
+    "chmod": "Permissions",
+    "local_edit_sync": "Local edit"
+  },
+  "status": {
+    "running": "Running",
+    "success": "Succeeded",
+    "partial": "Partial",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+    "interrupted": "Interrupted"
+  },
+  "files_one": "{{ok}} / {{count}} file",
+  "files_other": "{{ok}} / {{count}} files",
+  "failedFiles_one": "{{count}} failed file",
+  "failedFiles_other": "{{count}} failed files",
+  "omitted_one": "… and {{count}} more, not detailed",
+  "omitted_other": "… and {{count}} more, not detailed",
+  "interruptedHint": "The app stopped before this action finished: check the destination.",
+  "empty": "No action recorded yet.",
+  "emptyProblems": "No problem recorded.",
+  "loadFailed": "Cannot read the history: {{error}}",
+  "disabled": "History is off: actions are not recorded.",
+  "enable": "Enable",
+  "actions": {
+    "retry": "Retry failed files",
+    "retryNeedsConnection": "Connect to “{{profile}}” to retry",
+    "retryUnknownProfile": "The connection of this action no longer exists",
+    "copyReport": "Copy report",
+    "copyAll": "Copy the whole history (JSON)",
+    "copied": "Copied",
+    "settings": "History settings",
+    "clear": "Clear history"
+  },
+  "settings": {
+    "title": "Settings",
+    "enabled": "Record actions",
+    "maxEntries": "Actions kept",
+    "save": "Save",
+    "disableTitle": "Turn off history",
+    "disableQuestion": "What should happen to the {{count}} actions already recorded?",
+    "keep": "Keep them",
+    "erase": "Erase them",
+    "cancel": "Cancel",
+    "clearConfirm": "Permanently erase the whole history?",
+    "clearYes": "Erase",
+    "saveFailed": "Cannot save the settings: {{error}}"
+  }
+}

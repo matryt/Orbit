@@ -6,6 +6,7 @@ use tauri::ipc::Channel;
 use crate::config_service::ConfigService;
 use crate::connection_log::LogLine;
 use crate::error::{AppError, coded};
+use crate::history::{HistoryEntry, HistoryManager, HistorySettings};
 use crate::keyring_service::KeyringService;
 use crate::local_edit::{LocalEditAction, LocalEditInfo, LocalEditManager};
 use crate::models::{
@@ -1210,4 +1211,47 @@ mod retry_tests {
         assert!(!is_network_error(&AppError::PermissionDenied("x".into())));
         assert!(!is_network_error(&AppError::Cancelled("x".into())));
     }
+}
+
+#[tauri::command]
+pub async fn history_get_settings(
+    app: tauri::AppHandle,
+    history: State<'_, HistoryManager>,
+) -> Result<HistorySettings, AppError> {
+    history.settings(&app)
+}
+
+#[tauri::command]
+pub async fn history_set_settings(
+    app: tauri::AppHandle,
+    history: State<'_, HistoryManager>,
+    settings: HistorySettings,
+    clear_existing: bool,
+) -> Result<HistorySettings, AppError> {
+    history.set_settings(&app, settings, clear_existing)
+}
+
+#[tauri::command]
+pub async fn history_record(
+    app: tauri::AppHandle,
+    history: State<'_, HistoryManager>,
+    entry: HistoryEntry,
+) -> Result<(), AppError> {
+    history.record(&app, entry)
+}
+
+#[tauri::command]
+pub async fn history_list(
+    app: tauri::AppHandle,
+    history: State<'_, HistoryManager>,
+) -> Result<Vec<HistoryEntry>, AppError> {
+    history.list(&app)
+}
+
+#[tauri::command]
+pub async fn history_clear(
+    app: tauri::AppHandle,
+    history: State<'_, HistoryManager>,
+) -> Result<(), AppError> {
+    history.clear(&app)
 }
