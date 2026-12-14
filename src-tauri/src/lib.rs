@@ -4,6 +4,7 @@ pub mod commands;
 pub mod config_service;
 pub mod connection_log;
 pub mod error;
+pub mod history;
 pub mod keyring_service;
 pub mod local_edit;
 pub mod local_fs;
@@ -34,10 +35,18 @@ pub fn run() {
         .manage(SessionManager::new())
         .manage(transfer::TransferManager::new())
         .manage(local_edit::LocalEditManager::new())
+        .manage(history::HistoryManager::new())
         .manage(Arc::new(HostKeyPromptManager::new()))
         .setup(|_app| {
             // Sessions do not survive a restart: drop copies left by a crash or forced quit.
             local_edit::purge_root(_app.handle());
+            // Actions still running when the previous run stopped never finished.
+            if let Err(err) = _app
+                .state::<history::HistoryManager>()
+                .mark_interrupted(_app.handle())
+            {
+                eprintln!("[Orbit] Cannot update the action history: {err}");
+            }
 
             #[cfg(desktop)]
             _app.handle()
@@ -121,6 +130,11 @@ pub fn run() {
             commands::local_edit_resolve,
             commands::local_edit_close,
             commands::transfer_discard,
+            commands::history_get_settings,
+            commands::history_set_settings,
+            commands::history_record,
+            commands::history_list,
+            commands::history_clear,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
