@@ -1119,8 +1119,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       console.error('Error listing dir:', err);
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
-        ? `Accès refusé : permissions insuffisantes pour ouvrir « ${path} »`
-        : `Impossible d'accéder au dossier distant « ${path} » : ${errorMessage(err)}`;
+        ? i18n.t('navigation.permissionDenied', { ns: 'explorer', path })
+        : i18n.t('navigation.remoteFailed', { ns: 'explorer', path, error: errorMessage(err) });
 
       set({
         isLoadingFiles: false,
@@ -1321,8 +1321,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       console.error('Failed to list local directory:', err);
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
-        ? `Accès refusé : permissions insuffisantes pour ouvrir « ${path} »`
-        : `Impossible d'accéder au dossier local « ${path} » : ${errorMessage(err)}`;
+        ? i18n.t('navigation.permissionDenied', { ns: 'explorer', path })
+        : i18n.t('navigation.localFailed', { ns: 'explorer', path, error: errorMessage(err) });
 
       set({
         isLoadingLocalFiles: false,

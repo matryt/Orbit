@@ -2,8 +2,10 @@ import React, { useEffect, useRef } from 'react';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { ExplorerView } from './ExplorerView';
 import { DragFloatingBadge } from './DragFloatingBadge';
+import { useTranslation } from 'react-i18next';
 
 export const DualPaneView: React.FC = () => {
+  const { t } = useTranslation('explorer');
   const {
     isDualPane,
     getRemoteFiles,
@@ -50,7 +52,7 @@ export const DualPaneView: React.FC = () => {
       {/* Left Pane: Local Storage */}
       <div className="flex-1 flex flex-col h-full min-w-0">
         <ExplorerView
-          title="Local (Machine)"
+          title={t('panes.local')}
           files={localFiles}
           currentPath={localPath}
           onNavigate={setLocalPath}
@@ -63,7 +65,7 @@ export const DualPaneView: React.FC = () => {
       {/* Right Pane: Remote Storage */}
       <div className="flex-1 flex flex-col h-full min-w-0">
         <ExplorerView
-          title="Distant (Cloud / Serveur)"
+          title={t('panes.remote')}
           files={remoteFiles}
           currentPath={currentPath}
           onNavigate={setCurrentPath}
