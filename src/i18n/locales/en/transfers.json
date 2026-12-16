@@ -1,0 +1,106 @@
+{
+  "drawer": {
+    "queued": "{{count}} queued",
+    "clear": "Clear",
+    "clearTitle": "Remove finished or stopped transfers",
+    "collapse": "Collapse"
+  },
+  "indicator": {
+    "running_one": "{{count}} transfer in progress",
+    "running_other": "{{count}} transfers in progress",
+    "scanning_one": "Scanning {{count}} folder…",
+    "scanning_other": "Scanning {{count}} folders…"
+  },
+  "status": {
+    "completed": "Done",
+    "failed": "Failed",
+    "failedWithError": "Failed: {{error}}",
+    "paused": "Paused",
+    "cancelled": "Stopped",
+    "queued": "Queued",
+    "reconnecting": "Reconnecting…",
+    "reconnectingTitle": "Connection lost: retrying automatically, the transfer will resume where it stopped"
+  },
+  "item": {
+    "pause": "Pause",
+    "resume": "Resume",
+    "retry": "Retry (resumes where the transfer stopped)",
+    "cancel": "Stop transfer"
+  },
+  "group": {
+    "scanning": "Scanning folder…",
+    "completed_one": "Done · {{count}} file",
+    "completed_other": "Done · {{count}} files",
+    "failedCount_one": "{{count}} of {{total}} files failed",
+    "failedCount_other": "{{count}} of {{total}} files failed",
+    "progress_one": "{{done}} / {{count}} file",
+    "progress_other": "{{done}} / {{count}} files",
+    "failedFiles_one": "{{count}} failed file",
+    "failedFiles_other": "{{count}} failed files",
+    "failureDetail": ": {{error}}",
+    "pause": "Pause folder",
+    "resume": "Resume folder transfer",
+    "retry": "Retry failed files",
+    "cancel": "Stop folder transfer",
+    "fileDirCollision": "“{{name}}” is both a file and a folder",
+    "fileDirCollisionMore_one": "“{{name}}” is both a file and a folder (and {{count}} other)",
+    "fileDirCollisionMore_other": "“{{name}}” is both a file and a folder (and {{count}} others)"
+  },
+  "conflict": {
+    "title": "File already exists",
+    "existsRemote": "An item with this name already exists on the server in <path>{{dir}}</path>.",
+    "existsLocal": "An item with this name already exists locally in <path>{{dir}}</path>.",
+    "applyToAll_one": "Apply to the other conflict",
+    "applyToAll_other": "Apply to the {{count}} other conflicts",
+    "cancelAll": "Cancel all",
+    "cancelAllTitle": "Cancel the whole transfer batch (Esc)",
+    "skip": "Skip",
+    "keepBoth": "Keep both",
+    "replace": "Replace"
+  },
+  "localEdit": {
+    "pillTitle": "Files being edited locally",
+    "menuHeader": "Local editing — uploaded on every save",
+    "location": "{{profile}}: {{path}}",
+    "lastSync": "Last upload: {{date}}",
+    "status": {
+      "synced": "Synced",
+      "uploading": "Uploading…",
+      "conflict": "Conflict",
+      "error": "Error"
+    },
+    "reopen": "Reopen",
+    "retry": "Retry",
+    "reload": "Reload",
+    "overwrite": "Overwrite",
+    "finish": "Finish",
+    "finishTitle": "Stop syncing and delete the local copy",
+    "finishConfirm": {
+      "title": "Finish local editing",
+      "message": "Unsent changes to this file will be lost. Finish anyway?",
+      "ok": "Finish",
+      "cancel": "Cancel"
+    },
+    "closeConfirm": {
+      "title": "Local editing in progress",
+      "sessions_one": "{{count}} file is being edited locally. Saves made after closing will no longer be uploaded to the server, and the local copy will be deleted.",
+      "sessions_other": "{{count}} files are being edited locally. Saves made after closing will no longer be uploaded to the server, and the local copies will be deleted.",
+      "unsynced_one": "⚠️ {{count}} file has unsent changes (conflict or error) that will be lost.",
+      "unsynced_other": "⚠️ {{count}} files have unsent changes (conflict or error) that will be lost.",
+      "ok": "Continue",
+      "cancel": "Cancel"
+    },
+    "failed": "Local editing: {{error}}",
+    "conflict": {
+      "title": "Editing conflict",
+      "defaultReason": "The file was changed on the server since it was opened.",
+      "notSent": "Your last save was not uploaded.",
+      "later": "Later",
+      "laterTitle": "Decide later (Esc)",
+      "reload": "Reload from server",
+      "reloadTitle": "Discard your local changes and get the server version",
+      "overwrite": "Overwrite",
+      "overwriteTitle": "Replace the server version with yours"
+    }
+  }
+}

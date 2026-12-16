@@ -1667,8 +1667,9 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
           const others = collisions.length - 1;
           setPhase(
             'failed',
-            `« ${collisions[0]} » est à la fois un fichier et un dossier` +
-              (others > 0 ? ` (et ${others} autre${others > 1 ? 's' : ''})` : '')
+            others > 0
+              ? i18n.t('group.fileDirCollisionMore', { ns: 'transfers', name: collisions[0], count: others })
+              : i18n.t('group.fileDirCollision', { ns: 'transfers', name: collisions[0] })
           );
           return;
         }
@@ -1946,7 +1947,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       get().applyLocalEditStatus(info);
     } catch (err: any) {
       const msg = errorMessage(err);
-      set({ connectionError: `Édition locale : ${msg}` });
+      set({ connectionError: i18n.t('localEdit.failed', { ns: 'transfers', error: msg }) });
     }
   },
 
@@ -1989,7 +1990,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await storageApi.localEditResolve(id, action);
     } catch (err: any) {
       const msg = errorMessage(err);
-      set({ connectionError: `Édition locale : ${msg}` });
+      set({ connectionError: i18n.t('localEdit.failed', { ns: 'transfers', error: msg }) });
     }
   },
 
@@ -2045,14 +2046,19 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   confirmCloseLocalEdits: async (profileId?: string) => {
     const edits = get().localEdits.filter((e) => profileId === undefined || e.profile_id === profileId);
-    const warning = closeSessionsWarning(edits);
-    if (!warning) return true;
+    const counts = closeSessionsWarning(edits);
+    if (!counts) return true;
+    const opts = { ns: 'transfers' } as const;
+    let warning = i18n.t('localEdit.closeConfirm.sessions', { ...opts, count: counts.sessions });
+    if (counts.unsynced > 0) {
+      warning += `\n\n${i18n.t('localEdit.closeConfirm.unsynced', { ...opts, count: counts.unsynced })}`;
+    }
     if (!isTauri()) return window.confirm(warning);
     return await ask(warning, {
-      title: 'Édition locale en cours',
+      title: i18n.t('localEdit.closeConfirm.title', opts),
       kind: 'warning',
-      okLabel: 'Continuer',
-      cancelLabel: 'Annuler',
+      okLabel: i18n.t('localEdit.closeConfirm.ok', opts),
+      cancelLabel: i18n.t('localEdit.closeConfirm.cancel', opts),
     });
   },
 

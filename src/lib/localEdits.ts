@@ -53,15 +53,16 @@ export function shouldRefreshAfterSync(
   );
 }
 
-/** Confirmation text before closing sessions, or `null` when nothing would be lost. */
-export function closeSessionsWarning(edits: LocalEditInfo[]): string | null {
+/** Counts behind the confirmation before closing sessions (`localEdit.closeConfirm.*` keys). */
+export interface CloseSessionsWarning {
+  /** How many sessions would be closed. */
+  sessions: number;
+  /** How many of them have changes that never reached the server. */
+  unsynced: number;
+}
+
+/** Confirmation counts before closing sessions, or `null` when nothing would be lost. */
+export function closeSessionsWarning(edits: LocalEditInfo[]): CloseSessionsWarning | null {
   if (edits.length === 0) return null;
-  const unsynced = unsyncedLocalEdits(edits).length;
-  const plural = edits.length > 1;
-  let text = `${edits.length} fichier${plural ? 's' : ''} ${plural ? 'sont' : 'est'} en cours d'édition locale. ` +
-    `Les enregistrements faits après la fermeture ne seront plus envoyés au serveur, et la copie locale sera supprimée.`;
-  if (unsynced > 0) {
-    text += `\n\n⚠️ ${unsynced} fichier${unsynced > 1 ? 's ont' : ' a'} des modifications non envoyées (conflit ou erreur) qui seront perdues.`;
-  }
-  return text;
+  return { sessions: edits.length, unsynced: unsyncedLocalEdits(edits).length };
 }

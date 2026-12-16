@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { GitCompare } from 'lucide-react';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { pendingConflict } from '../../lib/localEdits';
@@ -8,6 +9,7 @@ import { errorMessage } from '../../i18n/errors';
 export const LocalEditConflictModal: React.FC = () => {
   const { localEdits, dismissedLocalEditConflicts, resolveLocalEdit, dismissLocalEditConflict, profiles } =
     useOrbitStore();
+  const { t } = useTranslation('transfers');
   const conflict = pendingConflict(localEdits, dismissedLocalEditConflicts);
 
   useEffect(() => {
@@ -39,17 +41,17 @@ export const LocalEditConflictModal: React.FC = () => {
             <GitCompare className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-fg">Conflit d'édition</h3>
+            <h3 className="text-sm font-semibold text-fg">{t('localEdit.conflict.title')}</h3>
             <p className="text-xs text-fg-muted truncate font-mono mt-0.5" title={conflict.remote_path}>
-              {profileName ? `${profileName} : ` : ''}
-              {conflict.remote_path}
+              {profileName
+                ? t('localEdit.location', { profile: profileName, path: conflict.remote_path })
+                : conflict.remote_path}
             </p>
           </div>
         </div>
 
         <p className="text-xs text-fg-muted mb-4 bg-fill-subtle p-2.5 rounded-lg border border-border-subtle">
-          {errorMessage(conflict.message, 'Le fichier a été modifié sur le serveur depuis son ouverture.')} Votre dernier
-          enregistrement n'a pas été envoyé.
+          {errorMessage(conflict.message, t('localEdit.conflict.defaultReason'))} {t('localEdit.conflict.notSent')}
         </p>
 
         <div className="flex items-center justify-between gap-2">
@@ -57,26 +59,26 @@ export const LocalEditConflictModal: React.FC = () => {
             type="button"
             onClick={() => dismissLocalEditConflict(conflict.id)}
             className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors"
-            title="Décider plus tard (Échap)"
+            title={t('localEdit.conflict.laterTitle')}
           >
-            Plus tard
+            {t('localEdit.conflict.later')}
           </button>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => resolveLocalEdit(conflict.id, 'reload')}
               className="px-3 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-subtle text-xs text-fg-secondary transition-colors"
-              title="Abandonner vos modifications locales et récupérer la version du serveur"
+              title={t('localEdit.conflict.reloadTitle')}
             >
-              Recharger le serveur
+              {t('localEdit.conflict.reload')}
             </button>
             <button
               type="button"
               onClick={() => resolveLocalEdit(conflict.id, 'overwrite')}
               className="px-3.5 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium transition-colors shadow-sm shadow-amber-500/20 dark:shadow-amber-900/50"
-              title="Remplacer la version du serveur par la vôtre"
+              title={t('localEdit.conflict.overwriteTitle')}
             >
-              Écraser
+              {t('localEdit.conflict.overwrite')}
             </button>
           </div>
         </div>

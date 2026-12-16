@@ -39,6 +39,7 @@ const GroupRow: React.FC<{
   onResume,
   onRetry,
 }) => {
+  const { t } = useTranslation('transfers');
   const [showFailures, setShowFailures] = React.useState(false);
   const s = summarizeGroup(group, files);
   const failedFiles = s.filesFailed > 0 ? files.filter((f) => f.status === 'failed') : [];
@@ -79,12 +80,12 @@ const GroupRow: React.FC<{
           <div className="font-mono text-[11px] text-fg-muted">
             {s.status === 'scanning' && (
               <span className="flex items-center gap-1">
-                <Loader2 className="w-3 h-3 animate-spin" /> Analyse du dossier…
+                <Loader2 className="w-3 h-3 animate-spin" /> {t('group.scanning')}
               </span>
             )}
             {s.status === 'completed' && (
               <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="w-3 h-3" /> Terminé · {s.filesTotal} fichier{s.filesTotal > 1 ? 's' : ''}
+                <CheckCircle2 className="w-3 h-3" /> {t('group.completed', { count: s.filesTotal })}
               </span>
             )}
             {s.status === 'failed' && (
@@ -92,25 +93,23 @@ const GroupRow: React.FC<{
                 <AlertTriangle className="w-3 h-3 flex-shrink-0" />
                 <span className="truncate max-w-[220px]">
                   {group.error
-                    ? `Échec : ${group.error}`
-                    : `${s.filesFailed} échec${s.filesFailed > 1 ? 's' : ''} sur ${s.filesTotal} fichiers`}
+                    ? t('status.failedWithError', { error: group.error })
+                    : t('group.failedCount', { count: s.filesFailed, total: s.filesTotal })}
                 </span>
               </span>
             )}
-            {s.status === 'cancelled' && <span className="text-fg-subtle line-through">Arrêté</span>}
+            {s.status === 'cancelled' && <span className="text-fg-subtle line-through">{t('status.cancelled')}</span>}
             {(s.status === 'transferring' || s.status === 'queued' || s.status === 'paused') && (
               <span className="flex items-center gap-1.5">
                 {reconnecting && (
                   <>
                     <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
-                      <Loader2 className="w-3 h-3 animate-spin" /> Reconnexion…
+                      <Loader2 className="w-3 h-3 animate-spin" /> {t('status.reconnecting')}
                     </span>
                     <span className="text-fg-subtle">•</span>
                   </>
                 )}
-                <span>
-                  {s.filesDone} / {s.filesTotal} fichiers
-                </span>
+                <span>{t('group.progress', { done: s.filesDone, count: s.filesTotal })}</span>
                 <span className="text-fg-subtle">•</span>
                 <span>{formatBytes(s.bytesTransferred)} / {formatBytes(s.totalBytes)}</span>
                 <span className="text-fg-subtle">•</span>
@@ -124,7 +123,7 @@ const GroupRow: React.FC<{
               <button
                 onClick={onPause}
                 className="p-1 rounded hover:bg-amber-500/20 text-fg-muted hover:text-amber-600 dark:hover:text-amber-300 transition-colors"
-                title="Mettre en pause le dossier"
+                title={t('group.pause')}
               >
                 <Pause className="w-3 h-3" />
               </button>
@@ -133,7 +132,7 @@ const GroupRow: React.FC<{
               <button
                 onClick={onResume}
                 className="p-1 rounded hover:bg-emerald-500/20 text-fg-muted hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors"
-                title="Reprendre le transfert du dossier"
+                title={t('group.resume')}
               >
                 <Play className="w-3 h-3" />
               </button>
@@ -142,7 +141,7 @@ const GroupRow: React.FC<{
               <button
                 onClick={onRetry}
                 className="p-1 rounded hover:bg-indigo-500/20 text-fg-muted hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors"
-                title="Réessayer les fichiers en échec"
+                title={t('group.retry')}
               >
                 <RotateCw className="w-3 h-3" />
               </button>
@@ -151,7 +150,7 @@ const GroupRow: React.FC<{
               <button
                 onClick={onCancel}
                 className="p-1 rounded hover:bg-red-500/20 text-fg-muted hover:text-red-600 dark:hover:text-red-400 transition-colors"
-                title="Arrêter le transfert du dossier"
+                title={t('group.cancel')}
               >
                 <Square className="w-3 h-3" />
               </button>
@@ -182,7 +181,7 @@ const GroupRow: React.FC<{
             className="self-start flex items-center gap-1 text-[11px] text-red-600 dark:text-red-400/90 hover:text-red-700 dark:hover:text-red-300 transition-colors"
           >
             {showFailures ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-            {failedFiles.length} fichier{failedFiles.length > 1 ? 's' : ''} en échec
+            {t('group.failedFiles', { count: failedFiles.length })}
           </button>
           {showFailures && (
             <ul className="max-h-24 overflow-y-auto pl-4 space-y-0.5 font-mono text-[11px]">
@@ -193,7 +192,9 @@ const GroupRow: React.FC<{
                   title={`${f.direction === 'upload' ? f.localPath : f.remotePath}${f.error ? `\n${f.error}` : ''}`}
                 >
                   <span className="text-fg-secondary">{f.fileName}</span>
-                  {f.error && <span className="text-red-600 dark:text-red-400/80"> : {f.error}</span>}
+                  {f.error && (
+                    <span className="text-red-600 dark:text-red-400/80">{t('group.failureDetail', { error: f.error })}</span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -220,7 +221,8 @@ export const TransferDrawer: React.FC = () => {
     cancelTransferGroup,
     retryTransferGroup,
   } = useOrbitStore();
-  const { t } = useTranslation('history');
+  const { t } = useTranslation('transfers');
+  const { t: tHistory } = useTranslation('history');
   const tab = useOrbitStore((s) => s.transferDrawerTab);
   const setTab = useOrbitStore((s) => s.setTransferDrawerTab);
 
@@ -228,27 +230,28 @@ export const TransferDrawer: React.FC = () => {
 
   // Indexed once per render: every progress event re-renders the drawer.
   const childrenByGroup = new Map<string, TransferItem[]>();
-  for (const t of transfers) {
-    if (!t.groupId) continue;
-    const list = childrenByGroup.get(t.groupId);
-    if (list) list.push(t);
-    else childrenByGroup.set(t.groupId, [t]);
+  for (const tx of transfers) {
+    if (!tx.groupId) continue;
+    const list = childrenByGroup.get(tx.groupId);
+    if (list) list.push(tx);
+    else childrenByGroup.set(tx.groupId, [tx]);
   }
   const noChildren: TransferItem[] = [];
   const childrenOf = (groupId: string) => childrenByGroup.get(groupId) ?? noChildren;
   const scanningCount = transferGroups.filter((g) => g.phase === 'scanning').length;
 
-  const runningTransfers = transfers.filter((t) => t.status === 'transferring');
+  const runningTransfers = transfers.filter((tx) => tx.status === 'transferring');
   const pendingTransfers = transfers.filter(
-    (t) => t.status === 'transferring' || t.status === 'queued' || t.status === 'paused'
+    (tx) => tx.status === 'transferring' || tx.status === 'queued' || tx.status === 'paused'
   );
-  const queuedCount = transfers.filter((t) => t.status === 'queued').length;
-  const totalSpeed = runningTransfers.reduce((acc, t) => acc + t.speedBps, 0);
+  const queuedCount = transfers.filter((tx) => tx.status === 'queued').length;
+  const totalSpeed = runningTransfers.reduce((acc, tx) => acc + tx.speedBps, 0);
 
   // Floating indicator when collapsed
   if (!isTransferDrawerOpen) {
     if (pendingTransfers.length === 0 && scanningCount === 0) return null;
     const firstActive = pendingTransfers[0] ?? transferGroups.find((g) => g.phase === 'scanning');
+    const label = collapsedIndicatorLabel(runningTransfers.length, queuedCount, scanningCount);
     return (
       <div
         onClick={() => setTransferDrawerOpen(true)}
@@ -258,8 +261,10 @@ export const TransferDrawer: React.FC = () => {
         <div className="text-xs">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-fg">
-              {collapsedIndicatorLabel(runningTransfers.length, queuedCount, scanningCount)}
-              {queuedCount > 0 && <span className="text-fg-muted font-normal"> · {queuedCount} en attente</span>}
+              {t(label.key, label.params)}
+              {queuedCount > 0 && (
+                <span className="text-fg-muted font-normal"> · {t('drawer.queued', { count: queuedCount })}</span>
+              )}
             </span>
             {firstActive?.serverName && (
               <span className="text-[10px] text-fg-muted bg-fill-subtle border border-border-subtle px-1.5 py-0.2 rounded font-mono truncate max-w-[140px]">
@@ -278,7 +283,7 @@ export const TransferDrawer: React.FC = () => {
   }
 
   const hasFinishedTransfers =
-    transfers.some((t) => !t.groupId && (t.status === 'completed' || t.status === 'cancelled' || t.status === 'failed')) ||
+    transfers.some((tx) => !tx.groupId && (tx.status === 'completed' || tx.status === 'cancelled' || tx.status === 'failed')) ||
     transferGroups.some((g) => isGroupSettled(g, childrenOf(g.id)));
 
   return (
@@ -298,7 +303,7 @@ export const TransferDrawer: React.FC = () => {
                   tab === value ? 'font-semibold text-fg bg-fill-subtle' : 'text-fg-muted hover:text-fg'
                 }`}
               >
-                {t(`tabs.${value}`)}
+                {tHistory(`tabs.${value}`)}
               </button>
             ))}
           </div>
@@ -308,7 +313,7 @@ export const TransferDrawer: React.FC = () => {
                 {formatBytes(totalSpeed)}/s
               </span>
               {queuedCount > 0 && (
-                <span className="text-[11px] text-fg-muted">{queuedCount} en attente</span>
+                <span className="text-[11px] text-fg-muted">{t('drawer.queued', { count: queuedCount })}</span>
               )}
             </>
           )}
@@ -319,16 +324,16 @@ export const TransferDrawer: React.FC = () => {
             <button
               onClick={clearCompletedTransfers}
               className="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg px-2 py-0.5 rounded hover:bg-fill-subtle transition-colors"
-              title="Effacer les transferts terminés ou arrêtés"
+              title={t('drawer.clearTitle')}
             >
               <Trash2 className="w-3 h-3" />
-              <span>Nettoyer</span>
+              <span>{t('drawer.clear')}</span>
             </button>
           )}
           <button
             onClick={() => setTransferDrawerOpen(false)}
             className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
-            title="Réduire"
+            title={t('drawer.collapse')}
           >
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
@@ -388,7 +393,7 @@ export const TransferDrawer: React.FC = () => {
                     <div className="font-mono text-[11px] text-fg-muted">
                       {tx.status === 'completed' && (
                         <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                          <CheckCircle2 className="w-3 h-3" /> Terminé
+                          <CheckCircle2 className="w-3 h-3" /> {t('status.completed')}
                         </span>
                       )}
                       {tx.status === 'failed' && (
@@ -398,26 +403,26 @@ export const TransferDrawer: React.FC = () => {
                         >
                           <AlertTriangle className="w-3 h-3 flex-shrink-0" />
                           <span className="truncate max-w-[200px]">
-                            Échec{tx.error ? ` : ${tx.error}` : ''}
+                            {tx.error ? t('status.failedWithError', { error: tx.error }) : t('status.failed')}
                           </span>
                         </span>
                       )}
                       {tx.status === 'paused' && (
-                        <span className="text-amber-600 dark:text-amber-400 font-medium">En pause</span>
+                        <span className="text-amber-600 dark:text-amber-400 font-medium">{t('status.paused')}</span>
                       )}
                       {tx.status === 'cancelled' && (
-                        <span className="text-fg-subtle line-through">Arrêté</span>
+                        <span className="text-fg-subtle line-through">{t('status.cancelled')}</span>
                       )}
                       {tx.status === 'queued' && (
-                        <span className="text-fg-muted">En attente</span>
+                        <span className="text-fg-muted">{t('status.queued')}</span>
                       )}
                       {tx.status === 'transferring' && tx.reconnecting && (
                         <span
                           className="flex items-center gap-1 text-amber-600 dark:text-amber-400"
-                          title="Connexion perdue : nouvelle tentative automatique, le transfert reprendra là où il s'est arrêté"
+                          title={t('status.reconnectingTitle')}
                         >
                           <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Reconnexion… · {progress}%</span>
+                          <span>{t('status.reconnecting')} · {progress}%</span>
                         </span>
                       )}
                       {tx.status === 'transferring' && !tx.reconnecting && (
@@ -435,7 +440,7 @@ export const TransferDrawer: React.FC = () => {
                         <button
                           onClick={() => pauseTransfer(tx.id)}
                           className="p-1 rounded hover:bg-amber-500/20 text-fg-muted hover:text-amber-600 dark:hover:text-amber-300 transition-colors"
-                          title="Mettre en pause"
+                          title={t('item.pause')}
                         >
                           <Pause className="w-3 h-3" />
                         </button>
@@ -445,7 +450,7 @@ export const TransferDrawer: React.FC = () => {
                         <button
                           onClick={() => resumeTransfer(tx.id)}
                           className="p-1 rounded hover:bg-emerald-500/20 text-fg-muted hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors"
-                          title="Reprendre"
+                          title={t('item.resume')}
                         >
                           <Play className="w-3 h-3" />
                         </button>
@@ -455,7 +460,7 @@ export const TransferDrawer: React.FC = () => {
                         <button
                           onClick={() => retryTransfer(tx.id)}
                           className="p-1 rounded hover:bg-indigo-500/20 text-fg-muted hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors"
-                          title="Réessayer (reprend là où le transfert s'est arrêté)"
+                          title={t('item.retry')}
                         >
                           <RotateCw className="w-3 h-3" />
                         </button>
@@ -465,7 +470,7 @@ export const TransferDrawer: React.FC = () => {
                         <button
                           onClick={() => cancelTransfer(tx.id)}
                           className="p-1 rounded hover:bg-red-500/20 text-fg-muted hover:text-red-600 dark:hover:text-red-400 transition-colors"
-                          title="Arrêter le transfert"
+                          title={t('item.cancel')}
                         >
                           <Square className="w-3 h-3" />
                         </button>

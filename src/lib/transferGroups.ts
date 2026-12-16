@@ -86,13 +86,19 @@ export function needsConflictPlanning(direction: TransferItem['direction'], dest
   return destExists || direction === 'download';
 }
 
+/** Translatable label of the collapsed transfer indicator (key in the `transfers` namespace). */
+export interface CollapsedIndicatorLabel {
+  key: 'indicator.running' | 'indicator.scanning';
+  params: { count: number };
+}
+
 /** Main label of the collapsed transfer indicator. */
-export function collapsedIndicatorLabel(running: number, queued: number, scanning: number): string {
-  // Only folder scans in progress: "0 transfert(s) en cours" would look like an idle queue.
+export function collapsedIndicatorLabel(running: number, queued: number, scanning: number): CollapsedIndicatorLabel {
+  // Only folder scans in progress: "0 transfers in progress" would look like an idle queue.
   if (running === 0 && queued === 0 && scanning > 0) {
-    return `Analyse de ${scanning} dossier${scanning > 1 ? 's' : ''}…`;
+    return { key: 'indicator.scanning', params: { count: scanning } };
   }
-  return `${running} transfert(s) en cours`;
+  return { key: 'indicator.running', params: { count: running } };
 }
 
 type SettledTransfer = Pick<TransferItem, 'id' | 'groupId' | 'status'>;

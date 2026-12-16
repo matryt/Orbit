@@ -17,7 +17,7 @@ export const FALLBACK_LANGUAGE: SupportedLanguage = 'en';
  * The stored preference is left untouched so it applies again once this is set back to null,
  * which also re-enables the language selector.
  */
-export const LOCKED_LANGUAGE: SupportedLanguage | null = 'fr';
+export const LOCKED_LANGUAGE: SupportedLanguage | null = null;
 
 type LanguageStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
