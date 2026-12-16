@@ -75,11 +75,10 @@ describe('local edits', () => {
 
   it('builds a close warning only when sessions exist', () => {
     assert.equal(closeSessionsWarning([]), null);
-    const single = closeSessionsWarning([edit()]);
-    assert.ok(single?.startsWith('1 fichier est'));
-    assert.ok(!single?.includes('⚠️'));
-    const withLoss = closeSessionsWarning([edit(), edit({ id: 'b', status: 'error' })]);
-    assert.ok(withLoss?.startsWith('2 fichiers sont'));
-    assert.ok(withLoss?.includes('1 fichier a des modifications non envoyées'));
+    assert.deepEqual(closeSessionsWarning([edit()]), { sessions: 1, unsynced: 0 });
+    assert.deepEqual(
+      closeSessionsWarning([edit(), edit({ id: 'b', status: 'error' }), edit({ id: 'c', status: 'uploading' })]),
+      { sessions: 3, unsynced: 2 }
+    );
   });
 });

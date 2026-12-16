@@ -1,0 +1,106 @@
+{
+  "drawer": {
+    "queued": "{{count}} en attente",
+    "clear": "Nettoyer",
+    "clearTitle": "Effacer les transferts terminés ou arrêtés",
+    "collapse": "Réduire"
+  },
+  "indicator": {
+    "running_one": "{{count}} transfert en cours",
+    "running_other": "{{count}} transferts en cours",
+    "scanning_one": "Analyse de {{count}} dossier…",
+    "scanning_other": "Analyse de {{count}} dossiers…"
+  },
+  "status": {
+    "completed": "Terminé",
+    "failed": "Échec",
+    "failedWithError": "Échec : {{error}}",
+    "paused": "En pause",
+    "cancelled": "Arrêté",
+    "queued": "En attente",
+    "reconnecting": "Reconnexion…",
+    "reconnectingTitle": "Connexion perdue : nouvelle tentative automatique, le transfert reprendra là où il s'est arrêté"
+  },
+  "item": {
+    "pause": "Mettre en pause",
+    "resume": "Reprendre",
+    "retry": "Réessayer (reprend là où le transfert s'est arrêté)",
+    "cancel": "Arrêter le transfert"
+  },
+  "group": {
+    "scanning": "Analyse du dossier…",
+    "completed_one": "Terminé · {{count}} fichier",
+    "completed_other": "Terminé · {{count}} fichiers",
+    "failedCount_one": "{{count}} échec sur {{total}} fichiers",
+    "failedCount_other": "{{count}} échecs sur {{total}} fichiers",
+    "progress_one": "{{done}} / {{count}} fichier",
+    "progress_other": "{{done}} / {{count}} fichiers",
+    "failedFiles_one": "{{count}} fichier en échec",
+    "failedFiles_other": "{{count}} fichiers en échec",
+    "failureDetail": " : {{error}}",
+    "pause": "Mettre en pause le dossier",
+    "resume": "Reprendre le transfert du dossier",
+    "retry": "Réessayer les fichiers en échec",
+    "cancel": "Arrêter le transfert du dossier",
+    "fileDirCollision": "« {{name}} » est à la fois un fichier et un dossier",
+    "fileDirCollisionMore_one": "« {{name}} » est à la fois un fichier et un dossier (et {{count}} autre)",
+    "fileDirCollisionMore_other": "« {{name}} » est à la fois un fichier et un dossier (et {{count}} autres)"
+  },
+  "conflict": {
+    "title": "Le fichier existe déjà",
+    "existsRemote": "Un élément portant ce nom existe déjà sur le serveur dans <path>{{dir}}</path>.",
+    "existsLocal": "Un élément portant ce nom existe déjà en local dans <path>{{dir}}</path>.",
+    "applyToAll_one": "Appliquer à l'autre conflit",
+    "applyToAll_other": "Appliquer aux {{count}} autres conflits",
+    "cancelAll": "Tout annuler",
+    "cancelAllTitle": "Annuler tout le lot de transferts (Échap)",
+    "skip": "Ignorer",
+    "keepBoth": "Garder les deux",
+    "replace": "Remplacer"
+  },
+  "localEdit": {
+    "pillTitle": "Fichiers en édition locale",
+    "menuHeader": "Édition locale — envoi à chaque enregistrement",
+    "location": "{{profile}} : {{path}}",
+    "lastSync": "Dernier envoi : {{date}}",
+    "status": {
+      "synced": "Synchronisé",
+      "uploading": "Envoi…",
+      "conflict": "Conflit",
+      "error": "Erreur"
+    },
+    "reopen": "Rouvrir",
+    "retry": "Réessayer",
+    "reload": "Recharger",
+    "overwrite": "Écraser",
+    "finish": "Terminer",
+    "finishTitle": "Arrêter la synchronisation et supprimer la copie locale",
+    "finishConfirm": {
+      "title": "Terminer l'édition locale",
+      "message": "Les modifications non envoyées de ce fichier seront perdues. Terminer quand même ?",
+      "ok": "Terminer",
+      "cancel": "Annuler"
+    },
+    "closeConfirm": {
+      "title": "Édition locale en cours",
+      "sessions_one": "{{count}} fichier est en cours d'édition locale. Les enregistrements faits après la fermeture ne seront plus envoyés au serveur, et la copie locale sera supprimée.",
+      "sessions_other": "{{count}} fichiers sont en cours d'édition locale. Les enregistrements faits après la fermeture ne seront plus envoyés au serveur, et la copie locale sera supprimée.",
+      "unsynced_one": "⚠️ {{count}} fichier a des modifications non envoyées (conflit ou erreur) qui seront perdues.",
+      "unsynced_other": "⚠️ {{count}} fichiers ont des modifications non envoyées (conflit ou erreur) qui seront perdues.",
+      "ok": "Continuer",
+      "cancel": "Annuler"
+    },
+    "failed": "Édition locale : {{error}}",
+    "conflict": {
+      "title": "Conflit d'édition",
+      "defaultReason": "Le fichier a été modifié sur le serveur depuis son ouverture.",
+      "notSent": "Votre dernier enregistrement n'a pas été envoyé.",
+      "later": "Plus tard",
+      "laterTitle": "Décider plus tard (Échap)",
+      "reload": "Recharger le serveur",
+      "reloadTitle": "Abandonner vos modifications locales et récupérer la version du serveur",
+      "overwrite": "Écraser",
+      "overwriteTitle": "Remplacer la version du serveur par la vôtre"
+    }
+  }
+}

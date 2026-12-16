@@ -194,13 +194,13 @@ describe('listingToRefresh', () => {
 
 describe('collapsedIndicatorLabel', () => {
   it('counts running transfers', () => {
-    assert.equal(collapsedIndicatorLabel(2, 3, 1), '2 transfert(s) en cours');
-    assert.equal(collapsedIndicatorLabel(0, 3, 0), '0 transfert(s) en cours');
+    assert.deepEqual(collapsedIndicatorLabel(2, 3, 1), { key: 'indicator.running', params: { count: 2 } });
+    assert.deepEqual(collapsedIndicatorLabel(0, 3, 0), { key: 'indicator.running', params: { count: 0 } });
   });
 
   it('reports folder scans when nothing is transferring or queued', () => {
-    assert.equal(collapsedIndicatorLabel(0, 0, 1), 'Analyse de 1 dossier…');
-    assert.equal(collapsedIndicatorLabel(0, 0, 2), 'Analyse de 2 dossiers…');
+    assert.deepEqual(collapsedIndicatorLabel(0, 0, 1), { key: 'indicator.scanning', params: { count: 1 } });
+    assert.deepEqual(collapsedIndicatorLabel(0, 0, 2), { key: 'indicator.scanning', params: { count: 2 } });
   });
 });
 

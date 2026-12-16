@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Copy } from 'lucide-react';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import type { ConflictChoice } from '../../lib/transferConflicts';
 
 export const TransferConflictModal: React.FC = () => {
   const { transferConflict, resolveTransferConflict } = useOrbitStore();
+  const { t } = useTranslation('transfers');
   const [applyToAll, setApplyToAll] = useState(false);
 
   // Each new prompt starts unchecked.
@@ -45,7 +47,7 @@ export const TransferConflictModal: React.FC = () => {
             <Copy className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-fg">Le fichier existe déjà</h3>
+            <h3 className="text-sm font-semibold text-fg">{t('conflict.title')}</h3>
             <p className="text-xs text-fg-muted truncate font-mono mt-0.5" title={fileName}>
               {fileName}
             </p>
@@ -53,8 +55,12 @@ export const TransferConflictModal: React.FC = () => {
         </div>
 
         <p className="text-xs text-fg-muted mb-4 bg-fill-subtle p-2.5 rounded-lg border border-border-subtle">
-          Un élément portant ce nom existe déjà {direction === 'upload' ? 'sur le serveur' : 'en local'} dans{' '}
-          <span className="font-mono text-fg-secondary break-all">{destinationDir}</span>.
+          <Trans
+            t={t}
+            i18nKey={direction === 'upload' ? 'conflict.existsRemote' : 'conflict.existsLocal'}
+            values={{ dir: destinationDir }}
+            components={{ path: <span className="font-mono text-fg-secondary break-all" /> }}
+          />
         </p>
 
         {otherConflicts > 0 && (
@@ -65,7 +71,7 @@ export const TransferConflictModal: React.FC = () => {
               onChange={(e) => setApplyToAll(e.target.checked)}
               className="accent-amber-500"
             />
-            Appliquer aux {otherConflicts} autre{otherConflicts > 1 ? 's' : ''} conflit{otherConflicts > 1 ? 's' : ''}
+            {t('conflict.applyToAll', { count: otherConflicts })}
           </label>
         )}
 
@@ -74,9 +80,9 @@ export const TransferConflictModal: React.FC = () => {
             type="button"
             onClick={() => resolveTransferConflict(null)}
             className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors"
-            title="Annuler tout le lot de transferts (Échap)"
+            title={t('conflict.cancelAllTitle')}
           >
-            Tout annuler
+            {t('conflict.cancelAll')}
           </button>
           <div className="flex items-center gap-2">
             <button
@@ -84,21 +90,21 @@ export const TransferConflictModal: React.FC = () => {
               onClick={() => choose('skip')}
               className="px-3 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-subtle text-xs text-fg-secondary transition-colors"
             >
-              Ignorer
+              {t('conflict.skip')}
             </button>
             <button
               type="button"
               onClick={() => choose('keepBoth')}
               className="px-3 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-subtle text-xs text-fg-secondary transition-colors"
             >
-              Garder les deux
+              {t('conflict.keepBoth')}
             </button>
             <button
               type="button"
               onClick={() => choose('replace')}
               className="px-3.5 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium transition-colors shadow-sm shadow-amber-500/20 dark:shadow-amber-900/50"
             >
-              Remplacer
+              {t('conflict.replace')}
             </button>
           </div>
         </div>
