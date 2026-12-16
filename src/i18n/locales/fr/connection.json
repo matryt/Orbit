@@ -162,7 +162,7 @@
     "plainHttpWarning": "⚠️ Attention : cet endpoint utilise HTTP non chiffré. Vos identifiants et données transiteront en clair.",
     "allBuckets": "Tous les buckets",
     "allBucketsHint": "Affiche à la racine tous les buckets accessibles avec ces identifiants (droit <code>s3:ListAllMyBuckets</code> requis).",
-    "bucketLabel": "Bucket Name",
+    "bucketLabel": "Nom du bucket",
     "regionLabel": "Région"
   },
   "sftp": {
