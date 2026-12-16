@@ -1,0 +1,149 @@
+{
+  "panes": {
+    "local": "Local (Machine)",
+    "remote": "Distant (Cloud / Serveur)"
+  },
+  "toolbar": {
+    "goUp": "Dossier parent (..)",
+    "root": "Racine",
+    "openTerminal": "Ouvrir dans le terminal ({{path}})"
+  },
+  "columns": {
+    "name": "Nom",
+    "size": "Taille",
+    "owner": "Propriétaire",
+    "mtime": "Modifié",
+    "permissions": "Attr"
+  },
+  "sortBy": {
+    "name": "Trier par nom",
+    "size": "Trier par taille",
+    "owner": "Trier par propriétaire",
+    "mtime": "Trier par date de modification",
+    "permissions": "Trier par permissions"
+  },
+  "status": {
+    "items_one": "{{count}} élément",
+    "items_other": "{{count}} éléments",
+    "filtered": "(filtré)",
+    "sort": "Tri : {{column}} ({{direction}})",
+    "asc": "croissant",
+    "desc": "décroissant",
+    "hintMenu": "Clic droit : Menu",
+    "hintPreview": "Espace : Aperçu"
+  },
+  "keys": {
+    "space": "Espace"
+  },
+  "navigation": {
+    "permissionDenied": "Accès refusé : permissions insuffisantes pour ouvrir « {{path}} »",
+    "remoteFailed": "Impossible d'accéder au dossier distant « {{path}} » : {{error}}",
+    "localFailed": "Impossible d'accéder au dossier local « {{path}} » : {{error}}",
+    "openWithSudo": "Ouvrir avec les privilèges Sudo",
+    "dismiss": "Masquer l'alerte"
+  },
+  "list": {
+    "parentFolder": "Dossier parent",
+    "dropDownload_one": "Déposer {{count}} élément pour télécharger ici",
+    "dropDownload_other": "Déposer {{count}} éléments pour télécharger ici",
+    "dropUpload_one": "Déposer {{count}} élément pour importer sur le serveur",
+    "dropUpload_other": "Déposer {{count}} éléments pour importer sur le serveur"
+  },
+  "empty": {
+    "noServerTitle": "Aucun serveur connecté",
+    "noServerHint": "Créez ou sélectionnez une connexion pour explorer vos fichiers distants.",
+    "newConnection": "Nouvelle connexion",
+    "noMatch": "Aucun fichier ne correspond à « {{query}} »",
+    "noBuckets": "Aucun bucket accessible avec ces identifiants",
+    "emptyFolder": "Dossier vide ou aucun fichier trouvé",
+    "createFolder": "Créer un dossier"
+  },
+  "size": {
+    "bytes_one": "{{n}} octet",
+    "bytes_other": "{{n}} octets",
+    "files_one": "{{n}} fichier",
+    "files_other": "{{n}} fichiers",
+    "dirs_one": "{{n}} dossier",
+    "dirs_other": "{{n}} dossiers",
+    "skipped_one": "{{n}} élément illisible ignoré",
+    "skipped_other": "{{n}} éléments illisibles ignorés",
+    "error": "Taille de « {{name}} » : {{error}}"
+  },
+  "menu": {
+    "quickLook": "Aperçu rapide",
+    "editLocally": "Modifier localement",
+    "editLocallyHint": "Ouvrir dans l'éditeur de texte du système ; chaque enregistrement est renvoyé sur le serveur",
+    "editLocallySudo": "Désactivé en mode sudo",
+    "sendToRemote": "Envoyer vers le distant",
+    "downloadToLocal": "Télécharger dans le dossier local",
+    "downloadFolderTo": "Télécharger le dossier dans...",
+    "downloadAs": "Télécharger sous...",
+    "shareLink": "Partager un lien...",
+    "openTerminalHere": "Ouvrir un terminal ici",
+    "rename": "Renommer...",
+    "copy": "Copier",
+    "duplicate": "Dupliquer",
+    "duplicateSftpHint": "Le protocole SFTP ne sait pas copier côté serveur : les données transitent par cette machine",
+    "pasteInto": "Coller dans ce dossier",
+    "pasteOne": "Coller « {{name}} »",
+    "pasteMany": "Coller {{count}} éléments",
+    "computeSize": "Calculer la taille",
+    "permissions": "Permissions...",
+    "newFolder": "Nouveau dossier...",
+    "newFile": "Nouveau fichier...",
+    "uploadFiles": "Importer des fichiers...",
+    "delete": "Supprimer",
+    "refresh": "Actualiser"
+  },
+  "dialogs": {
+    "downloadFolderTitle": "Télécharger « {{name}} » dans…",
+    "downloadFileTitle": "Enregistrer « {{name}} » sous…",
+    "uploadTitle": "Fichiers à importer"
+  },
+  "actions": {
+    "bucketRequiredSend": "Ouvrez d'abord un bucket avant d'envoyer un élément vers le serveur.",
+    "bucketRequiredDrop": "Ouvrez d'abord un bucket (ou déposez sur l'un d'eux) : rien ne peut être envoyé à la racine.",
+    "duplicateOne": "Duplication de « {{name}} »…",
+    "duplicateMany": "Duplication de {{count}} éléments…",
+    "pasteLocal_one": "Copie de {{count}} élément sur le disque local…",
+    "pasteLocal_other": "Copie de {{count}} éléments sur le disque local…",
+    "pasteRemote_one": "Copie de {{count}} élément sur le serveur…",
+    "pasteRemote_other": "Copie de {{count}} éléments sur le serveur…"
+  },
+  "modals": {
+    "in": "Dans : {{path}}",
+    "create": "Créer",
+    "newFolder": {
+      "title": "Nouveau dossier",
+      "label": "Nom du dossier",
+      "placeholder": "ex: assets, uploads, logs...",
+      "error": "Erreur lors de la création du dossier"
+    },
+    "newFile": {
+      "title": "Nouveau fichier",
+      "label": "Nom du fichier",
+      "placeholder": "ex: README.md, .env, notes.txt...",
+      "error": "Erreur lors de la création du fichier"
+    },
+    "rename": {
+      "title": "Renommer l'élément",
+      "current": "Actuel : {{name}}",
+      "label": "Nouveau nom",
+      "submit": "Renommer",
+      "error": "Erreur lors du renommage"
+    },
+    "delete": {
+      "titleFolder": "Supprimer le dossier ?",
+      "titleFile": "Supprimer le fichier ?",
+      "recursive": "Suppression récursive du dossier",
+      "folderEmpty": "Le dossier est actuellement vide.",
+      "folderContains_one": "Ce dossier contient au moins <strong>{{count}}</strong> élément.",
+      "folderContains_other": "Ce dossier contient au moins <strong>{{count}}</strong> éléments.",
+      "folderWarning": "Cette action est <danger>définitive et irréversible</danger>. Le dossier ainsi que tous les fichiers et sous-dossiers qu'il contient seront définitivement supprimés.",
+      "fileWarningRemote": "Cette action est <danger>définitive et irréversible</danger>. Le fichier sera effacé du serveur distant.",
+      "fileWarningLocal": "Cette action est <danger>définitive et irréversible</danger>. Le fichier sera effacé du disque local.",
+      "submit": "Supprimer définitivement",
+      "error": "Erreur lors de la suppression"
+    }
+  }
+}

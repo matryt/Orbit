@@ -1,0 +1,149 @@
+{
+  "panes": {
+    "local": "Local (Machine)",
+    "remote": "Remote (Cloud / Server)"
+  },
+  "toolbar": {
+    "goUp": "Parent folder (..)",
+    "root": "Root",
+    "openTerminal": "Open in terminal ({{path}})"
+  },
+  "columns": {
+    "name": "Name",
+    "size": "Size",
+    "owner": "Owner",
+    "mtime": "Modified",
+    "permissions": "Attr"
+  },
+  "sortBy": {
+    "name": "Sort by name",
+    "size": "Sort by size",
+    "owner": "Sort by owner",
+    "mtime": "Sort by modification date",
+    "permissions": "Sort by permissions"
+  },
+  "status": {
+    "items_one": "{{count}} item",
+    "items_other": "{{count}} items",
+    "filtered": "(filtered)",
+    "sort": "Sort: {{column}} ({{direction}})",
+    "asc": "ascending",
+    "desc": "descending",
+    "hintMenu": "Right-click: Menu",
+    "hintPreview": "Space: Preview"
+  },
+  "keys": {
+    "space": "Space"
+  },
+  "navigation": {
+    "permissionDenied": "Access denied: insufficient permissions to open “{{path}}”",
+    "remoteFailed": "Cannot access remote folder “{{path}}”: {{error}}",
+    "localFailed": "Cannot access local folder “{{path}}”: {{error}}",
+    "openWithSudo": "Open with sudo privileges",
+    "dismiss": "Dismiss alert"
+  },
+  "list": {
+    "parentFolder": "Parent folder",
+    "dropDownload_one": "Drop {{count}} item to download here",
+    "dropDownload_other": "Drop {{count}} items to download here",
+    "dropUpload_one": "Drop {{count}} item to upload to the server",
+    "dropUpload_other": "Drop {{count}} items to upload to the server"
+  },
+  "empty": {
+    "noServerTitle": "No server connected",
+    "noServerHint": "Create or select a connection to browse your remote files.",
+    "newConnection": "New connection",
+    "noMatch": "No file matches “{{query}}”",
+    "noBuckets": "No bucket accessible with these credentials",
+    "emptyFolder": "Empty folder or no files found",
+    "createFolder": "Create a folder"
+  },
+  "size": {
+    "bytes_one": "{{n}} byte",
+    "bytes_other": "{{n}} bytes",
+    "files_one": "{{n}} file",
+    "files_other": "{{n}} files",
+    "dirs_one": "{{n}} folder",
+    "dirs_other": "{{n}} folders",
+    "skipped_one": "{{n}} unreadable item skipped",
+    "skipped_other": "{{n}} unreadable items skipped",
+    "error": "Size of “{{name}}”: {{error}}"
+  },
+  "menu": {
+    "quickLook": "Quick Look",
+    "editLocally": "Edit locally",
+    "editLocallyHint": "Open in the system text editor; every save is uploaded back to the server",
+    "editLocallySudo": "Disabled in sudo mode",
+    "sendToRemote": "Send to remote",
+    "downloadToLocal": "Download to local folder",
+    "downloadFolderTo": "Download folder to...",
+    "downloadAs": "Download as...",
+    "shareLink": "Share a link...",
+    "openTerminalHere": "Open a terminal here",
+    "rename": "Rename...",
+    "copy": "Copy",
+    "duplicate": "Duplicate",
+    "duplicateSftpHint": "SFTP cannot copy server-side: the data goes through this machine",
+    "pasteInto": "Paste into this folder",
+    "pasteOne": "Paste “{{name}}”",
+    "pasteMany": "Paste {{count}} items",
+    "computeSize": "Compute size",
+    "permissions": "Permissions...",
+    "newFolder": "New folder...",
+    "newFile": "New file...",
+    "uploadFiles": "Upload files...",
+    "delete": "Delete",
+    "refresh": "Refresh"
+  },
+  "dialogs": {
+    "downloadFolderTitle": "Download “{{name}}” to…",
+    "downloadFileTitle": "Save “{{name}}” as…",
+    "uploadTitle": "Files to upload"
+  },
+  "actions": {
+    "bucketRequiredSend": "Open a bucket first before sending an item to the server.",
+    "bucketRequiredDrop": "Open a bucket first (or drop onto one): nothing can be sent to the root.",
+    "duplicateOne": "Duplicating “{{name}}”…",
+    "duplicateMany": "Duplicating {{count}} items…",
+    "pasteLocal_one": "Copying {{count}} item to the local disk…",
+    "pasteLocal_other": "Copying {{count}} items to the local disk…",
+    "pasteRemote_one": "Copying {{count}} item to the server…",
+    "pasteRemote_other": "Copying {{count}} items to the server…"
+  },
+  "modals": {
+    "in": "In: {{path}}",
+    "create": "Create",
+    "newFolder": {
+      "title": "New folder",
+      "label": "Folder name",
+      "placeholder": "e.g. assets, uploads, logs...",
+      "error": "Error while creating the folder"
+    },
+    "newFile": {
+      "title": "New file",
+      "label": "File name",
+      "placeholder": "e.g. README.md, .env, notes.txt...",
+      "error": "Error while creating the file"
+    },
+    "rename": {
+      "title": "Rename item",
+      "current": "Current: {{name}}",
+      "label": "New name",
+      "submit": "Rename",
+      "error": "Error while renaming"
+    },
+    "delete": {
+      "titleFolder": "Delete folder?",
+      "titleFile": "Delete file?",
+      "recursive": "Recursive folder deletion",
+      "folderEmpty": "The folder is currently empty.",
+      "folderContains_one": "This folder contains at least <strong>{{count}}</strong> item.",
+      "folderContains_other": "This folder contains at least <strong>{{count}}</strong> items.",
+      "folderWarning": "This action is <danger>permanent and irreversible</danger>. The folder and all the files and subfolders it contains will be permanently deleted.",
+      "fileWarningRemote": "This action is <danger>permanent and irreversible</danger>. The file will be erased from the remote server.",
+      "fileWarningLocal": "This action is <danger>permanent and irreversible</danger>. The file will be erased from the local disk.",
+      "submit": "Delete permanently",
+      "error": "Error while deleting"
+    }
+  }
+}
