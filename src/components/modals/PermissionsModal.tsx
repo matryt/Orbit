@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { FileEntry } from '../../types';
 import {
   bitsToMode,
@@ -30,6 +31,7 @@ const ComboboxSelect: React.FC<ComboboxSelectProps> = ({
   placeholder,
   disabled,
 }) => {
+  const { t } = useTranslation('modals');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -76,7 +78,7 @@ const ComboboxSelect: React.FC<ComboboxSelectProps> = ({
           disabled={disabled}
           onClick={() => setIsOpen(!isOpen)}
           className="absolute right-1.5 p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
-          title="Afficher les suggestions"
+          title={t('permissions.showSuggestions')}
         >
           <ChevronDown
             className={`w-3.5 h-3.5 transition-transform ${isOpen ? 'rotate-180 text-fg' : ''}`}
@@ -139,6 +141,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const { t } = useTranslation('modals');
   const [matrix, setMatrix] = useState<PermissionMatrix>(() =>
     modeToBits(parsePermissionsString(file?.permissions, file?.is_dir))
   );
@@ -271,6 +274,11 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   if (!isOpen || !file) return null;
 
   const currentMode = (specialBits & 0o7000) | bitsToMode(matrix);
+  const cellLabel = (category: keyof PermissionMatrix, permission: 'read' | 'write' | 'execute') =>
+    t('permissions.cellLabel', {
+      class: t(`permissions.classes.${category}`),
+      permission: t(`permissions.bits.${permission}`),
+    });
   const symbolic = modeToSymbolic(currentMode, file.is_dir);
 
   const handleCheckboxChange = (
@@ -345,7 +353,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 id="permissions-modal-title" className="text-sm font-semibold text-fg truncate">
-                Permissions et droits
+                {t('permissions.title')}
               </h3>
               <p className="text-[11px] text-fg-muted truncate max-w-[280px]">
                 {file.name}
@@ -357,7 +365,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            aria-label="Fermer la boîte de dialogue"
+            aria-label={t('actions.closeDialog')}
             className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
           >
             <X className="w-4 h-4" />
@@ -396,17 +404,17 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b border-border-light bg-fill-subtle text-fg-muted text-[11px]">
-                  <th className="py-2 px-3 font-medium">Classe</th>
-                  <th className="py-2 px-3 text-center font-medium">Lecture (r)</th>
-                  <th className="py-2 px-3 text-center font-medium">Écriture (w)</th>
-                  <th className="py-2 px-3 text-center font-medium">Exécution (x)</th>
+                  <th className="py-2 px-3 font-medium">{t('permissions.headers.class')}</th>
+                  <th className="py-2 px-3 text-center font-medium">{t('permissions.headers.read')}</th>
+                  <th className="py-2 px-3 text-center font-medium">{t('permissions.headers.write')}</th>
+                  <th className="py-2 px-3 text-center font-medium">{t('permissions.headers.execute')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
-                {/* Propriétaire */}
+                {/* Owner */}
                 <tr>
                   <td className="py-2 px-3 font-medium text-fg-secondary">
-                    Propriétaire
+                    {t('permissions.classes.user')}
                     <span className="text-[10px] text-fg-subtle block font-mono">user</span>
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -414,7 +422,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       type="checkbox"
                       checked={matrix.user.read}
                       onChange={() => handleCheckboxChange('user', 'read')}
-                      aria-label="Propriétaire: Lecture"
+                      aria-label={cellLabel('user', 'read')}
                       className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
@@ -423,7 +431,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       type="checkbox"
                       checked={matrix.user.write}
                       onChange={() => handleCheckboxChange('user', 'write')}
-                      aria-label="Propriétaire: Écriture"
+                      aria-label={cellLabel('user', 'write')}
                       className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
@@ -432,16 +440,16 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       type="checkbox"
                       checked={matrix.user.execute}
                       onChange={() => handleCheckboxChange('user', 'execute')}
-                      aria-label="Propriétaire: Exécution"
+                      aria-label={cellLabel('user', 'execute')}
                       className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                 </tr>
 
-                {/* Groupe */}
+                {/* Group */}
                 <tr>
                   <td className="py-2 px-3 font-medium text-fg-secondary">
-                    Groupe
+                    {t('permissions.classes.group')}
                     <span className="text-[10px] text-fg-subtle block font-mono">group</span>
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -449,7 +457,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       type="checkbox"
                       checked={matrix.group.read}
                       onChange={() => handleCheckboxChange('group', 'read')}
-                      aria-label="Groupe: Lecture"
+                      aria-label={cellLabel('group', 'read')}
                       className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
@@ -458,7 +466,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       type="checkbox"
                       checked={matrix.group.write}
                       onChange={() => handleCheckboxChange('group', 'write')}
-                      aria-label="Groupe: Écriture"
+                      aria-label={cellLabel('group', 'write')}
                       className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
@@ -467,16 +475,16 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       type="checkbox"
                       checked={matrix.group.execute}
                       onChange={() => handleCheckboxChange('group', 'execute')}
-                      aria-label="Groupe: Exécution"
+                      aria-label={cellLabel('group', 'execute')}
                       className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
                 </tr>
 
-                {/* Autres / Public */}
+                {/* Others / public */}
                 <tr>
                   <td className="py-2 px-3 font-medium text-fg-secondary">
-                    Autres
+                    {t('permissions.classes.others')}
                     <span className="text-[10px] text-fg-subtle block font-mono">others</span>
                   </td>
                   <td className="py-2 px-3 text-center">
@@ -484,7 +492,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       type="checkbox"
                       checked={matrix.others.read}
                       onChange={() => handleCheckboxChange('others', 'read')}
-                      aria-label="Autres: Lecture"
+                      aria-label={cellLabel('others', 'read')}
                       className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
@@ -493,7 +501,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       type="checkbox"
                       checked={matrix.others.write}
                       onChange={() => handleCheckboxChange('others', 'write')}
-                      aria-label="Autres: Écriture"
+                      aria-label={cellLabel('others', 'write')}
                       className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
@@ -502,7 +510,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                       type="checkbox"
                       checked={matrix.others.execute}
                       onChange={() => handleCheckboxChange('others', 'execute')}
-                      aria-label="Autres: Exécution"
+                      aria-label={cellLabel('others', 'execute')}
                       className="rounded border-zinc-300 dark:border-zinc-700 bg-surface-elevated dark:bg-surface-muted text-indigo-500 focus:ring-indigo-500/20 focus:ring-offset-0 cursor-pointer"
                     />
                   </td>
@@ -515,7 +523,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
           <div className="grid grid-cols-2 gap-3 items-center">
             <div>
               <label htmlFor="octal-permissions-input" className="block text-[11px] font-medium text-fg-muted mb-1">
-                Valeur octale
+                {t('permissions.octalLabel')}
               </label>
               <input
                 id="octal-permissions-input"
@@ -534,13 +542,13 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                 placeholder="0755"
               />
               {octalError && (
-                <span className="text-[10px] text-red-600 dark:text-red-400 mt-0.5 block">Format invalide (ex: 0755, 644)</span>
+                <span className="text-[10px] text-red-600 dark:text-red-400 mt-0.5 block">{t('permissions.octalInvalid')}</span>
               )}
             </div>
 
             <div>
               <label className="block text-[11px] font-medium text-fg-muted mb-1">
-                Notation symbolique
+                {t('permissions.symbolicLabel')}
               </label>
               <div className="px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs font-mono text-fg-secondary select-all">
                 {symbolic}
@@ -552,28 +560,28 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
           <div className="grid grid-cols-2 gap-3 items-start">
             <div>
               <label htmlFor="owner-combobox" className="block text-[11px] font-medium text-fg-muted mb-1">
-                propriétaire (UID ou nom)
+                {t('permissions.ownerLabel')}
               </label>
               <ComboboxSelect
                 id="owner-combobox"
                 value={ownerInput}
                 onChange={setOwnerInput}
                 options={userOptions}
-                placeholder="ex: root, 1000"
+                placeholder={t('permissions.ownerPlaceholder')}
                 disabled={isSubmitting}
               />
             </div>
 
             <div>
               <label htmlFor="group-combobox" className="block text-[11px] font-medium text-fg-muted mb-1">
-                groupe (GID ou nom)
+                {t('permissions.groupLabel')}
               </label>
               <ComboboxSelect
                 id="group-combobox"
                 value={groupInput}
                 onChange={setGroupInput}
                 options={groupOptions}
-                placeholder="ex: staff, 1000"
+                placeholder={t('permissions.groupPlaceholder')}
                 disabled={isSubmitting}
               />
             </div>
@@ -591,10 +599,10 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                 />
                 <div className="text-xs">
                   <span className="font-medium text-fg block">
-                    Appliquer récursivement
+                    {t('permissions.recursive')}
                   </span>
                   <span className="text-[11px] text-fg-muted block mt-0.5">
-                    Modifie également les permissions et propriétaires des sous-dossiers et fichiers contenus.
+                    {t('permissions.recursiveHint')}
                   </span>
                 </div>
               </label>
@@ -609,7 +617,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
               disabled={isSubmitting}
               className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
             >
-              Annuler
+              {t('actions.cancel', { ns: 'common' })}
             </button>
             <button
               type="submit"
@@ -617,7 +625,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
               className="px-4 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50"
             >
               {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>Appliquer</span>
+              <span>{t('permissions.apply')}</span>
             </button>
           </div>
         </form>

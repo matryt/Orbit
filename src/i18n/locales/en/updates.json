@@ -1,0 +1,61 @@
+{
+  "title": "Orbit update",
+  "subtitle": "Checking GitHub releases",
+  "close": "Close",
+  "checking": "Checking GitHub for updates...",
+  "checkFailed": {
+    "title": "Unable to check for updates",
+    "retry": "Retry"
+  },
+  "available": {
+    "title": "New version available!",
+    "fromTo": "Upgrade from <current>v{{current}}</current> to <latest>{{latest}}</latest>",
+    "releaseNotes": "Release notes ({{name}})",
+    "noReleaseNotes": "No release notes provided."
+  },
+  "size": {
+    "kb": "{{value}} KB",
+    "mb": "{{value}} MB"
+  },
+  "progress": {
+    "downloading": "Downloading the update…",
+    "installing": "Installing…"
+  },
+  "ready": {
+    "installed": "Orbit <version>v{{version}}</version> is installed. Restart Orbit to apply it.",
+    "newerAvailable": "A newer version ({{version}}) has been released since: it will be offered after the restart."
+  },
+  "errors": {
+    "noIntegratedUpdate": "This version does not offer an in-app update yet. Download it manually.",
+    "installFailed": "The update installation failed.",
+    "relaunchFailed": "Unable to restart. Relaunch Orbit manually.",
+    "checkFailed": "Unable to check for updates"
+  },
+  "transfersWarning": {
+    "onRestart_one": "{{count}} transfer in progress or queued will be interrupted on restart.",
+    "onRestart_other": "{{count}} transfers in progress or queued will be interrupted on restart.",
+    "onInstall_one": "{{count}} transfer in progress or queued will be interrupted: Orbit will close during the installation.",
+    "onInstall_other": "{{count}} transfers in progress or queued will be interrupted: Orbit will close during the installation."
+  },
+  "snooze": {
+    "later": "Later",
+    "1h": "In 1 hour",
+    "24h": "In 24 hours",
+    "7d": "In 7 days",
+    "version": "Skip this version",
+    "disabledForVersion": "Reminders disabled for this version.",
+    "disabledUntil": "Reminders disabled until {{date}}.",
+    "reactivate": "Re-enable"
+  },
+  "upToDate": {
+    "title": "Orbit is up to date",
+    "message": "You are using the latest version (<version>v{{version}}</version>)."
+  },
+  "actions": {
+    "viewOnGitHub": "View on GitHub",
+    "restartNow": "Restart now",
+    "downloadManually": "Download manually",
+    "updating": "Updating…",
+    "update": "Update"
+  }
+}

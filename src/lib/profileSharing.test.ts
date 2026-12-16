@@ -77,13 +77,14 @@ describe('profileSharing', () => {
   });
 
   it('suggests non-colliding copy names when duplicating profiles', () => {
-    assert.equal(suggestDuplicateName('Prod', [{ name: 'Prod' }]), 'Prod (copie)');
+    const FR = { copyLabel: 'copie', fallbackName: 'Connexion' };
+    assert.equal(suggestDuplicateName('Prod', [{ name: 'Prod' }], FR), 'Prod (copie)');
     assert.equal(
-      suggestDuplicateName('Prod', [{ name: 'Prod' }, { name: 'prod (copie)' }]),
+      suggestDuplicateName('Prod', [{ name: 'Prod' }, { name: 'prod (copie)' }], FR),
       'Prod (copie 2)'
     );
     assert.equal(
-      suggestDuplicateName('Prod (copie)', [{ name: 'Prod' }, { name: 'Prod (copie)' }]),
+      suggestDuplicateName('Prod (copie)', [{ name: 'Prod' }, { name: 'Prod (copie)' }], FR),
       'Prod (copie 2)'
     );
     assert.equal(
@@ -91,9 +92,20 @@ describe('profileSharing', () => {
         { name: 'Prod' },
         { name: 'Prod (copie)' },
         { name: 'Prod (copie 2)' },
-      ]),
+      ], FR),
       'Prod (copie 3)'
     );
+    assert.equal(suggestDuplicateName('  ', [], FR), 'Connexion (copie)');
+  });
+
+  it('builds duplicate names from the given localized labels', () => {
+    const EN = { copyLabel: 'copy', fallbackName: 'Connection' };
+    assert.equal(suggestDuplicateName('Prod', [{ name: 'Prod' }], EN), 'Prod (copy)');
+    assert.equal(suggestDuplicateName('Prod (copy)', [{ name: 'Prod (copy)' }], EN), 'Prod (copy 2)');
+    assert.equal(suggestDuplicateName('', [], EN), 'Connection (copy)');
+    // Regex metacharacters in the label are matched literally.
+    assert.equal(suggestDuplicateName('A (c.p 2)', [], { copyLabel: 'c.p', fallbackName: 'X' }), 'A (c.p)');
+    assert.equal(suggestDuplicateName('A (cxp 2)', [], { copyLabel: 'c.p', fallbackName: 'X' }), 'A (cxp 2) (c.p)');
   });
 
   it('guards secret reuse against credential or target changes when duplicating', () => {

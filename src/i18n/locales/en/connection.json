@@ -127,5 +127,150 @@
       "access_key_required": "Validation error: the Access Key field is required."
     },
     "unexpected_error": "Unexpected error: {{detail}}"
+  },
+  "modal": {
+    "titleCustomizeShared": "Customize shared connection",
+    "titleEdit": "Edit connection",
+    "titleDuplicate": "Duplicate connection",
+    "titleNew": "New connection",
+    "sharedNotice": "Profile defined in <source>{{source}}</source>. Only the name, user, authentication (key, agent), sudo and credentials can be customized; they are saved locally without modifying the shared file.",
+    "duplicateFromSharedNotice": "Local copy based on the shared profile <name>{{name}}</name>. All fields are editable and saved locally without affecting the shared source."
+  },
+  "duplicate": {
+    "copyLabel": "copy",
+    "fallbackName": "Connection"
+  },
+  "form": {
+    "name": {
+      "label": "Connection name",
+      "placeholder": "e.g. Production server, Debian VPS..."
+    },
+    "folder": {
+      "label": "Folder <muted>(optional)</muted>",
+      "placeholder": "e.g. Clients, Production...",
+      "placeholderExample": "e.g. {{folder}}"
+    },
+    "storedSecretPlaceholder": "Stored in the keychain (leave empty to keep)",
+    "keychain": "OS keychain",
+    "browse": "Browse...",
+    "browseTitle": "Open the native file picker",
+    "showSecret": "Show",
+    "hideSecret": "Hide"
+  },
+  "s3": {
+    "endpointLabel": "Endpoint URL (optional for standard AWS)",
+    "plainHttpWarning": "⚠️ Warning: this endpoint uses unencrypted HTTP. Your credentials and data will be sent in clear text.",
+    "allBuckets": "All buckets",
+    "allBucketsHint": "Lists every bucket accessible with these credentials at the root (requires the <code>s3:ListAllMyBuckets</code> permission).",
+    "bucketLabel": "Bucket name",
+    "regionLabel": "Region"
+  },
+  "sftp": {
+    "hostLabel": "Host or IP address",
+    "hostPlaceholder": "192.168.1.100 or ssh.mydomain.com",
+    "usernameLabel": "Username",
+    "authLabel": "Authentication method",
+    "authKey": "SSH private key",
+    "authPassword": "Password",
+    "authAgent": "SSH agent",
+    "agentIntro": "Keys stay in the agent (ssh-agent, 1Password, Secretive…): Orbit stores no secret. Automatic detection via <mono>SSH_AUTH_SOCK</mono>, then the known 1Password and Secretive locations.",
+    "agentKeyLabel": "Key to use from the agent (optional)",
+    "agentKeyPlaceholder": "~/.ssh/id_ed25519.pub — all agent keys if empty",
+    "agentKeyHint": ".pub file or private key path: only used to pick the identity, the private key is never read. Recommended if the agent holds many keys (\"Too many authentication failures\").",
+    "agentSocketLabel": "Agent socket (optional)",
+    "agentSocketPlaceholder": "Automatic",
+    "keyFileLabel": "Private key file",
+    "keyPresets": "Presets:",
+    "keyPathPlaceholder": "~/.ssh/id_ed25519 or /path/to/key.pem",
+    "passphraseLabel": "Key passphrase (if encrypted)",
+    "passphrasePlaceholder": "Leave empty if the key has no passphrase",
+    "passwordLabel": "Account password",
+    "sudoLabel": "Superuser mode (Sudo / Root)",
+    "sudoHint": "Runs the SFTP server with sudo to access protected system folders (requires sudo privileges).",
+    "keyDialogTitle": "Select the SSH private key",
+    "agentKeyDialogTitle": "Select the key to use from the agent (.pub or private key)"
+  },
+  "network": {
+    "toggle": "Network & Gateway (SSH bastion / Proxy)",
+    "sharedSecretsTitle": "Network secrets (local keychain)"
+  },
+  "bastion": {
+    "enable": "Connect through an SSH bastion (Jump Host / ProxyJump)",
+    "modeProfile": "Use an existing SFTP profile",
+    "modeCustom": "Custom configuration",
+    "selectLabel": "Select the SSH gateway",
+    "unavailableOption": "Bastion unavailable: choose another one",
+    "unavailableError": "The selected bastion is no longer available (orphaned or deleted): choose another one.",
+    "hostLabel": "Bastion host",
+    "hostPlaceholder": "jump.mydomain.com",
+    "usernameLabel": "Bastion user",
+    "authKey": "SSH key",
+    "agentKeyPlaceholder": "Key to use from the agent (.pub, optional)",
+    "agentSocketPlaceholder": "SSH agent socket (optional, e.g. /tmp/ssh-xxx/agent.sock)",
+    "passphraseLabel": "Bastion passphrase",
+    "passphrasePlaceholder": "Bastion passphrase (if encrypted)",
+    "passwordLabel": "Bastion password",
+    "keyDialogTitle": "Select the bastion SSH private key"
+  },
+  "proxy": {
+    "enable": "Connect through a network proxy (SOCKS5 / HTTP)",
+    "httpWarning": "HTTP CONNECT proxies send authentication credentials in clear text (unencrypted Base64) over the local network. Use a trusted network or SOCKS5.",
+    "hostLabel": "Proxy host",
+    "hostPlaceholder": "127.0.0.1 or proxy.company.lan",
+    "usernameLabel": "User (optional)",
+    "passwordOptionalLabel": "Password (optional)",
+    "passwordLabel": "Proxy password"
+  },
+  "validation": {
+    "bucketRequired": "Enter an S3 bucket name, or enable \"All buckets\".",
+    "accessKeyRequired": "Enter your Access Key ID.",
+    "hostRequired": "Enter a valid host address.",
+    "usernameRequired": "Enter an SSH username.",
+    "bastionHostRequired": "Enter the SSH bastion host.",
+    "proxyHostRequired": "Enter the proxy host.",
+    "s3Unreachable": "Unable to reach the S3 service.",
+    "sftpUnreachable": "Unable to connect to the remote server.",
+    "timeout": "Timed out (90s): no response received from the SSH server or the validation.",
+    "saveFailed": "Failed to save: {{error}}"
+  },
+  "result": {
+    "success": "Connection successful",
+    "failure": "Connection failed",
+    "showLogs": "Show logs",
+    "hideLogs": "Hide logs",
+    "logTitle": "SSH / SFTP negotiation log",
+    "copyLogsTitle": "Copy the full logs to the clipboard",
+    "copyLogs": "Copy logs",
+    "copied": "Copied!"
+  },
+  "actions": {
+    "testing": "Testing...",
+    "test": "Test connection",
+    "update": "Update",
+    "saveAndConnect": "Save & Connect"
+  },
+  "hostKey": {
+    "badgeNew": "New SSH host detected",
+    "badgeChanged": "Critical security alert",
+    "queuePosition": "{{current}} of {{total}}",
+    "rejectAndClose": "Reject and close (Esc)",
+    "titleNew": "The authenticity of this host can't be established",
+    "titleChanged": "The host key has changed (possible MITM attack)!",
+    "descriptionNew": "This server is not yet registered in your known_hosts file. Check the fingerprint before sending your credentials.",
+    "descriptionChanged": "The key presented by the server differs from the one stored on line {{line}} of ~/.ssh/known_hosts. Someone may be trying to intercept your connection, or the machine was reinstalled.",
+    "unknownLine": "unknown",
+    "submitExpired": "The request expired or could not be delivered. Please try again.",
+    "submitFailed": "Failed to send the decision. The window stays open so you can try again.",
+    "remoteServer": "Remote server",
+    "keyAlgorithm": "Key algorithm",
+    "fingerprint": "SHA-256 fingerprint",
+    "copy": "Copy",
+    "copied": "Copied",
+    "changedWarning": "If you don't know exactly why this key changed, <strong>cancel the connection immediately</strong> and contact this server's administrator.",
+    "cancelRecommended": "Cancel connection (recommended)",
+    "rejectAndCancel": "Reject and cancel",
+    "acceptOnce": "This session only",
+    "acceptAndRemember": "Always trust and remember",
+    "replaceAndContinue": "Replace the old key and continue"
   }
 }

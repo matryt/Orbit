@@ -127,5 +127,150 @@
       "access_key_required": "Erreur de validation : le champ Access Key est obligatoire."
     },
     "unexpected_error": "Erreur inattendue : {{detail}}"
+  },
+  "modal": {
+    "titleCustomizeShared": "Personnaliser la connexion partagée",
+    "titleEdit": "Modifier la connexion",
+    "titleDuplicate": "Dupliquer la connexion",
+    "titleNew": "Nouvelle connexion",
+    "sharedNotice": "Profil défini dans <source>{{source}}</source>. Seuls le nom, l'utilisateur, l'authentification (clé, agent), sudo et les identifiants sont personnalisables ; ils sont enregistrés localement sans modifier le fichier partagé.",
+    "duplicateFromSharedNotice": "Copie locale basée sur le profil partagé <name>{{name}}</name>. Tous les champs sont modifiables et enregistrés localement sans affecter la source partagée."
+  },
+  "duplicate": {
+    "copyLabel": "copie",
+    "fallbackName": "Connexion"
+  },
+  "form": {
+    "name": {
+      "label": "Nom de la connexion",
+      "placeholder": "ex: Serveur Production, VPS Debian..."
+    },
+    "folder": {
+      "label": "Dossier <muted>(optionnel)</muted>",
+      "placeholder": "ex: Clients, Production...",
+      "placeholderExample": "ex: {{folder}}"
+    },
+    "storedSecretPlaceholder": "Enregistré dans le trousseau (laisser vide pour conserver)",
+    "keychain": "Trousseau OS",
+    "browse": "Parcourir...",
+    "browseTitle": "Ouvrir le sélecteur de fichier natif",
+    "showSecret": "Afficher",
+    "hideSecret": "Masquer"
+  },
+  "s3": {
+    "endpointLabel": "Endpoint URL (Optionnel pour AWS standard)",
+    "plainHttpWarning": "⚠️ Attention : cet endpoint utilise HTTP non chiffré. Vos identifiants et données transiteront en clair.",
+    "allBuckets": "Tous les buckets",
+    "allBucketsHint": "Affiche à la racine tous les buckets accessibles avec ces identifiants (droit <code>s3:ListAllMyBuckets</code> requis).",
+    "bucketLabel": "Bucket Name",
+    "regionLabel": "Région"
+  },
+  "sftp": {
+    "hostLabel": "Hôte ou adresse IP",
+    "hostPlaceholder": "192.168.1.100 ou ssh.mondomaine.com",
+    "usernameLabel": "Nom d'utilisateur",
+    "authLabel": "Méthode d'authentification",
+    "authKey": "Clé privée SSH",
+    "authPassword": "Mot de passe",
+    "authAgent": "Agent SSH",
+    "agentIntro": "Les clés restent dans l'agent (ssh-agent, 1Password, Secretive…) : Orbit ne stocke aucun secret. Détection automatique via <mono>SSH_AUTH_SOCK</mono>, puis les emplacements connus de 1Password et Secretive.",
+    "agentKeyLabel": "Clé à utiliser dans l'agent (optionnel)",
+    "agentKeyPlaceholder": "~/.ssh/id_ed25519.pub — toutes les clés de l'agent si vide",
+    "agentKeyHint": "Fichier .pub ou chemin de la clé privée : sert seulement à choisir l'identité, la clé privée n'est jamais lue. Recommandé si l'agent contient beaucoup de clés (« Too many authentication failures »).",
+    "agentSocketLabel": "Socket de l'agent (optionnel)",
+    "agentSocketPlaceholder": "Automatique",
+    "keyFileLabel": "Fichier de clé privée",
+    "keyPresets": "Presets :",
+    "keyPathPlaceholder": "~/.ssh/id_ed25519 ou /chemin/vers/cle.pem",
+    "passphraseLabel": "Passphrase de la clé (si chiffrée)",
+    "passphrasePlaceholder": "Laisser vide si la clé n'a pas de passphrase",
+    "passwordLabel": "Mot de passe du compte",
+    "sudoLabel": "Mode Superutilisateur (Sudo / Root)",
+    "sudoHint": "Lance le serveur SFTP avec sudo pour accéder aux dossiers système protégés (nécessite les privilèges sudo).",
+    "keyDialogTitle": "Sélectionner la clé privée SSH",
+    "agentKeyDialogTitle": "Sélectionner la clé à utiliser dans l'agent (.pub ou clé privée)"
+  },
+  "network": {
+    "toggle": "Réseau & Passerelle (Bastion SSH / Proxy)",
+    "sharedSecretsTitle": "Secrets réseau (trousseau local)"
+  },
+  "bastion": {
+    "enable": "Passer par un Bastion SSH (Jump Host / ProxyJump)",
+    "modeProfile": "Utiliser un profil SFTP existant",
+    "modeCustom": "Configuration personnalisée",
+    "selectLabel": "Sélectionner la passerelle SSH",
+    "unavailableOption": "Bastion indisponible : choisissez-en un autre",
+    "unavailableError": "Le bastion sélectionné n'est plus disponible (orphelin ou supprimé) : choisissez-en un autre.",
+    "hostLabel": "Hôte du Bastion",
+    "hostPlaceholder": "jump.mondomaine.com",
+    "usernameLabel": "Utilisateur Bastion",
+    "authKey": "Clé SSH",
+    "agentKeyPlaceholder": "Clé à utiliser dans l'agent (.pub, optionnel)",
+    "agentSocketPlaceholder": "Socket SSH agent (optionnel, ex: /tmp/ssh-xxx/agent.sock)",
+    "passphraseLabel": "Passphrase Bastion",
+    "passphrasePlaceholder": "Passphrase Bastion (si chiffrée)",
+    "passwordLabel": "Mot de passe Bastion",
+    "keyDialogTitle": "Sélectionner la clé privée SSH du Bastion"
+  },
+  "proxy": {
+    "enable": "Passer par un Proxy réseau (SOCKS5 / HTTP)",
+    "httpWarning": "Les proxys HTTP CONNECT transmettent les identifiants d'authentification en clair (Base64 non chiffré) sur le réseau local. Utilisez un réseau de confiance ou SOCKS5.",
+    "hostLabel": "Hôte du Proxy",
+    "hostPlaceholder": "127.0.0.1 ou proxy.entreprise.lan",
+    "usernameLabel": "Utilisateur (optionnel)",
+    "passwordOptionalLabel": "Mot de passe (optionnel)",
+    "passwordLabel": "Mot de passe du proxy"
+  },
+  "validation": {
+    "bucketRequired": "Veuillez saisir un nom de bucket S3, ou activer « Tous les buckets ».",
+    "accessKeyRequired": "Veuillez renseigner votre Access Key ID.",
+    "hostRequired": "Veuillez saisir une adresse d'hôte valide.",
+    "usernameRequired": "Veuillez renseigner un nom d'utilisateur SSH.",
+    "bastionHostRequired": "Veuillez renseigner l'hôte du Bastion SSH.",
+    "proxyHostRequired": "Veuillez renseigner l'hôte du Proxy.",
+    "s3Unreachable": "Impossible de contacter le service S3.",
+    "sftpUnreachable": "Impossible d'établir la connexion au serveur distant.",
+    "timeout": "Délai d'attente dépassé (90s) : aucune réponse reçue du serveur SSH ou de la validation.",
+    "saveFailed": "Échec de l'enregistrement : {{error}}"
+  },
+  "result": {
+    "success": "Connexion réussie",
+    "failure": "Échec de connexion",
+    "showLogs": "Voir logs",
+    "hideLogs": "Masquer logs",
+    "logTitle": "Journal de négociation SSH / SFTP",
+    "copyLogsTitle": "Copier les logs complets dans le presse-papiers",
+    "copyLogs": "Copier logs",
+    "copied": "Copié !"
+  },
+  "actions": {
+    "testing": "Test en cours...",
+    "test": "Tester la connexion",
+    "update": "Mettre à jour",
+    "saveAndConnect": "Enregistrer & Connecter"
+  },
+  "hostKey": {
+    "badgeNew": "Nouvel hôte SSH détecté",
+    "badgeChanged": "Alerte de sécurité critique",
+    "queuePosition": "{{current}} sur {{total}}",
+    "rejectAndClose": "Refuser et fermer (Échap)",
+    "titleNew": "L'authenticité de cet hôte ne peut être établie",
+    "titleChanged": "La clé d'hôte a changé (Possible attaque MITM) !",
+    "descriptionNew": "Ce serveur n'est pas encore enregistré dans votre fichier known_hosts. Vérifiez l'empreinte avant d'envoyer vos identifiants.",
+    "descriptionChanged": "La clé présentée par le serveur diffère de celle enregistrée à la ligne {{line}} dans ~/.ssh/known_hosts. Quelqu'un tente peut-être d'intercepter votre connexion ou la machine a été réinstallée.",
+    "unknownLine": "inconnue",
+    "submitExpired": "La requête a expiré ou n'a pas pu être délivrée. Veuillez réessayer.",
+    "submitFailed": "Échec de l'envoi de la décision. La fenêtre reste ouverte pour vous permettre de réessayer.",
+    "remoteServer": "Serveur distant",
+    "keyAlgorithm": "Algorithme de clé",
+    "fingerprint": "Empreinte SHA-256",
+    "copy": "Copier",
+    "copied": "Copié",
+    "changedWarning": "Si vous ne savez pas précisément pourquoi cette clé a changé, <strong>annulez immédiatement la connexion</strong> et contactez l'administrateur de ce serveur.",
+    "cancelRecommended": "Annuler la connexion (Recommandé)",
+    "rejectAndCancel": "Refuser et annuler",
+    "acceptOnce": "Cette session uniquement",
+    "acceptAndRemember": "Toujours approuver et mémoriser",
+    "replaceAndContinue": "Remplacer l'ancienne clé et continuer"
   }
 }
