@@ -276,7 +276,15 @@ pub async fn save(
             }
         })
         .await
-        .map_err(|e| AppError::Keyring(format!("Keychain task failed: {e}").into()))??;
+        .map_err(|e| {
+            AppError::Keyring(
+                coded(
+                    "network.keychain_task_failed",
+                    format!("Keychain task failed: {e}"),
+                )
+                .with("detail", e),
+            )
+        })??;
     }
     write_json(&settings_file(app)?, &settings)?;
     Ok(state(app).await)

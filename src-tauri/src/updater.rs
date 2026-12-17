@@ -245,8 +245,15 @@ pub async fn check_for_updates(proxy: Option<ProxyConfig>) -> Result<UpdateCheck
     let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(6));
     if let Some(proxy) = proxy {
         let url = crate::network_settings::proxy_url(&proxy)?;
-        let proxy = reqwest::Proxy::all(url)
-            .map_err(|e| AppError::Io(format!("Invalid proxy configuration: {e}").into()))?;
+        let proxy = reqwest::Proxy::all(url).map_err(|e| {
+            AppError::Config(
+                coded(
+                    "network.proxy_invalid",
+                    format!("Invalid proxy configuration: {e}"),
+                )
+                .with("detail", e),
+            )
+        })?;
         builder = builder.proxy(proxy);
     }
     let client = builder

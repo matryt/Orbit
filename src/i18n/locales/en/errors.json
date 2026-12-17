@@ -171,6 +171,8 @@
     "proxy_host_missing": "The proxy host is required.",
     "proxy_host_invalid": "The proxy host is not a valid host name or IP address.",
     "bypass_invalid": "An entry of the direct connections list is not a valid host name.",
-    "bypass_too_long": "Too many entries in the direct connections list."
+    "bypass_too_long": "Too many entries in the direct connections list.",
+    "keychain_task_failed": "Cannot access the keychain for the proxy password: {{detail}}",
+    "proxy_invalid": "Invalid proxy configuration: {{detail}}"
   }
 }

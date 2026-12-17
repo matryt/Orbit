@@ -171,6 +171,8 @@
     "proxy_host_missing": "L'hôte du proxy est requis.",
     "proxy_host_invalid": "L'hôte du proxy n'est pas un nom d'hôte ou une adresse IP valide.",
     "bypass_invalid": "Une entrée de la liste des connexions directes n'est pas un nom d'hôte valide.",
-    "bypass_too_long": "Trop d'entrées dans la liste des connexions directes."
+    "bypass_too_long": "Trop d'entrées dans la liste des connexions directes.",
+    "keychain_task_failed": "Accès au trousseau impossible pour le mot de passe du proxy : {{detail}}",
+    "proxy_invalid": "Configuration du proxy invalide : {{detail}}"
   }
 }
