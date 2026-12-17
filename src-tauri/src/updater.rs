@@ -1,4 +1,5 @@
 use crate::error::{AppError, coded};
+use crate::models::ProxyConfig;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -239,10 +240,16 @@ pub fn build_update_result(
     })
 }
 
-/// Checks GitHub for the latest release of Orbit.
-pub async fn check_for_updates() -> Result<UpdateCheckResult, AppError> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
+/// Checks GitHub for the latest release of Orbit, through `proxy` when one is given.
+pub async fn check_for_updates(proxy: Option<ProxyConfig>) -> Result<UpdateCheckResult, AppError> {
+    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(6));
+    if let Some(proxy) = proxy {
+        let url = crate::network_settings::proxy_url(&proxy)?;
+        let proxy = reqwest::Proxy::all(url)
+            .map_err(|e| AppError::Io(format!("Invalid proxy configuration: {e}").into()))?;
+        builder = builder.proxy(proxy);
+    }
+    let client = builder
         .build()
         .map_err(|e| AppError::Io(format!("Failed to build HTTP client: {e}").into()))?;
 
@@ -284,6 +291,75 @@ pub async fn check_for_updates() -> Result<UpdateCheckResult, AppError> {
     })?;
 
     build_update_result(release, env!("CARGO_PKG_VERSION"))
+}
+
+/// Download progress of an in-app update; same shape as the updater plugin's JS events.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "event", content = "data")]
+pub enum InstallProgress {
+    Started {
+        #[serde(rename = "contentLength")]
+        content_length: Option<u64>,
+    },
+    Progress {
+        #[serde(rename = "chunkLength")]
+        chunk_length: usize,
+    },
+    Finished,
+}
+
+/// The whole check + download; a slow proxy or link must not stall the dialog forever.
+#[cfg(desktop)]
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+#[cfg(desktop)]
+fn install_error(e: tauri_plugin_updater::Error) -> AppError {
+    AppError::Io(
+        coded(
+            "update.install_failed",
+            format!("The update could not be installed: {e}"),
+        )
+        .with("detail", &e),
+    )
+}
+
+/// Downloads and installs the signed update through the updater plugin, using `proxy` when
+/// one is given. Returns the installed version, or `None` when the release has no signed
+/// updater manifest yet.
+#[cfg(desktop)]
+pub async fn download_and_install(
+    app: &tauri::AppHandle,
+    proxy: Option<ProxyConfig>,
+    on_event: tauri::ipc::Channel<InstallProgress>,
+) -> Result<Option<String>, AppError> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let mut builder = app.updater_builder().timeout(INSTALL_TIMEOUT);
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(crate::network_settings::proxy_url(&proxy)?);
+    }
+    let updater = builder.build().map_err(install_error)?;
+    let Some(update) = updater.check().await.map_err(install_error)? else {
+        return Ok(None);
+    };
+
+    let mut started = false;
+    update
+        .download_and_install(
+            |chunk_length, content_length| {
+                if !started {
+                    started = true;
+                    let _ = on_event.send(InstallProgress::Started { content_length });
+                }
+                let _ = on_event.send(InstallProgress::Progress { chunk_length });
+            },
+            || {
+                let _ = on_event.send(InstallProgress::Finished);
+            },
+        )
+        .await
+        .map_err(install_error)?;
+    Ok(Some(update.version.clone()))
 }
 
 #[cfg(test)]

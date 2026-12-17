@@ -57,7 +57,8 @@
     "http_read_failed": "Failed to read the HTTP proxy response: {{detail}}",
     "http_invalid_response": "Invalid HTTP proxy response ({{detail}}).",
     "http_auth_required": "The HTTP proxy requires authentication (407): check the proxy credentials.",
-    "http_rejected": "The HTTP proxy rejected the connection to {{addr}} ({{status}})."
+    "http_rejected": "The HTTP proxy rejected the connection to {{addr}} ({{status}}).",
+    "s3_socks_unsupported": "S3 connections cannot go through a SOCKS5 proxy: use an HTTP proxy, or add the endpoint to the direct connections."
   },
   "config": {
     "bastion_host_required": "The bastion host address is required.",
@@ -162,6 +163,14 @@
     "network_error": "Cannot check for updates (network error): {{detail}}",
     "http_status": "Cannot check for updates: GitHub responded with status {{status}}.",
     "invalid_response": "Cannot check for updates: invalid response from GitHub ({{detail}}).",
-    "untrusted_link": "GitHub response rejected: unexpected release link ({{url}})."
+    "untrusted_link": "GitHub response rejected: unexpected release link ({{url}}).",
+    "install_failed": "The update could not be installed: {{detail}}"
+  },
+  "network": {
+    "proxy_type_invalid": "Unsupported proxy type: use “http” or “socks5”.",
+    "proxy_host_missing": "The proxy host is required.",
+    "proxy_host_invalid": "The proxy host is not a valid host name or IP address.",
+    "bypass_invalid": "An entry of the direct connections list is not a valid host name.",
+    "bypass_too_long": "Too many entries in the direct connections list."
   }
 }

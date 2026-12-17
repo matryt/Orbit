@@ -57,7 +57,8 @@
     "http_read_failed": "Erreur de lecture de la réponse du proxy HTTP : {{detail}}",
     "http_invalid_response": "Réponse invalide du proxy HTTP ({{detail}}).",
     "http_auth_required": "Le proxy HTTP exige une authentification (407) : vérifiez les identifiants du proxy.",
-    "http_rejected": "Le proxy HTTP a rejeté la connexion vers {{addr}} ({{status}})."
+    "http_rejected": "Le proxy HTTP a rejeté la connexion vers {{addr}} ({{status}}).",
+    "s3_socks_unsupported": "Les connexions S3 ne peuvent pas passer par un proxy SOCKS5 : utilisez un proxy HTTP, ou ajoutez l'endpoint aux connexions directes."
   },
   "config": {
     "bastion_host_required": "L'adresse de l'hôte bastion est requise.",
@@ -162,6 +163,14 @@
     "network_error": "Impossible de vérifier les mises à jour (erreur réseau) : {{detail}}",
     "http_status": "Impossible de vérifier les mises à jour : GitHub a répondu avec le statut {{status}}.",
     "invalid_response": "Impossible de vérifier les mises à jour : réponse de GitHub invalide ({{detail}}).",
-    "untrusted_link": "Réponse de GitHub refusée : lien de version inattendu ({{url}})."
+    "untrusted_link": "Réponse de GitHub refusée : lien de version inattendu ({{url}}).",
+    "install_failed": "L'installation de la mise à jour a échoué : {{detail}}"
+  },
+  "network": {
+    "proxy_type_invalid": "Type de proxy non pris en charge : utilisez « http » ou « socks5 ».",
+    "proxy_host_missing": "L'hôte du proxy est requis.",
+    "proxy_host_invalid": "L'hôte du proxy n'est pas un nom d'hôte ou une adresse IP valide.",
+    "bypass_invalid": "Une entrée de la liste des connexions directes n'est pas un nom d'hôte valide.",
+    "bypass_too_long": "Trop d'entrées dans la liste des connexions directes."
   }
 }

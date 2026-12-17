@@ -59,7 +59,8 @@
     "sources": "Sources",
     "sourcesTitle": "Shared profiles (file from a git repository...)",
     "importTitle": "Import profiles from ~/.ssh/config or JSON",
-    "keychainEnabled": "OS keychain enabled"
+    "keychainEnabled": "OS keychain enabled",
+    "networkTitle": "Network and proxy"
   },
   "profiles": {
     "options": "Connection options",
@@ -102,5 +103,30 @@
     "nameTooLong": "The folder name must not exceed {{max}} characters.",
     "saveFailed": "Save failed: {{error}}",
     "createAndMove": "Create and move"
+  },
+  "network": {
+    "title": "Network",
+    "intro": "Orbit's global proxy, used for updates and, if you wish, for the connections that have no proxy of their own.",
+    "enable": "Use a proxy",
+    "type": "Type",
+    "host": "Host",
+    "port": "Port",
+    "username": "Username (optional)",
+    "password": "Password",
+    "passwordStored": "Password stored in the keychain. Leave empty to keep it.",
+    "forgetPassword": "Forget",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "useFor": "Use for",
+    "useForUpdates": "Updates (check and download)",
+    "useForConnections": "SFTP and S3 connections without a proxy of their own",
+    "connectionsHint": "A proxy set on a connection takes precedence. S3 connections can only go through an HTTP proxy.",
+    "bypass": "Direct connections (no proxy)",
+    "bypassHint": "One host per line: exact name, or .example.com / *.example.com for a domain and its subdomains.",
+    "hostRequired": "Enter the proxy host.",
+    "loadFailed": "Cannot load the network settings: {{error}}",
+    "saved": "Network settings saved.",
+    "save": "Save",
+    "close": "Close"
   }
 }

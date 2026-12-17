@@ -31,6 +31,7 @@ import {
   ChevronRight,
   Check,
   Languages,
+  Globe,
 } from 'lucide-react';
 import type { ThemePreference } from '../../lib/theme';
 import { LOCKED_LANGUAGE, type LanguagePreference } from '../../i18n/language';
@@ -74,6 +75,7 @@ export const Sidebar: React.FC = () => {
     deleteProfile,
     resetProfileOverride,
     setSharedSourcesModalOpen,
+    setNetworkSettingsModalOpen,
     disconnectProfile,
     confirmCloseLocalEdits,
     connectProfile,
@@ -811,6 +813,15 @@ export const Sidebar: React.FC = () => {
           </button>
 
           <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setNetworkSettingsModalOpen(true)}
+            aria-label={t('sidebar.networkTitle')}
+            title={t('sidebar.networkTitle')}
+            className="p-1 rounded-md hover:bg-fill-hover hover:text-fg-secondary transition-colors"
+          >
+            <Globe className="w-3 h-3" />
+          </button>
           {/* Hidden while the UI language is locked (partial translation). */}
           {LOCKED_LANGUAGE === null && (
           /* Not `relative`: the menu anchors to the footer row so it stays inside the sidebar. */

@@ -10,6 +10,7 @@ import { TransferDrawer } from './components/transfers/TransferDrawer';
 import { NewConnectionModal } from './components/modals/NewConnectionModal';
 import { ExportProfilesModal } from './components/modals/ExportProfilesModal';
 import { SharedSourcesModal } from './components/modals/SharedSourcesModal';
+import { NetworkSettingsModal } from './components/modals/NetworkSettingsModal';
 import { ImportProfilesModal } from './components/modals/ImportProfilesModal';
 import { HostKeyVerificationModal } from './components/modals/HostKeyVerificationModal';
 import { UpdateModal } from './components/modals/UpdateModal';
@@ -33,6 +34,7 @@ export function App() {
     isNewConnectionModalOpen,
     isExportModalOpen,
     isSharedSourcesModalOpen,
+    isNetworkSettingsModalOpen,
     isImportModalOpen,
     loadLocalEdits,
     applyLocalEditStatus,
@@ -262,6 +264,7 @@ export function App() {
       {isNewConnectionModalOpen && <NewConnectionModal />}
       {isExportModalOpen && <ExportProfilesModal />}
       {isSharedSourcesModalOpen && <SharedSourcesModal />}
+      {isNetworkSettingsModalOpen && <NetworkSettingsModal />}
       {isImportModalOpen && <ImportProfilesModal />}
       <HostKeyVerificationModal />
       <UpdateModal />

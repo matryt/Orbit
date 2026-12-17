@@ -5,7 +5,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use aws_config::Region;
 use aws_sdk_s3::Client;
-use aws_sdk_s3::config::Credentials;
+use aws_sdk_s3::config::{Credentials, SharedHttpClient};
 use aws_sdk_s3::error::ProvideErrorMetadata;
 use aws_sdk_s3::presigning::PresigningConfig;
 use aws_sdk_s3::primitives::ByteStream;
@@ -15,7 +15,7 @@ use tokio::sync::RwLock;
 
 use crate::connection_log::{LogLine, Logs};
 use crate::error::{AppError, coded};
-use crate::models::{DirSize, FileEntry, RemoteFingerprint, S3ConnectConfig};
+use crate::models::{DirSize, FileEntry, ProxyConfig, RemoteFingerprint, S3ConnectConfig};
 use crate::provider::StorageProvider;
 use crate::transfer::{
     LocalFileStamp, ResumePoint, TransferHandle, create_partial_download_file,
@@ -121,6 +121,8 @@ pub struct S3Provider {
     regional_clients: RwLock<HashMap<String, Client>>,
     /// Region of each bucket seen so far (AWS only).
     bucket_regions: RwLock<HashMap<String, String>>,
+    /// HTTP client going through the configured proxy; `None` connects directly.
+    http_client: Option<SharedHttpClient>,
 }
 
 /// Where an explorer path lives: its bucket, the client reaching it and the path inside it.
@@ -157,7 +159,7 @@ fn split_bucket_path(path: &str) -> Option<(&str, String)> {
 }
 
 /// Normalises a custom endpoint (adds `https://`, drops the trailing slash); `None` for AWS.
-fn normalize_endpoint(endpoint: Option<&str>) -> Option<String> {
+pub(crate) fn normalize_endpoint(endpoint: Option<&str>) -> Option<String> {
     let trimmed = endpoint?.trim();
     if trimmed.is_empty() {
         return None;
@@ -170,11 +172,67 @@ fn normalize_endpoint(endpoint: Option<&str>) -> Option<String> {
     Some(url.trim_end_matches('/').to_string())
 }
 
-fn build_client(credentials: &Credentials, region: &str, endpoint_url: Option<&str>) -> Client {
+/// HTTP client sending the S3 requests through `proxy` (HTTP CONNECT; the AWS SDK has no
+/// SOCKS support).
+fn proxied_http_client(proxy: &ProxyConfig) -> Result<SharedHttpClient, AppError> {
+    use aws_smithy_http_client::{Builder, Connector, proxy::ProxyConfig as SdkProxy, tls};
+
+    if proxy.proxy_type.as_deref() == Some("socks5") {
+        return Err(AppError::Config(coded(
+            "proxy.s3_socks_unsupported",
+            "S3 connections cannot go through a SOCKS5 proxy: use an HTTP proxy, or add the endpoint to the proxy bypass list",
+        )));
+    }
+    let host = proxy
+        .host
+        .as_deref()
+        .filter(|h| !h.trim().is_empty())
+        .ok_or_else(|| AppError::Io(coded("proxy.host_missing", "Proxy host is missing")))?;
+    let uri = format!(
+        "http://{}",
+        crate::sftp::proxy::format_host_port(host, proxy.port.unwrap_or(8080))
+    );
+    let mut sdk_proxy = SdkProxy::all(uri.as_str()).map_err(|e| {
+        AppError::Config(
+            coded(
+                "network.proxy_host_invalid",
+                format!("Invalid proxy address {uri}: {e}"),
+            )
+            .with("detail", e),
+        )
+    })?;
+    if let Some(user) = proxy.username.as_deref().filter(|u| !u.trim().is_empty()) {
+        sdk_proxy = sdk_proxy.with_basic_auth(user, proxy.password.clone().unwrap_or_default());
+    }
+    Ok(
+        Builder::new().build_with_connector_fn(move |settings, components| {
+            let mut builder = Connector::builder().proxy_config(sdk_proxy.clone());
+            builder.set_connector_settings(settings.cloned());
+            if let Some(components) = components {
+                builder.set_sleep_impl(components.sleep_impl());
+            }
+            builder
+                .tls_provider(tls::Provider::Rustls(
+                    tls::rustls_provider::CryptoMode::AwsLc,
+                ))
+                .build()
+        }),
+    )
+}
+
+fn build_client(
+    credentials: &Credentials,
+    region: &str,
+    endpoint_url: Option<&str>,
+    http_client: Option<&SharedHttpClient>,
+) -> Client {
     let mut conf_builder = aws_sdk_s3::config::Builder::new()
         .behavior_version_latest()
         .credentials_provider(credentials.clone())
         .region(Region::new(region.to_string()));
+    if let Some(http_client) = http_client {
+        conf_builder = conf_builder.http_client(http_client.clone());
+    }
     if let Some(endpoint_url) = endpoint_url {
         // Most S3-compatible providers (MinIO, R2, Scaleway, Wasabi) require path-style addressing
         conf_builder = conf_builder
@@ -201,7 +259,13 @@ impl S3Provider {
         if let Some(ref ep) = endpoint_url {
             validate_s3_endpoint(ep)?;
         }
-        let client = build_client(&credentials, &region_str, endpoint_url.as_deref());
+        let http_client = config.proxy.as_ref().map(proxied_http_client).transpose()?;
+        let client = build_client(
+            &credentials,
+            &region_str,
+            endpoint_url.as_deref(),
+            http_client.as_ref(),
+        );
 
         let bucket = if config.all_buckets {
             None
@@ -225,6 +289,7 @@ impl S3Provider {
             endpoint_url,
             regional_clients: RwLock::new(HashMap::new()),
             bucket_regions: RwLock::new(HashMap::new()),
+            http_client,
         })
     }
 
@@ -454,7 +519,9 @@ impl S3Provider {
             .write()
             .await
             .entry(region.clone())
-            .or_insert_with(|| build_client(&self.credentials, &region, None))
+            .or_insert_with(|| {
+                build_client(&self.credentials, &region, None, self.http_client.as_ref())
+            })
             .clone()
     }
 
@@ -1930,6 +1997,7 @@ mod tests {
             access_key: "dummy".into(),
             secret_key: Some("dummy".into()),
             force_path_style: None,
+            proxy: None,
         })
         .await
         .unwrap();
@@ -1981,6 +2049,7 @@ mod tests {
             access_key: "AK".into(),
             secret_key: Some("SK".into()),
             force_path_style: None,
+            proxy: None,
         })
         .await;
         assert!(res.is_err());
@@ -1996,6 +2065,7 @@ mod tests {
             access_key: "AKIDEXAMPLE".into(),
             secret_key: Some("secret".into()),
             force_path_style: None,
+            proxy: None,
         })
         .await
         .unwrap()
@@ -2043,6 +2113,7 @@ mod tests {
             access_key: "AKIDEXAMPLE".into(),
             secret_key: Some("secret".into()),
             force_path_style: None,
+            proxy: None,
         })
         .await
         .unwrap()
@@ -2096,6 +2167,7 @@ mod tests {
             access_key: "dummy".into(),
             secret_key: Some("dummy".into()),
             force_path_style: None,
+            proxy: None,
         })
         .await;
         assert!(matches!(result, Err(AppError::Config(_))));

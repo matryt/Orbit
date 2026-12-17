@@ -59,7 +59,8 @@
     "sources": "Sources",
     "sourcesTitle": "Profils partagés (fichier d'un dépôt git...)",
     "importTitle": "Importer des profils depuis ~/.ssh/config ou JSON",
-    "keychainEnabled": "Trousseau OS activé"
+    "keychainEnabled": "Trousseau OS activé",
+    "networkTitle": "Réseau et proxy"
   },
   "profiles": {
     "options": "Options de la connexion",
@@ -102,5 +103,30 @@
     "nameTooLong": "Le nom du dossier ne doit pas dépasser {{max}} caractères.",
     "saveFailed": "Échec de l'enregistrement : {{error}}",
     "createAndMove": "Créer et déplacer"
+  },
+  "network": {
+    "title": "Réseau",
+    "intro": "Proxy global d'Orbit, utilisé pour les mises à jour et, si vous le souhaitez, pour les connexions qui n'ont pas leur propre proxy.",
+    "enable": "Utiliser un proxy",
+    "type": "Type",
+    "host": "Hôte",
+    "port": "Port",
+    "username": "Utilisateur (optionnel)",
+    "password": "Mot de passe",
+    "passwordStored": "Mot de passe enregistré dans le trousseau. Laissez vide pour le conserver.",
+    "forgetPassword": "Oublier",
+    "showPassword": "Afficher le mot de passe",
+    "hidePassword": "Masquer le mot de passe",
+    "useFor": "Utiliser pour",
+    "useForUpdates": "Les mises à jour (vérification et téléchargement)",
+    "useForConnections": "Les connexions SFTP et S3 sans proxy propre",
+    "connectionsHint": "Un proxy défini dans une connexion reste prioritaire. Les connexions S3 ne passent que par un proxy HTTP.",
+    "bypass": "Connexions directes (sans proxy)",
+    "bypassHint": "Un hôte par ligne : nom exact, ou .domaine.fr / *.domaine.fr pour un domaine et ses sous-domaines.",
+    "hostRequired": "Indiquez l'hôte du proxy.",
+    "loadFailed": "Impossible de charger les réglages réseau : {{error}}",
+    "saved": "Réglages réseau enregistrés.",
+    "save": "Enregistrer",
+    "close": "Fermer"
   }
 }
