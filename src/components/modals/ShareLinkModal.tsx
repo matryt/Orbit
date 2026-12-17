@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, Copy, Link2, Loader2, X } from 'lucide-react';
 import { FileEntry } from '../../types';
 import { storageApi } from '../../services/storageApi';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import {
   DURATION_PRESETS,
+  DurationLabel,
   DurationUnit,
   formatDuration,
   parseDuration,
@@ -28,6 +30,7 @@ interface GeneratedLink {
 
 export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId, endpoint, onClose }) => {
   const locale = useOrbitStore((s) => s.resolvedLanguage);
+  const { t } = useTranslation('modals');
   const [amount, setAmount] = useState('1');
   const [unit, setUnit] = useState<DurationUnit>('hours');
   const [link, setLink] = useState<GeneratedLink | null>(null);
@@ -63,7 +66,8 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
   if (!file) return null;
 
   const parsed = parseDuration(amount, unit);
-  const validationError = 'error' in parsed ? parsed.error : null;
+  const validationError = 'error' in parsed ? t(parsed.error.key) : null;
+  const durationLabel = (label: DurationLabel) => t(label.key, label.params);
 
   const insecureEndpoint = isInsecureRemoteEndpoint(endpoint);
 
@@ -101,7 +105,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      setError('Impossible de copier le lien dans le presse-papiers');
+      setError(t('shareLink.copyFailed'));
     }
   };
 
@@ -124,7 +128,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
             </div>
             <div className="min-w-0">
               <h3 id="share-link-modal-title" className="text-sm font-semibold text-fg truncate">
-                Partager un lien présigné
+                {t('shareLink.title')}
               </h3>
               <p className="text-[11px] text-fg-muted truncate max-w-[280px]" title={file.path}>
                 {file.name}
@@ -135,7 +139,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
             type="button"
             onClick={onClose}
             disabled={isGenerating}
-            aria-label="Fermer la boîte de dialogue"
+            aria-label={t('actions.closeDialog')}
             className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
           >
             <X className="w-4 h-4" />
@@ -153,16 +157,13 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
           {insecureEndpoint && (
             <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-xs flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-              <span>
-                Cet endpoint utilise HTTP sans chiffrement : le lien et le fichier téléchargé circuleront en clair
-                et pourront être interceptés sur le réseau.
-              </span>
+              <span>{t('shareLink.insecureEndpoint')}</span>
             </div>
           )}
 
           <div className="space-y-2">
             <label htmlFor="share-link-amount" className="block text-xs font-medium text-fg-secondary">
-              Durée de validité
+              {t('shareLink.validityLabel')}
             </label>
             <div className="flex gap-2">
               <input
@@ -180,7 +181,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                 className="flex-1 px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg font-mono focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
               />
               <select
-                aria-label="Unité de durée"
+                aria-label={t('shareLink.unitLabel')}
                 value={unit}
                 disabled={isGenerating}
                 onChange={(e) => {
@@ -189,9 +190,9 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                 }}
                 className="px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors disabled:opacity-50"
               >
-                <option value="minutes">minutes</option>
-                <option value="hours">heures</option>
-                <option value="days">jours</option>
+                <option value="minutes">{t('shareLink.units.minutes')}</option>
+                <option value="hours">{t('shareLink.units.hours')}</option>
+                <option value="days">{t('shareLink.units.days')}</option>
               </select>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -209,7 +210,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                         : 'bg-fill-subtle border-border-subtle text-fg-muted hover:text-fg hover:bg-fill-hover'
                     }`}
                   >
-                    {preset.label}
+                    {durationLabel(preset.label)}
                   </button>
                 );
               })}
@@ -218,7 +219,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
               <p className="text-[11px] text-red-600 dark:text-red-400">{validationError}</p>
             ) : (
               <p className="text-[11px] text-fg-subtle">
-                Toute personne disposant du lien pourra télécharger le fichier pendant 7 jours au maximum.
+                {t('shareLink.maxHint')}
               </p>
             )}
           </div>
@@ -230,7 +231,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                   type="text"
                   readOnly
                   value={link.url}
-                  aria-label="Lien présigné"
+                  aria-label={t('shareLink.linkLabel')}
                   onFocus={(e) => e.target.select()}
                   className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-surface-inset border border-border-light text-[11px] text-fg-secondary font-mono focus:outline-none focus:border-indigo-500"
                 />
@@ -240,12 +241,14 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
                   className="px-3 py-1.5 rounded-md bg-fill-hover hover:bg-fill-strong text-xs text-fg transition-colors flex items-center gap-1.5 flex-shrink-0"
                 >
                   {copied ? <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copied ? 'Copié' : 'Copier'}</span>
+                  <span>{copied ? t('shareLink.copied') : t('shareLink.copy')}</span>
                 </button>
               </div>
               <p className="text-[11px] text-fg-subtle">
-                Valide {formatDuration(link.seconds)}, jusqu'au{' '}
-                {link.expiresAt.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}.
+                {t('shareLink.validUntil', {
+                  duration: formatDuration(link.seconds).map(durationLabel).join(' '),
+                  date: link.expiresAt.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }),
+                })}
               </p>
             </div>
           )}
@@ -257,7 +260,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
               disabled={isGenerating}
               className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
             >
-              Fermer
+              {t('actions.close')}
             </button>
             <button
               type="submit"
@@ -265,7 +268,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({ file, profileId,
               className="px-4 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50"
             >
               {isGenerating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>{link ? 'Régénérer' : 'Générer le lien'}</span>
+              <span>{link ? t('shareLink.regenerate') : t('shareLink.generate')}</span>
             </button>
           </div>
         </form>

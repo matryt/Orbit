@@ -11,6 +11,8 @@ import {
 import { sanitizeProfileForExport } from './profileExport.ts';
 import type { ConnectionProfile } from '../types/index.ts';
 
+const DEFAULT_NAME = 'Imported server';
+
 describe('profileImport security & validation', () => {
   it('validates safe SSH host strings and rejects injections', () => {
     assert.equal(validateSshHostString('192.168.1.1').valid, true);
@@ -34,7 +36,7 @@ describe('profileImport security & validation', () => {
     // SSRF AWS IMDSv1
     const imds = validateS3EndpointUrl('http://169.254.169.254/latest/meta-data/');
     assert.equal(imds.valid, false);
-    assert.ok(imds.error?.includes('SSRF'));
+    assert.equal(imds.error?.key, 'import.validation.endpointMetadata');
 
     // GCP metadata
     const gcp = validateS3EndpointUrl('http://metadata.google.internal/computeMetadata/v1/');
@@ -74,9 +76,11 @@ describe('profileImport security & validation', () => {
     const { profile, warnings } = sanitizeImportedProfile(
       { id: 'p1', name: 'evil', type: 'sftp', host: 'srv.corp', username: '-oProxyCommand=calc' },
       new Set(),
+      DEFAULT_NAME,
     );
     assert.equal(profile, null);
-    assert.ok(warnings[0].includes("'-'"));
+    assert.equal(warnings[0].key, 'import.warnings.profileSkipped');
+    assert.equal(warnings[0].cause?.key, 'import.validation.usernameLeadingDash');
 
     const withBastion = sanitizeImportedProfile(
       {
@@ -88,9 +92,19 @@ describe('profileImport security & validation', () => {
         bastion: { enabled: true, host: 'jump.corp', username: '-oProxyCommand=calc' },
       },
       new Set(),
+      DEFAULT_NAME,
     );
     assert.ok(withBastion.profile);
     assert.equal(withBastion.profile.bastion, undefined);
+  });
+
+  it('names profiles without a name with the given default', () => {
+    const { profile } = sanitizeImportedProfile({ id: 'n', type: 'sftp', host: 'h' }, new Set(), DEFAULT_NAME);
+    assert.equal(profile?.name, DEFAULT_NAME);
+    assert.deepEqual(sanitizeImportedProfile(null, new Set(), DEFAULT_NAME).warnings, [
+      { key: 'import.warnings.notAnObject' },
+    ]);
+    assert.equal(parseAndValidateProfilesJson('{', [], DEFAULT_NAME).warnings[0].key, 'import.warnings.jsonSyntax');
   });
 
   it('prevents keyring key collision by checking for colons in profile IDs', () => {
@@ -113,7 +127,7 @@ describe('profileImport security & validation', () => {
       port: 22,
     };
 
-    const res = sanitizeImportedProfile(rawWithColon, existing);
+    const res = sanitizeImportedProfile(rawWithColon, existing, DEFAULT_NAME);
     assert.ok(res);
     assert.notEqual(res.profile.id, 'prod:bastion');
     assert.ok(!res.profile.id.includes(':'));
@@ -126,7 +140,7 @@ describe('profileImport security & validation', () => {
       type: 'sftp',
       host: '10.0.0.2',
     };
-    const resDup = sanitizeImportedProfile(rawDuplicate, existing);
+    const resDup = sanitizeImportedProfile(rawDuplicate, existing, DEFAULT_NAME);
     assert.ok(resDup);
     assert.notEqual(resDup.profile.id, 'existing-id');
   });
@@ -157,13 +171,15 @@ describe('profileImport security & validation', () => {
     ]);
 
     const existing: ConnectionProfile[] = [];
-    const { profiles, warnings } = parseAndValidateProfilesJson(jsonStr, existing);
+    const { profiles, warnings } = parseAndValidateProfilesJson(jsonStr, existing, DEFAULT_NAME);
     assert.equal(profiles.length, 1);
     assert.equal(profiles[0].name, 'Valid SFTP');
     assert.equal(profiles[0].bastion?.enabled, true);
     assert.equal(profiles[0].bastion?.host, 'jump.example.com');
     assert.equal(warnings.length, 1);
-    assert.ok(warnings[0].includes('Bad Host Name'));
+    assert.equal(warnings[0].key, 'import.warnings.profileSkipped');
+    assert.equal(warnings[0].params?.name, 'Bad Host Name');
+    assert.equal(warnings[0].cause?.key, 'import.validation.hostForbiddenChar');
   });
 
   it('strictly validates useSudo boolean and port ranges', () => {
@@ -176,7 +192,7 @@ describe('profileImport security & validation', () => {
       useSudo: 'false', // string truthy -> must be false
     };
 
-    const res = sanitizeImportedProfile(raw, new Set());
+    const res = sanitizeImportedProfile(raw, new Set(), DEFAULT_NAME);
     assert.ok(res.profile);
     assert.equal(res.profile.port, 22);
     assert.equal(res.profile.useSudo, false);
@@ -189,7 +205,7 @@ describe('profileImport security & validation', () => {
       port: 65536, // out of range -> fallback to 22
       useSudo: true,
     };
-    const resTrue = sanitizeImportedProfile(rawTrue, new Set());
+    const resTrue = sanitizeImportedProfile(rawTrue, new Set(), DEFAULT_NAME);
     assert.ok(resTrue.profile);
     assert.equal(resTrue.profile.port, 22);
     assert.equal(resTrue.profile.useSudo, true);
@@ -215,7 +231,7 @@ describe('profileImport security & validation', () => {
       },
     ]);
 
-    const { profiles } = parseAndValidateProfilesJson(jsonStr, []);
+    const { profiles } = parseAndValidateProfilesJson(jsonStr, [], DEFAULT_NAME);
     assert.equal(profiles.length, 2);
     const jump = profiles.find((p) => p.name === 'Jump Server')!;
     const target = profiles.find((p) => p.name === 'Target Behind Jump')!;
@@ -250,12 +266,12 @@ describe('profileImport security & validation', () => {
       },
     ]);
 
-    const { profiles, warnings } = parseAndValidateProfilesJson(jsonStr, []);
+    const { profiles, warnings } = parseAndValidateProfilesJson(jsonStr, [], DEFAULT_NAME);
     assert.equal(profiles.length, 3);
     const target = profiles.find((p) => p.name === 'Target Ambiguous')!;
     assert.equal(target.bastion?.profileId, undefined);
     assert.equal(target.bastion?.enabled, false);
-    assert.ok(warnings.some((w) => w.includes('ambiguë')));
+    assert.ok(warnings.some((w) => w.key === 'import.warnings.ambiguousBastion'));
   });
 
   it('round-trips the S3 all-buckets mode and only accepts a strict boolean', () => {
@@ -272,7 +288,7 @@ describe('profileImport security & validation', () => {
     assert.equal(exported.allBuckets, true);
     assert.equal(exported.bucket, undefined);
 
-    const imported = sanitizeImportedProfile({ ...exported, bucket: 'ignored' }, new Set());
+    const imported = sanitizeImportedProfile({ ...exported, bucket: 'ignored' }, new Set(), DEFAULT_NAME);
     assert.ok(imported?.profile);
     assert.equal(imported.profile.allBuckets, true);
     assert.equal(imported.profile.bucket, undefined);
@@ -280,6 +296,7 @@ describe('profileImport security & validation', () => {
     const pinned = sanitizeImportedProfile(
       { id: 'one', name: 'Un bucket', type: 's3', bucket: 'media', allBuckets: 'yes' },
       new Set(),
+      DEFAULT_NAME,
     );
     assert.ok(pinned?.profile);
     assert.equal(pinned.profile.allBuckets, undefined);
@@ -299,18 +316,18 @@ describe('profileImport security & validation', () => {
       status: 'idle',
     });
     assert.equal(exported.folder, 'Clients');
-    assert.equal(sanitizeImportedProfile(exported, new Set()).profile?.folder, 'Clients');
+    assert.equal(sanitizeImportedProfile(exported, new Set(), DEFAULT_NAME).profile?.folder, 'Clients');
 
-    const s3 = sanitizeImportedProfile({ id: 's', name: 'S', type: 's3', bucket: 'b', folder: 'Stockage' }, new Set());
+    const s3 = sanitizeImportedProfile({ id: 's', name: 'S', type: 's3', bucket: 'b', folder: 'Stockage' }, new Set(), DEFAULT_NAME);
     assert.equal(s3.profile?.folder, 'Stockage');
 
     for (const folder of ['   ', 42, null]) {
-      const imported = sanitizeImportedProfile({ id: 'x', name: 'X', type: 'sftp', host: 'h', username: 'u', folder }, new Set());
+      const imported = sanitizeImportedProfile({ id: 'x', name: 'X', type: 'sftp', host: 'h', username: 'u', folder }, new Set(), DEFAULT_NAME);
       assert.ok(imported.profile);
       assert.equal('folder' in imported.profile, false);
     }
 
-    const long = sanitizeImportedProfile({ id: 'l', name: 'L', type: 'sftp', host: 'h', username: 'u', folder: 'x'.repeat(100) }, new Set());
+    const long = sanitizeImportedProfile({ id: 'l', name: 'L', type: 'sftp', host: 'h', username: 'u', folder: 'x'.repeat(100) }, new Set(), DEFAULT_NAME);
     assert.equal(long.profile?.folder?.length, 64);
   });
 });

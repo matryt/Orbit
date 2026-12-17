@@ -1,0 +1,167 @@
+{
+  "actions": {
+    "close": "Close",
+    "closeDialog": "Close dialog",
+    "browse": "Browse"
+  },
+  "import": {
+    "title": "Import Profiles",
+    "defaultProfileName": "Imported server",
+    "tabs": {
+      "json": "Orbit JSON file"
+    },
+    "ssh": {
+      "pathLabel": "SSH configuration file path",
+      "browseTitle": "Browse the file system",
+      "dialogTitle": "Select an SSH configuration file",
+      "loading": "Reading...",
+      "load": "Load",
+      "noProfiles": "No valid host profile found in this configuration file.",
+      "readFailed": "Failed to read the .ssh/config file",
+      "warningsTitle": "Read warnings:",
+      "summary": "{{detected}} ({{selected}})",
+      "detected_one": "{{count}} profile detected",
+      "detected_other": "{{count}} profiles detected",
+      "selected_one": "{{count}} selected",
+      "selected_other": "{{count}} selected",
+      "selectAll": "Select all",
+      "deselectAll": "Deselect all",
+      "agentBadge": "SSH agent",
+      "bastionBadge": "Bastion",
+      "key": "• key: {{name}}",
+      "via": "• via {{target}}",
+      "footerHint": "Automatic import of hosts, keys and bastion jumps"
+    },
+    "json": {
+      "contentLabel": "Profiles JSON content",
+      "openFile": "Open a .json file",
+      "dialogTitle": "Select an Orbit JSON profiles file",
+      "placeholder": "Paste the JSON of your Orbit profiles here or open a file...",
+      "emptyFile": "The selected file is empty.",
+      "readFailed": "Failed to read the file: {{error}}",
+      "unreadableFile": "Unreadable file",
+      "warningsTitle": "Validation warnings:",
+      "ready_one": "{{count}} valid profile ready to import",
+      "ready_other": "{{count}} valid profiles ready to import",
+      "footerHint": "Secure import with identifier sanitization"
+    },
+    "importing": "Importing...",
+    "submit": "Import ({{selected}})",
+    "success_one": "{{count}} profile imported successfully!",
+    "success_other": "{{count}} profiles imported successfully!",
+    "failed": "Import failed: {{error}}",
+    "unknownError": "Unknown error",
+    "validation": {
+      "hostEmpty": "The host address is empty.",
+      "hostTooLong": "The host address exceeds {{max}} characters.",
+      "hostForbiddenChar": "The host address contains a forbidden or control character.",
+      "hostLeadingDash": "The host address cannot start with '-'.",
+      "usernameTooLong": "The user name exceeds {{max}} characters.",
+      "usernameControlChar": "The user name contains a control character.",
+      "usernameLeadingDash": "The user name cannot start with '-'.",
+      "endpointProtocol": "The S3 endpoint protocol must be http or https.",
+      "endpointMetadata": "The endpoint targets a forbidden instance metadata address (SSRF).",
+      "endpointInvalid": "Invalid S3 endpoint URL format."
+    },
+    "warnings": {
+      "notAnObject": "Invalid profile format (not an object)",
+      "profileSkipped": "Profile '{{name}}' skipped: {{cause}}",
+      "s3ProfileSkipped": "S3 profile '{{name}}' skipped: {{cause}}",
+      "bastionSkipped": "Bastion of profile '{{name}}' skipped: {{cause}}",
+      "jsonSyntax": "JSON syntax error: {{detail}}",
+      "jsonInvalid": "JSON syntax error: invalid JSON",
+      "ambiguousBastion": "Ambiguous bastion reference for '{{name}}': several imported profiles shared the identifier '{{id}}'."
+    }
+  },
+  "export": {
+    "title": "Export Profiles",
+    "noSecrets": "No secrets",
+    "description": "This JSON file contains the metadata of your favorite servers. As per the specification, secret keys and passwords are excluded so it can be shared safely.",
+    "copied": "Copied!",
+    "copy": "Copy JSON",
+    "download": "Download .json"
+  },
+  "sharedSources": {
+    "title": "Shared sources",
+    "description": "Profile JSON files (same format as the export, without secrets) read on every load, for example from a cloned git repository. The <code>${USER}</code> and <code>${env:NAME}</code> fields are resolved locally. You can customize each profile (key, user, agent…) without changing the shared file.",
+    "empty": "No source configured.",
+    "profileCount_one": "{{count}} profile",
+    "profileCount_other": "{{count}} profiles",
+    "remove": "Remove this source (its customizations will become orphaned)",
+    "dialogTitle": "Select a shared profiles file",
+    "reloadTitle": "Read the files again (after a git pull, for example)",
+    "reload": "Reload"
+  },
+  "permissions": {
+    "title": "Permissions and ownership",
+    "showSuggestions": "Show suggestions",
+    "headers": {
+      "class": "Class",
+      "read": "Read (r)",
+      "write": "Write (w)",
+      "execute": "Execute (x)"
+    },
+    "classes": {
+      "user": "Owner",
+      "group": "Group",
+      "others": "Others"
+    },
+    "bits": {
+      "read": "Read",
+      "write": "Write",
+      "execute": "Execute"
+    },
+    "cellLabel": "{{class}}: {{permission}}",
+    "octalLabel": "Octal value",
+    "octalInvalid": "Invalid format (e.g. 0755, 644)",
+    "symbolicLabel": "Symbolic notation",
+    "ownerLabel": "owner (UID or name)",
+    "ownerPlaceholder": "e.g. root, 1000",
+    "groupLabel": "group (GID or name)",
+    "groupPlaceholder": "e.g. staff, 1000",
+    "recursive": "Apply recursively",
+    "recursiveHint": "Also changes the permissions and owners of the contained subfolders and files.",
+    "apply": "Apply"
+  },
+  "shareLink": {
+    "title": "Share a presigned link",
+    "insecureEndpoint": "This endpoint uses unencrypted HTTP: the link and the downloaded file will travel in clear text and can be intercepted on the network.",
+    "validityLabel": "Validity period",
+    "unitLabel": "Duration unit",
+    "units": {
+      "minutes": "minutes",
+      "hours": "hours",
+      "days": "days"
+    },
+    "maxHint": "Anyone with the link can download the file for up to 7 days.",
+    "linkLabel": "Presigned link",
+    "copied": "Copied",
+    "copy": "Copy",
+    "copyFailed": "Could not copy the link to the clipboard",
+    "validUntil": "Valid for {{duration}}, until {{date}}.",
+    "regenerate": "Regenerate",
+    "generate": "Generate link",
+    "duration": {
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "hours": "{{count}} h",
+      "minutes": "{{count}} min",
+      "seconds": "{{count}} s"
+    },
+    "errors": {
+      "notInteger": "Enter a positive whole number",
+      "notPositive": "The duration must be greater than zero",
+      "tooLong": "The maximum duration allowed by S3 is 7 days"
+    }
+  },
+  "quickLook": {
+    "folder": "Folder",
+    "folderDetails": "Folder: {{name}}\nFull path: {{path}}\nAttributes: {{permissions}}",
+    "previewError": "// Failed to read the preview:\n// {{error}}",
+    "copyContent": "Copy content",
+    "closeTitle": "Close (Esc or Space)",
+    "loading": "Loading preview...",
+    "imagePreview": "Image preview (max 2 MB)",
+    "pressSpaceToClose": "Press Space to close"
+  }
+}
