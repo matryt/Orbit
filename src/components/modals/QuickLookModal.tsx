@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { FileIcon } from '../explorer/FileIcon';
 import { formatBytes, formatDate } from '../../lib/utils';
@@ -9,6 +10,7 @@ import { errorMessage } from '../../i18n/errors';
 export const QuickLookModal: React.FC = () => {
   const { quickLookFile, setQuickLookFile, activeProfileId, activePane } = useOrbitStore();
   const locale = useOrbitStore((s) => s.resolvedLanguage);
+  const { t } = useTranslation('modals');
   const [content, setContent] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
@@ -30,7 +32,13 @@ export const QuickLookModal: React.FC = () => {
     }
 
     if (quickLookFile.is_dir) {
-      setContent(`Dossier : ${quickLookFile.name}\nChemin complet : ${quickLookFile.path}\nAttributs : ${quickLookFile.permissions || 'drwxr-xr-x'}`);
+      setContent(
+        t('quickLook.folderDetails', {
+          name: quickLookFile.name,
+          path: quickLookFile.path,
+          permissions: quickLookFile.permissions || 'drwxr-xr-x',
+        })
+      );
       return;
     }
 
@@ -52,7 +60,7 @@ export const QuickLookModal: React.FC = () => {
       .catch((err) => {
         if (!isCancelled) {
           const errMsg = errorMessage(err);
-          setContent(`// Erreur de lecture de l'aperçu:\n// ${errMsg}`);
+          setContent(t('quickLook.previewError', { error: errMsg }));
           setIsLoading(false);
         }
       });
@@ -84,7 +92,7 @@ export const QuickLookModal: React.FC = () => {
                 {quickLookFile.name}
               </h3>
               <p className="text-[10px] text-fg-subtle font-mono">
-                {quickLookFile.is_dir ? 'Dossier' : formatBytes(quickLookFile.size)} • {formatDate(quickLookFile.modified_at, undefined, locale)}
+                {quickLookFile.is_dir ? t('quickLook.folder') : formatBytes(quickLookFile.size)} • {formatDate(quickLookFile.modified_at, undefined, locale)}
                 {quickLookFile.owner && ` • ${quickLookFile.owner}${quickLookFile.group ? `:${quickLookFile.group}` : ''}`}
               </p>
             </div>
@@ -97,7 +105,7 @@ export const QuickLookModal: React.FC = () => {
                   navigator.clipboard.writeText(content);
                 }}
                 className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
-                title="Copier le contenu"
+                title={t('quickLook.copyContent')}
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
@@ -105,7 +113,7 @@ export const QuickLookModal: React.FC = () => {
             <button
               onClick={() => setQuickLookFile(null)}
               className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
-              title="Fermer (Échap ou Espace)"
+              title={t('quickLook.closeTitle')}
             >
               <X className="w-4 h-4" />
             </button>
@@ -118,7 +126,7 @@ export const QuickLookModal: React.FC = () => {
               isLoading?(
             <div className = "h-48 flex items-center justify-center gap-2 text-fg-muted" >
               <Loader2 className="w-4 h-4 animate-spin text-sky-500 dark:text-sky-400" />
-              <span>Chargement du flux d'aperçu...</span>
+              <span>{t('quickLook.loading')}</span>
             </div>
         ) : quickLookFile.is_dir ? (
         <div className="flex flex-col items-center justify-center p-8 bg-surface-elevated/70 dark:bg-black/30 rounded-lg border border-border-subtle">
@@ -132,7 +140,7 @@ export const QuickLookModal: React.FC = () => {
             <FileIcon name={quickLookFile.name} isDir={false} className="w-12 h-12" />
           </div>
           <p className="text-fg-muted text-xs font-sans">{quickLookFile.name}</p>
-          <span className="text-[11px] text-fg-subtle mt-1">Aperçu image (max 2 Mo)</span>
+          <span className="text-[11px] text-fg-subtle mt-1">{t('quickLook.imagePreview')}</span>
         </div>
         ) : (
         <pre className="whitespace-pre-wrap leading-relaxed select-text font-mono text-[12px] text-fg-secondary">
@@ -144,7 +152,7 @@ export const QuickLookModal: React.FC = () => {
       {/* Footer info */}
       <div className="h-8 px-4 border-t border-border-subtle bg-surface-muted/40 flex items-center justify-between text-[11px] text-fg-subtle font-mono select-none">
         <span className="truncate">{quickLookFile.path}</span>
-        <span>Appuyez sur Espace pour fermer</span>
+        <span>{t('quickLook.pressSpaceToClose')}</span>
       </div>
     </div>
     </div >

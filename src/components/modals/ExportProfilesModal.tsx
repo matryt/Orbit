@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { savedProfileDefinition, useOrbitStore } from '../../store/useOrbitStore';
 import { X, Copy, Check, Download, Shield } from 'lucide-react';
 import { sanitizeProfileForExport } from '../../lib/profileExport';
 
 export const ExportProfilesModal: React.FC = () => {
   const { isExportModalOpen, setExportModalOpen, profiles } = useOrbitStore();
+  const { t } = useTranslation('modals');
   const [copied, setCopied] = useState(false);
 
   if (!isExportModalOpen) return null;
@@ -36,9 +38,9 @@ export const ExportProfilesModal: React.FC = () => {
         {/* Header */}
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-fg">Exporter les Profils</h2>
+            <h2 className="text-sm font-semibold text-fg">{t('export.title')}</h2>
             <span className="flex items-center gap-1 text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 dark:border-emerald-500/20 px-2 py-0.5 rounded-full font-medium">
-              <Shield className="w-3 h-3" /> Sans secrets
+              <Shield className="w-3 h-3" /> {t('export.noSecrets')}
             </span>
           </div>
           <button
@@ -52,7 +54,7 @@ export const ExportProfilesModal: React.FC = () => {
         {/* Content */}
         <div className="p-4 space-y-3 overflow-y-auto flex-1">
           <p className="text-xs text-fg-muted">
-            Ce fichier JSON contient les métadonnées de vos favoris serveurs. Conformément à la spécification, les clés secrètes et mots de passe sont exclus pour permettre un partage sécurisé.
+            {t('export.description')}
           </p>
           <div className="relative">
             <pre className="max-h-64 overflow-auto p-3 rounded-lg bg-surface-inset border border-border-subtle text-[11px] font-mono text-fg-secondary leading-relaxed select-text">
@@ -68,14 +70,14 @@ export const ExportProfilesModal: React.FC = () => {
             className="px-3 py-1.5 rounded-md text-xs font-medium bg-fill-subtle hover:bg-fill-hover text-fg-secondary border border-border-subtle transition-all flex items-center gap-1.5"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copied ? 'Copié !' : 'Copier JSON'}</span>
+            <span>{copied ? t('export.copied') : t('export.copy')}</span>
           </button>
           <button
             onClick={handleDownload}
             className="px-4 py-1.5 rounded-md text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white shadow-md transition-all flex items-center gap-1.5"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Télécharger .json</span>
+            <span>{t('export.download')}</span>
           </button>
         </div>
       </div>

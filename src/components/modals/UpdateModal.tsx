@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { APP_VERSION } from '../../version';
 import { isTauri, storageApi } from '../../services/storageApi';
@@ -29,16 +31,13 @@ type InstallPhase =
   | { kind: 'ready'; version: string }
   | { kind: 'error'; message: string };
 
-const SNOOZE_OPTIONS: { duration: SnoozeDuration; label: string }[] = [
-  { duration: '1h', label: 'Dans 1 heure' },
-  { duration: '24h', label: 'Dans 24 heures' },
-  { duration: '7d', label: 'Dans 7 jours' },
-  { duration: 'version', label: 'Ignorer cette version' },
-];
+const SNOOZE_DURATIONS: SnoozeDuration[] = ['1h', '24h', '7d', 'version'];
 
-const formatBytes = (bytes: number) => {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+const formatBytes = (t: TFunction<'updates'>, locale: string, bytes: number) => {
+  if (bytes < 1024 * 1024) return t('size.kb', { value: Math.max(1, Math.round(bytes / 1024)).toLocaleString(locale) });
+  return t('size.mb', {
+    value: (bytes / (1024 * 1024)).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  });
 };
 
 const isWindows = () => {
@@ -51,6 +50,7 @@ const isWindows = () => {
 
 export const UpdateModal: React.FC = () => {
   const locale = useOrbitStore((s) => s.resolvedLanguage);
+  const { t } = useTranslation('updates');
   const {
     isUpdateModalOpen,
     setUpdateModalOpen,
@@ -149,7 +149,7 @@ export const UpdateModal: React.FC = () => {
         // GitHub lists a newer release but its signed updater manifest is missing.
         setPhase({
           kind: 'error',
-          message: "Cette version ne propose pas encore de mise à jour intégrée. Téléchargez-la manuellement.",
+          message: t('errors.noIntegratedUpdate'),
         });
         return;
       }
@@ -157,7 +157,7 @@ export const UpdateModal: React.FC = () => {
     } catch (err: unknown) {
       console.warn('In-app update failed:', err);
       const message = errorMessage(err);
-      setPhase({ kind: 'error', message: message || "L'installation de la mise à jour a échoué." });
+      setPhase({ kind: 'error', message: message || t('errors.installFailed') });
     }
   };
 
@@ -167,7 +167,7 @@ export const UpdateModal: React.FC = () => {
       await relaunch();
     } catch (err: unknown) {
       console.warn('Relaunch failed:', err);
-      setPhase({ kind: 'error', message: 'Redémarrage impossible. Relancez Orbit manuellement.' });
+      setPhase({ kind: 'error', message: t('errors.relaunchFailed') });
     }
   };
 
@@ -207,14 +207,16 @@ export const UpdateModal: React.FC = () => {
               <Rocket className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-fg">Mise à jour d'Orbit</h2>
-              <p className="text-[11px] text-fg-muted">Vérification des versions GitHub</p>
+              <h2 className="text-sm font-semibold text-fg">{t('title')}</h2>
+              <p className="text-[11px] text-fg-muted">{t('subtitle')}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleClose}
             disabled={isBusy}
+            aria-label={t('close')}
+            title={t('close')}
             className="p-1 rounded-lg text-fg-muted hover:text-fg hover:bg-fill-hover transition-colors disabled:opacity-40 disabled:pointer-events-none"
           >
             <X className="w-4 h-4" />
@@ -226,21 +228,21 @@ export const UpdateModal: React.FC = () => {
           {isCheckingUpdate && phase.kind === 'idle' ? (
             <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
               <Loader2 className="w-8 h-8 animate-spin text-indigo-500 dark:text-indigo-400" />
-              <p className="text-sm text-fg-secondary">Recherche de mise à jour sur GitHub...</p>
+              <p className="text-sm text-fg-secondary">{t('checking')}</p>
             </div>
           ) : updateCheckError && phase.kind === 'idle' ? (
             <div className="py-6 flex flex-col items-center justify-center gap-3 text-center">
               <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 dark:text-red-400">
                 <AlertTriangle className="w-6 h-6" />
               </div>
-              <h3 className="text-sm font-semibold text-fg">Impossible de vérifier les mises à jour</h3>
+              <h3 className="text-sm font-semibold text-fg">{t('checkFailed.title')}</h3>
               <p className="text-xs text-fg-muted max-w-sm">{updateCheckError}</p>
               <button
                 type="button"
                 onClick={() => checkForUpdates(true)}
                 className="mt-2 px-3 py-1.5 rounded-lg bg-fill-hover hover:bg-fill-strong text-xs text-fg font-medium transition-colors"
               >
-                Réessayer
+                {t('checkFailed.retry')}
               </button>
             </div>
           ) : availableUpdate && (availableUpdate.has_update || phase.kind !== 'idle') ? (
@@ -251,17 +253,18 @@ export const UpdateModal: React.FC = () => {
                   <Sparkles className="w-5 h-5 text-indigo-500 dark:text-indigo-400 flex-shrink-0" />
                   <div>
                     <div className="text-xs font-semibold text-fg">
-                      Nouvelle version disponible !
+                      {t('available.title')}
                     </div>
                     <div className="text-[11px] text-fg-muted">
-                      Passez de{' '}
-                      <span className="font-mono text-fg-secondary">
-                        v{availableUpdate.current_version}
-                      </span>{' '}
-                      à{' '}
-                      <span className="font-mono text-indigo-600 dark:text-indigo-300 font-medium">
-                        {availableUpdate.latest_version}
-                      </span>
+                      <Trans
+                        t={t}
+                        i18nKey="available.fromTo"
+                        values={{ current: availableUpdate.current_version, latest: availableUpdate.latest_version }}
+                        components={{
+                          current: <span className="font-mono text-fg-secondary" />,
+                          latest: <span className="font-mono text-indigo-600 dark:text-indigo-300 font-medium" />,
+                        }}
+                      />
                     </div>
                   </div>
                 </div>
@@ -276,20 +279,20 @@ export const UpdateModal: React.FC = () => {
               {/* Release Notes */}
               <div>
                 <div className="text-xs font-medium text-fg-muted mb-1.5">
-                  Notes de version ({availableUpdate.release_name})
+                  {t('available.releaseNotes', { name: availableUpdate.release_name })}
                 </div>
                 <div className="p-3.5 rounded-xl bg-surface-inset border border-border-subtle text-xs text-fg-secondary font-mono whitespace-pre-wrap max-h-56 overflow-y-auto leading-relaxed">
-                  {availableUpdate.release_notes || 'Aucune note de version spécifiée.'}
+                  {availableUpdate.release_notes || t('available.noReleaseNotes')}
                 </div>
               </div>
 
               {phase.kind === 'downloading' && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-fg-muted">
-                    <span>Téléchargement de la mise à jour…</span>
+                    <span>{t('progress.downloading')}</span>
                     <span className="font-mono">
-                      {formatBytes(phase.downloaded)}
-                      {phase.total ? ` / ${formatBytes(phase.total)}` : ''}
+                      {formatBytes(t, locale, phase.downloaded)}
+                      {phase.total ? ` / ${formatBytes(t, locale, phase.total)}` : ''}
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full bg-fill-hover overflow-hidden">
@@ -304,7 +307,7 @@ export const UpdateModal: React.FC = () => {
               {phase.kind === 'installing' && (
                 <div className="flex items-center gap-2 text-xs text-fg-secondary">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 dark:text-indigo-400" />
-                  <span>Installation en cours…</span>
+                  <span>{t('progress.installing')}</span>
                 </div>
               )}
 
@@ -312,12 +315,15 @@ export const UpdateModal: React.FC = () => {
                 <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300">
                   <CheckCircle className="w-4 h-4 flex-shrink-0" />
                   <span>
-                    Orbit <span className="font-mono">v{phase.version}</span> est installée. Redémarrez Orbit pour
-                    l'appliquer.
+                    <Trans
+                      t={t}
+                      i18nKey="ready.installed"
+                      values={{ version: phase.version }}
+                      components={{ version: <span className="font-mono" /> }}
+                    />
                     {newerThanInstalled && (
                       <span className="block mt-1 text-emerald-700/80 dark:text-emerald-300/70">
-                        Une version plus récente ({availableUpdate.latest_version}) est sortie depuis : elle vous sera
-                        proposée après le redémarrage.
+                        {t('ready.newerAvailable', { version: availableUpdate.latest_version })}
                       </span>
                     )}
                   </span>
@@ -335,9 +341,9 @@ export const UpdateModal: React.FC = () => {
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
                   <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                   <span>
-                    {activeTransferCount} transfert{activeTransferCount > 1 ? 's' : ''} en cours ou en attente
-                    {activeTransferCount > 1 ? ' seront interrompus' : ' sera interrompu'}
-                    {phase.kind === 'ready' ? ' au redémarrage.' : " : Orbit se fermera pendant l'installation."}
+                    {phase.kind === 'ready'
+                      ? t('transfersWarning.onRestart', { count: activeTransferCount })
+                      : t('transfersWarning.onInstall', { count: activeTransferCount })}
                   </span>
                 </div>
               )}
@@ -347,18 +353,20 @@ export const UpdateModal: React.FC = () => {
                   <span className="flex items-center gap-1.5">
                     <BellOff className="w-3.5 h-3.5" />
                     {updateSnooze.until === 'never'
-                      ? 'Rappels désactivés pour cette version.'
-                      : `Rappels désactivés jusqu'au ${new Date(updateSnooze.until).toLocaleString(locale, {
-                          dateStyle: 'short',
-                          timeStyle: 'short',
-                        })}.`}
+                      ? t('snooze.disabledForVersion')
+                      : t('snooze.disabledUntil', {
+                          date: new Date(updateSnooze.until).toLocaleString(locale, {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          }),
+                        })}
                   </span>
                   <button
                     type="button"
                     onClick={clearUpdateSnooze}
                     className="text-fg-muted hover:text-fg underline-offset-2 hover:underline transition-colors"
                   >
-                    Réactiver
+                    {t('snooze.reactivate')}
                   </button>
                 </div>
               )}
@@ -368,13 +376,14 @@ export const UpdateModal: React.FC = () => {
               <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
                 <CheckCircle className="w-6 h-6" />
               </div>
-              <h3 className="text-sm font-semibold text-fg">Orbit est à jour</h3>
+              <h3 className="text-sm font-semibold text-fg">{t('upToDate.title')}</h3>
               <p className="text-xs text-fg-muted">
-                Vous utilisez actuellement la version la plus récente ({' '}
-                <span className="font-mono text-emerald-600 dark:text-emerald-400 font-medium">
-                  v{availableUpdate?.current_version || APP_VERSION}
-                </span>{' '}
-                ).
+                <Trans
+                  t={t}
+                  i18nKey="upToDate.message"
+                  values={{ version: availableUpdate?.current_version || APP_VERSION }}
+                  components={{ version: <span className="font-mono text-emerald-600 dark:text-emerald-400 font-medium" /> }}
+                />
               </p>
             </div>
           )}
@@ -389,7 +398,7 @@ export const UpdateModal: React.FC = () => {
                 onClick={() => handleOpenLink(availableUpdate.release_url)}
                 className="text-xs text-fg-muted hover:text-fg flex items-center gap-1 transition-colors"
               >
-                <span>Voir sur GitHub</span>
+                <span>{t('actions.viewOnGitHub')}</span>
                 <ExternalLink className="w-3 h-3" />
               </button>
             )}
@@ -403,7 +412,7 @@ export const UpdateModal: React.FC = () => {
                   onClick={handleClose}
                   className="px-3.5 py-1.5 rounded-lg hover:bg-fill-hover text-xs text-fg-secondary hover:text-fg transition-colors"
                 >
-                  Plus tard
+                  {t('snooze.later')}
                 </button>
                 <button
                   type="button"
@@ -411,7 +420,7 @@ export const UpdateModal: React.FC = () => {
                   className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 shadow-lg shadow-indigo-600/20 transition-all"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
-                  <span>Redémarrer maintenant</span>
+                  <span>{t('actions.restartNow')}</span>
                 </button>
               </>
             ) : !availableUpdate?.has_update && phase.kind === 'idle' ? (
@@ -420,7 +429,7 @@ export const UpdateModal: React.FC = () => {
                 onClick={() => setUpdateModalOpen(false)}
                 className="px-3.5 py-1.5 rounded-lg hover:bg-fill-hover text-xs text-fg-secondary hover:text-fg transition-colors"
               >
-                Fermer
+                {t('close')}
               </button>
             ) : (
               <>
@@ -433,7 +442,7 @@ export const UpdateModal: React.FC = () => {
                     aria-expanded={isSnoozeMenuOpen}
                     className="px-3 py-1.5 rounded-lg hover:bg-fill-hover text-xs text-fg-secondary hover:text-fg flex items-center gap-1 transition-colors disabled:opacity-40 disabled:pointer-events-none"
                   >
-                    <span>Plus tard</span>
+                    <span>{t('snooze.later')}</span>
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>
                   {isSnoozeMenuOpen && (
@@ -444,7 +453,7 @@ export const UpdateModal: React.FC = () => {
                         role="menu"
                         className="absolute right-0 bottom-full mb-1.5 z-20 w-48 py-1 rounded-xl bg-surface-elevated border border-border-light shadow-2xl"
                       >
-                        {SNOOZE_OPTIONS.map(({ duration, label }) => (
+                        {SNOOZE_DURATIONS.map((duration) => (
                           <button
                             key={duration}
                             type="button"
@@ -454,7 +463,7 @@ export const UpdateModal: React.FC = () => {
                               duration === 'version' ? 'text-fg-muted border-t border-border-subtle mt-1 pt-2' : 'text-fg-secondary'
                             }`}
                           >
-                            {label}
+                            {t(`snooze.${duration}`)}
                           </button>
                         ))}
                       </div>
@@ -469,7 +478,7 @@ export const UpdateModal: React.FC = () => {
                     className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 shadow-lg shadow-indigo-600/20 transition-all"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Télécharger manuellement</span>
+                    <span>{t('actions.downloadManually')}</span>
                   </button>
                 ) : (
                   <button
@@ -479,7 +488,7 @@ export const UpdateModal: React.FC = () => {
                     className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 shadow-lg shadow-indigo-600/20 transition-all disabled:opacity-60 disabled:pointer-events-none"
                   >
                     {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                    <span>{isBusy ? 'Mise à jour…' : 'Mettre à jour'}</span>
+                    <span>{isBusy ? t('actions.updating') : t('actions.update')}</span>
                   </button>
                 )}
               </>

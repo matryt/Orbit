@@ -1,0 +1,167 @@
+{
+  "actions": {
+    "close": "Fermer",
+    "closeDialog": "Fermer la boîte de dialogue",
+    "browse": "Parcourir"
+  },
+  "import": {
+    "title": "Importer des Profils",
+    "defaultProfileName": "Serveur importé",
+    "tabs": {
+      "json": "Fichier JSON Orbit"
+    },
+    "ssh": {
+      "pathLabel": "Chemin du fichier de configuration SSH",
+      "browseTitle": "Parcourir le système de fichiers",
+      "dialogTitle": "Sélectionner un fichier de configuration SSH",
+      "loading": "Lecture...",
+      "load": "Charger",
+      "noProfiles": "Aucun profil hôte valide trouvé dans ce fichier de configuration.",
+      "readFailed": "Erreur lors de la lecture du fichier .ssh/config",
+      "warningsTitle": "Avertissements de lecture :",
+      "summary": "{{detected}} ({{selected}})",
+      "detected_one": "{{count}} profil détecté",
+      "detected_other": "{{count}} profils détectés",
+      "selected_one": "{{count}} sélectionné",
+      "selected_other": "{{count}} sélectionnés",
+      "selectAll": "Tout sélectionner",
+      "deselectAll": "Tout désélectionner",
+      "agentBadge": "Agent SSH",
+      "bastionBadge": "Bastion",
+      "key": "• clé: {{name}}",
+      "via": "• via {{target}}",
+      "footerHint": "Importation automatique des hôtes, clés et sauts de bastion"
+    },
+    "json": {
+      "contentLabel": "Contenu JSON des profils",
+      "openFile": "Ouvrir un fichier .json",
+      "dialogTitle": "Sélectionner un fichier de profils JSON Orbit",
+      "placeholder": "Collez ici le JSON de vos profils Orbit ou ouvrez un fichier...",
+      "emptyFile": "Le fichier sélectionné est vide.",
+      "readFailed": "Erreur lors de la lecture du fichier : {{error}}",
+      "unreadableFile": "Fichier illisible",
+      "warningsTitle": "Avertissements de validation :",
+      "ready_one": "{{count}} profil valide prêt à être importé",
+      "ready_other": "{{count}} profils valides prêts à être importés",
+      "footerHint": "Importation sécurisée avec assainissement des identifiants"
+    },
+    "importing": "Importation...",
+    "submit": "Importer ({{selected}})",
+    "success_one": "{{count}} profil importé avec succès !",
+    "success_other": "{{count}} profils importés avec succès !",
+    "failed": "Erreur d'importation : {{error}}",
+    "unknownError": "Erreur inconnue",
+    "validation": {
+      "hostEmpty": "L'adresse de l'hôte est vide.",
+      "hostTooLong": "L'adresse de l'hôte dépasse {{max}} caractères.",
+      "hostForbiddenChar": "L'adresse de l'hôte contient un caractère interdit ou de contrôle.",
+      "hostLeadingDash": "L'adresse de l'hôte ne peut pas commencer par '-'.",
+      "usernameTooLong": "Le nom d'utilisateur dépasse {{max}} caractères.",
+      "usernameControlChar": "Le nom d'utilisateur contient un caractère de contrôle.",
+      "usernameLeadingDash": "Le nom d'utilisateur ne peut pas commencer par '-'.",
+      "endpointProtocol": "Le protocole de l'endpoint S3 doit être http ou https.",
+      "endpointMetadata": "L'endpoint cible une adresse de métadonnées d'instance interdite (SSRF).",
+      "endpointInvalid": "Format d'URL de l'endpoint S3 invalide."
+    },
+    "warnings": {
+      "notAnObject": "Format de profil invalide (non-objet)",
+      "profileSkipped": "Profil '{{name}}' ignoré : {{cause}}",
+      "s3ProfileSkipped": "Profil S3 '{{name}}' ignoré : {{cause}}",
+      "bastionSkipped": "Bastion du profil '{{name}}' ignoré : {{cause}}",
+      "jsonSyntax": "Erreur de syntaxe JSON : {{detail}}",
+      "jsonInvalid": "Erreur de syntaxe JSON : JSON invalide",
+      "ambiguousBastion": "Référence bastion ambiguë pour '{{name}}' : plusieurs profils importés partageaient l'identifiant '{{id}}'."
+    }
+  },
+  "export": {
+    "title": "Exporter les Profils",
+    "noSecrets": "Sans secrets",
+    "description": "Ce fichier JSON contient les métadonnées de vos favoris serveurs. Conformément à la spécification, les clés secrètes et mots de passe sont exclus pour permettre un partage sécurisé.",
+    "copied": "Copié !",
+    "copy": "Copier JSON",
+    "download": "Télécharger .json"
+  },
+  "sharedSources": {
+    "title": "Sources partagées",
+    "description": "Fichiers JSON de profils (même format que l'export, sans secrets) lus à chaque chargement, par exemple dans un dépôt git cloné. Les champs <code>${USER}</code> et <code>${env:NOM}</code> sont résolus localement. Vous pouvez personnaliser chaque profil (clé, utilisateur, agent…) sans modifier le fichier partagé.",
+    "empty": "Aucune source configurée.",
+    "profileCount_one": "{{count}} profil",
+    "profileCount_other": "{{count}} profils",
+    "remove": "Retirer cette source (ses personnalisations deviendront orphelines)",
+    "dialogTitle": "Sélectionner un fichier de profils partagés",
+    "reloadTitle": "Relire les fichiers (après un git pull par exemple)",
+    "reload": "Recharger"
+  },
+  "permissions": {
+    "title": "Permissions et droits",
+    "showSuggestions": "Afficher les suggestions",
+    "headers": {
+      "class": "Classe",
+      "read": "Lecture (r)",
+      "write": "Écriture (w)",
+      "execute": "Exécution (x)"
+    },
+    "classes": {
+      "user": "Propriétaire",
+      "group": "Groupe",
+      "others": "Autres"
+    },
+    "bits": {
+      "read": "Lecture",
+      "write": "Écriture",
+      "execute": "Exécution"
+    },
+    "cellLabel": "{{class}}: {{permission}}",
+    "octalLabel": "Valeur octale",
+    "octalInvalid": "Format invalide (ex: 0755, 644)",
+    "symbolicLabel": "Notation symbolique",
+    "ownerLabel": "propriétaire (UID ou nom)",
+    "ownerPlaceholder": "ex: root, 1000",
+    "groupLabel": "groupe (GID ou nom)",
+    "groupPlaceholder": "ex: staff, 1000",
+    "recursive": "Appliquer récursivement",
+    "recursiveHint": "Modifie également les permissions et propriétaires des sous-dossiers et fichiers contenus.",
+    "apply": "Appliquer"
+  },
+  "shareLink": {
+    "title": "Partager un lien présigné",
+    "insecureEndpoint": "Cet endpoint utilise HTTP sans chiffrement : le lien et le fichier téléchargé circuleront en clair et pourront être interceptés sur le réseau.",
+    "validityLabel": "Durée de validité",
+    "unitLabel": "Unité de durée",
+    "units": {
+      "minutes": "minutes",
+      "hours": "heures",
+      "days": "jours"
+    },
+    "maxHint": "Toute personne disposant du lien pourra télécharger le fichier pendant 7 jours au maximum.",
+    "linkLabel": "Lien présigné",
+    "copied": "Copié",
+    "copy": "Copier",
+    "copyFailed": "Impossible de copier le lien dans le presse-papiers",
+    "validUntil": "Valide {{duration}}, jusqu'au {{date}}.",
+    "regenerate": "Régénérer",
+    "generate": "Générer le lien",
+    "duration": {
+      "days_one": "{{count}} jour",
+      "days_other": "{{count}} jours",
+      "hours": "{{count}} h",
+      "minutes": "{{count}} min",
+      "seconds": "{{count}} s"
+    },
+    "errors": {
+      "notInteger": "Saisissez un nombre entier positif",
+      "notPositive": "La durée doit être supérieure à zéro",
+      "tooLong": "La durée maximale autorisée par S3 est de 7 jours"
+    }
+  },
+  "quickLook": {
+    "folder": "Dossier",
+    "folderDetails": "Dossier : {{name}}\nChemin complet : {{path}}\nAttributs : {{permissions}}",
+    "previewError": "// Erreur de lecture de l'aperçu:\n// {{error}}",
+    "copyContent": "Copier le contenu",
+    "closeTitle": "Fermer (Échap ou Espace)",
+    "loading": "Chargement du flux d'aperçu...",
+    "imagePreview": "Aperçu image (max 2 Mo)",
+    "pressSpaceToClose": "Appuyez sur Espace pour fermer"
+  }
+}

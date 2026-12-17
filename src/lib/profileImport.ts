@@ -1,27 +1,66 @@
 import type { ConnectionProfile, BastionConfig, ProxyConfig, SshAuthType, StorageType } from '../types/index.ts';
 import { normalizeFolderName, truncateFolderName } from './profileFolders.ts';
 
+/** Keys (in the `modals` namespace) of the profile field validation errors. */
+export type ImportValidationKey =
+  | 'import.validation.hostEmpty'
+  | 'import.validation.hostTooLong'
+  | 'import.validation.hostForbiddenChar'
+  | 'import.validation.hostLeadingDash'
+  | 'import.validation.usernameTooLong'
+  | 'import.validation.usernameControlChar'
+  | 'import.validation.usernameLeadingDash'
+  | 'import.validation.endpointProtocol'
+  | 'import.validation.endpointMetadata'
+  | 'import.validation.endpointInvalid';
+
+/** Keys (in the `modals` namespace) of the import warnings. */
+export type ImportWarningKey =
+  | 'import.warnings.notAnObject'
+  | 'import.warnings.profileSkipped'
+  | 'import.warnings.s3ProfileSkipped'
+  | 'import.warnings.bastionSkipped'
+  | 'import.warnings.jsonSyntax'
+  | 'import.warnings.jsonInvalid'
+  | 'import.warnings.ambiguousBastion';
+
+/**
+ * Translatable message (key in the `modals` namespace). A warning caused by a field validation
+ * error carries it in `cause`, rendered through the warning's `{{cause}}` placeholder.
+ */
+export interface ImportMessage {
+  key: ImportValidationKey | ImportWarningKey;
+  params?: Record<string, string | number>;
+  cause?: ImportMessage;
+}
+
+/** Result of a field validator: `error` is set when `valid` is false. */
+export interface ValidationResult {
+  valid: boolean;
+  error?: ImportMessage;
+}
+
 const MAX_HOST_LEN = 253;
 const FORBIDDEN_HOST_CHARS = /[\s\x00-\x1f\x7f,#*?!\[\]@|\/\\;]/;
 
 /**
- * Valide qu'un nom d'hôte SSH est sécurisé (conforme à `validate_ssh_host` côté Rust).
- * Rejette les caractères d'injection, les retours à la ligne, les espaces et les métacaractères.
+ * Validates that an SSH host name is safe (mirrors `validate_ssh_host` in Rust).
+ * Rejects injection characters, line breaks, spaces and metacharacters.
  */
-export function validateSshHostString(host: string): { valid: boolean; error?: string } {
+export function validateSshHostString(host: string): ValidationResult {
   const trimmed = host.trim();
   if (!trimmed) {
-    return { valid: false, error: "L'adresse de l'hôte est vide." };
+    return { valid: false, error: { key: 'import.validation.hostEmpty' } };
   }
   if (trimmed.length > MAX_HOST_LEN) {
-    return { valid: false, error: `L'adresse de l'hôte dépasse ${MAX_HOST_LEN} caractères.` };
+    return { valid: false, error: { key: 'import.validation.hostTooLong', params: { max: MAX_HOST_LEN } } };
   }
   if (FORBIDDEN_HOST_CHARS.test(trimmed)) {
-    return { valid: false, error: "L'adresse de l'hôte contient un caractère interdit ou de contrôle." };
+    return { valid: false, error: { key: 'import.validation.hostForbiddenChar' } };
   }
   // `ssh` would read a leading dash as an option (`-oProxyCommand=...` runs a local command).
   if (trimmed.startsWith('-')) {
-    return { valid: false, error: "L'adresse de l'hôte ne peut pas commencer par '-'." };
+    return { valid: false, error: { key: 'import.validation.hostLeadingDash' } };
   }
   return { valid: true };
 }
@@ -32,16 +71,16 @@ const MAX_USERNAME_LEN = 256;
  * Validates an SSH user name (mirrors `validate_ssh_username` in Rust): no control characters
  * and no leading dash, which `ssh` would parse as an option in the external terminal.
  */
-export function validateSshUsername(user: string | undefined): { valid: boolean; error?: string } {
+export function validateSshUsername(user: string | undefined): ValidationResult {
   if (user === undefined) return { valid: true };
   if (user.length > MAX_USERNAME_LEN) {
-    return { valid: false, error: `Le nom d'utilisateur dépasse ${MAX_USERNAME_LEN} caractères.` };
+    return { valid: false, error: { key: 'import.validation.usernameTooLong', params: { max: MAX_USERNAME_LEN } } };
   }
   if (/[\x00-\x1f\x7f-\x9f]/.test(user)) {
-    return { valid: false, error: "Le nom d'utilisateur contient un caractère de contrôle." };
+    return { valid: false, error: { key: 'import.validation.usernameControlChar' } };
   }
   if (user.trimStart().startsWith('-')) {
-    return { valid: false, error: "Le nom d'utilisateur ne peut pas commencer par '-'." };
+    return { valid: false, error: { key: 'import.validation.usernameLeadingDash' } };
   }
   return { valid: true };
 }
@@ -89,9 +128,9 @@ export function isMetadataHost(hostname: string): boolean {
 }
 
 /**
- * Valide un endpoint S3 personnalisé contre les attaques SSRF (ex: AWS IMDSv1 169.254.169.254).
+ * Validates a custom S3 endpoint against SSRF attacks (e.g. AWS IMDSv1 169.254.169.254).
  */
-export function validateS3EndpointUrl(endpoint: string | undefined): { valid: boolean; error?: string } {
+export function validateS3EndpointUrl(endpoint: string | undefined): ValidationResult {
   if (!endpoint || !endpoint.trim()) {
     return { valid: true };
   }
@@ -99,20 +138,20 @@ export function validateS3EndpointUrl(endpoint: string | undefined): { valid: bo
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return { valid: false, error: "Le protocole de l'endpoint S3 doit être http ou https." };
+      return { valid: false, error: { key: 'import.validation.endpointProtocol' } };
     }
     if (isMetadataHost(parsed.hostname)) {
-      return { valid: false, error: "L'endpoint cible une adresse de métadonnées d'instance interdite (SSRF)." };
+      return { valid: false, error: { key: 'import.validation.endpointMetadata' } };
     }
     return { valid: true };
   } catch {
-    return { valid: false, error: "Format d'URL de l'endpoint S3 invalide." };
+    return { valid: false, error: { key: 'import.validation.endpointInvalid' } };
   }
 }
 
 /**
- * Vérifie qu'un ID de profil est sain et ne contient pas de ':' pour empêcher toute collision
- * avec les secrets de trousseau (`{id}:bastion` ou `{id}:proxy`).
+ * Checks that a profile ID is safe and contains no ':', preventing any collision with the
+ * keychain secrets (`{id}:bastion` or `{id}:proxy`).
  */
 export function isSafeProfileId(id: string | undefined | null): boolean {
   if (!id || typeof id !== 'string') return false;
@@ -120,14 +159,14 @@ export function isSafeProfileId(id: string | undefined | null): boolean {
 }
 
 /**
- * Valide qu'un numéro de port est un entier strict compris entre 1 et 65535.
+ * Validates that a port number is a strict integer between 1 and 65535.
  */
 export function isValidPort(p: unknown): p is number {
   return typeof p === 'number' && Number.isInteger(p) && p >= 1 && p <= 65535;
 }
 
 /**
- * Génère un identifiant de profil sain sans collision possible.
+ * Generates a safe profile identifier that cannot collide.
  */
 export function generateSafeProfileId(): string {
   const rand = Math.floor(Math.random() * 900000) + 100000;
@@ -135,19 +174,21 @@ export function generateSafeProfileId(): string {
 }
 
 /**
- * Valide et assainit un profil importé (JSON ou converti).
+ * Validates and sanitizes an imported profile (JSON or converted).
+ * `defaultName` (already translated by the caller) names a profile that has none.
  */
 export function sanitizeImportedProfile(
   raw: any,
-  existingIds: Set<string>
-): { profile: ConnectionProfile | null; warnings: string[]; originalId?: string } {
+  existingIds: Set<string>,
+  defaultName: string
+): { profile: ConnectionProfile | null; warnings: ImportMessage[]; originalId?: string } {
   if (!raw || typeof raw !== 'object') {
-    return { profile: null, warnings: ['Format de profil invalide (non-objet)'] };
+    return { profile: null, warnings: [{ key: 'import.warnings.notAnObject' }] };
   }
 
   const type: StorageType = raw.type === 's3' ? 's3' : 'sftp';
-  const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Serveur importé';
-  const warnings: string[] = [];
+  const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : defaultName;
+  const warnings: ImportMessage[] = [];
 
   // ID Validation & Collision Prevention
   const rawId = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : undefined;
@@ -164,7 +205,7 @@ export function sanitizeImportedProfile(
     const rawHost = typeof raw.host === 'string' ? raw.host : '';
     const hostCheck = validateSshHostString(rawHost);
     if (!hostCheck.valid) {
-      warnings.push(`Profil '${name}' ignoré : ${hostCheck.error}`);
+      warnings.push({ key: 'import.warnings.profileSkipped', params: { name }, cause: hostCheck.error });
       return { profile: null, warnings, originalId: rawId };
     }
 
@@ -172,7 +213,7 @@ export function sanitizeImportedProfile(
     const username = typeof raw.username === 'string' ? raw.username.trim() : undefined;
     const userCheck = validateSshUsername(username);
     if (!userCheck.valid) {
-      warnings.push(`Profil '${name}' ignoré : ${userCheck.error}`);
+      warnings.push({ key: 'import.warnings.profileSkipped', params: { name }, cause: userCheck.error });
       return { profile: null, warnings, originalId: rawId };
     }
     const authType: SshAuthType | undefined =
@@ -197,11 +238,11 @@ export function sanitizeImportedProfile(
       const bUserCheck = validateSshUsername(bUsername);
 
       if (!bUserCheck.valid) {
-        warnings.push(`Bastion du profil '${name}' ignoré : ${bUserCheck.error}`);
+        warnings.push({ key: 'import.warnings.bastionSkipped', params: { name }, cause: bUserCheck.error });
       } else if (bHost) {
         const bHostCheck = validateSshHostString(bHost);
         if (!bHostCheck.valid) {
-          warnings.push(`Bastion du profil '${name}' ignoré : ${bHostCheck.error}`);
+          warnings.push({ key: 'import.warnings.bastionSkipped', params: { name }, cause: bHostCheck.error });
         } else {
           bastion = {
             enabled: true,
@@ -260,7 +301,7 @@ export function sanitizeImportedProfile(
     const endpoint = typeof raw.endpoint === 'string' ? raw.endpoint.trim() : undefined;
     const epCheck = validateS3EndpointUrl(endpoint);
     if (!epCheck.valid) {
-      warnings.push(`Profil S3 '${name}' ignoré : ${epCheck.error}`);
+      warnings.push({ key: 'import.warnings.s3ProfileSkipped', params: { name }, cause: epCheck.error });
       return { profile: null, warnings, originalId: rawId };
     }
 
@@ -288,14 +329,16 @@ export function sanitizeImportedProfile(
 }
 
 /**
- * Analyse et valide une chaîne JSON contenant une liste de profils Orbit.
+ * Parses and validates a JSON string holding a list of Orbit profiles.
+ * `defaultName` (already translated by the caller) names the profiles that have none.
  */
 export function parseAndValidateProfilesJson(
   jsonContent: string,
-  existingProfiles: ConnectionProfile[]
-): { profiles: ConnectionProfile[]; warnings: string[] } {
+  existingProfiles: ConnectionProfile[],
+  defaultName: string
+): { profiles: ConnectionProfile[]; warnings: ImportMessage[] } {
   const existingIds = new Set(existingProfiles.map((p) => p.id));
-  const warnings: string[] = [];
+  const warnings: ImportMessage[] = [];
   let parsed: unknown;
 
   try {
@@ -303,7 +346,12 @@ export function parseAndValidateProfilesJson(
   } catch (err: any) {
     return {
       profiles: [],
-      warnings: [`Erreur de syntaxe JSON : ${err.message || 'JSON invalide'}`],
+      // The parser's detail comes from the JS engine and is not translated.
+      warnings: [
+        err?.message
+          ? { key: 'import.warnings.jsonSyntax', params: { detail: String(err.message) } }
+          : { key: 'import.warnings.jsonInvalid' },
+      ],
     };
   }
 
@@ -321,7 +369,7 @@ export function parseAndValidateProfilesJson(
   const idMapping = new Map<string, string | null>();
 
   for (const item of items) {
-    const res = sanitizeImportedProfile(item, existingIds);
+    const res = sanitizeImportedProfile(item, existingIds, defaultName);
     if (res) {
       warnings.push(...res.warnings);
       if (res.profile) {
@@ -347,9 +395,10 @@ export function parseAndValidateProfilesJson(
         if (remapped) {
           profile.bastion.profileId = remapped;
         } else {
-          warnings.push(
-            `Référence bastion ambiguë pour '${profile.name}' : plusieurs profils importés partageaient l'identifiant '${profile.bastion.profileId}'.`
-          );
+          warnings.push({
+            key: 'import.warnings.ambiguousBastion',
+            params: { name: profile.name, id: profile.bastion.profileId },
+          });
           profile.bastion.profileId = undefined;
           if (!profile.bastion.host || !profile.bastion.host.trim()) {
             profile.bastion.enabled = false;

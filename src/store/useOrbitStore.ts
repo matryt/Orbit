@@ -2089,8 +2089,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         set({ isUpdateModalOpen: true });
       }
     } catch (err: any) {
-      console.warn('Erreur vérification mise à jour:', err);
-      const msg = errorMessage(err, 'Impossible de vérifier les mises à jour');
+      console.warn('Update check failed:', err);
+      const msg = errorMessage(err, i18n.t('errors.checkFailed', { ns: 'updates' }));
       set({ isCheckingUpdate: false, updateCheckError: msg });
       if (notifyIfUpToDate) {
         set({ isUpdateModalOpen: true });

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { StorageType, ConnectionProfile, SshAuthType } from '../../types';
 import { storageApi } from '../../services/storageApi';
@@ -58,6 +59,7 @@ export const NewConnectionModal: React.FC = () => {
     profiles,
     newConnectionFolder,
   } = useOrbitStore();
+  const { t } = useTranslation('connection');
 
   const [type, setType] = useState<StorageType>('sftp');
   const [name, setName] = useState('');
@@ -118,7 +120,7 @@ export const NewConnectionModal: React.FC = () => {
   const [storedSecret, setStoredSecret] = useState(false);
   const [storedBastionSecret, setStoredBastionSecret] = useState(false);
   const [storedProxySecret, setStoredProxySecret] = useState(false);
-  const STORED_SECRET_PLACEHOLDER = 'Enregistré dans le trousseau (laisser vide pour conserver)';
+  const STORED_SECRET_PLACEHOLDER = t('form.storedSecretPlaceholder');
 
   // Shared profiles only accept local customisations (credentials, key, user...): the rest is
   // owned by the shared file and locked in the form. Duplicating a shared profile creates an
@@ -166,7 +168,7 @@ export const NewConnectionModal: React.FC = () => {
     effectiveBastionMode === 'profile' && Boolean(bastionProfileId) && !otherSftpProfiles.some((p) => p.id === bastionProfileId);
   // Shared profiles skip bastion validation: the bastion comes from the shared file and is locked
   // here; an unusable one is refused at connection time with an explicit error.
-  const BASTION_UNAVAILABLE_MESSAGE = "Le bastion sélectionné n'est plus disponible (orphelin ou supprimé) : choisissez-en un autre.";
+  const BASTION_UNAVAILABLE_MESSAGE = t('bastion.unavailableError');
 
   // Test state & logs
   const [isTesting, setIsTesting] = useState(false);
@@ -189,7 +191,14 @@ export const NewConnectionModal: React.FC = () => {
 
     if (target) {
       setType(target.type);
-      setName(editingProfile ? target.name : suggestDuplicateName(target.name, profiles));
+      setName(
+        editingProfile
+          ? target.name
+          : suggestDuplicateName(target.name, profiles, {
+              copyLabel: t('duplicate.copyLabel'),
+              fallbackName: t('duplicate.fallbackName'),
+            })
+      );
       setFolder(target.folder || '');
       setEndpoint(target.endpoint || '');
       setBucket(target.bucket || '');
@@ -356,7 +365,7 @@ export const NewConnectionModal: React.FC = () => {
       const selected = await openFileDialog({
         multiple: false,
         directory: false,
-        title: 'Sélectionner la clé privée SSH',
+        title: t('sftp.keyDialogTitle'),
       });
       if (selected && typeof selected === 'string') {
         setKeyPath(selected);
@@ -372,7 +381,7 @@ export const NewConnectionModal: React.FC = () => {
       const selected = await openFileDialog({
         multiple: false,
         directory: false,
-        title: "Sélectionner la clé à utiliser dans l'agent (.pub ou clé privée)",
+        title: t('sftp.agentKeyDialogTitle'),
       });
       if (selected && typeof selected === 'string') {
         setAgentKeyPath(selected);
@@ -388,7 +397,7 @@ export const NewConnectionModal: React.FC = () => {
       const selected = await openFileDialog({
         multiple: false,
         directory: false,
-        title: 'Sélectionner la clé privée SSH du Bastion',
+        title: t('bastion.keyDialogTitle'),
       });
       if (selected && typeof selected === 'string') {
         setBastionKeyPath(selected);
@@ -407,7 +416,7 @@ export const NewConnectionModal: React.FC = () => {
       if (!allBuckets && !bucket.trim()) {
         setTestResult({
           type: 'error',
-          message: 'Veuillez saisir un nom de bucket S3, ou activer « Tous les buckets ».',
+          message: t('validation.bucketRequired'),
           logs: [localLogLine('error', 'validation.bucket_required')],
         });
         return;
@@ -415,7 +424,7 @@ export const NewConnectionModal: React.FC = () => {
       if (!accessKey.trim()) {
         setTestResult({
           type: 'error',
-          message: 'Veuillez renseigner votre Access Key ID.',
+          message: t('validation.accessKeyRequired'),
           logs: [localLogLine('error', 'validation.access_key_required')],
         });
         return;
@@ -449,7 +458,7 @@ export const NewConnectionModal: React.FC = () => {
       } catch (err: any) {
         setTestResult({
           type: 'error',
-          message: errorMessage(err, 'Impossible de contacter le service S3.'),
+          message: errorMessage(err, t('validation.s3Unreachable')),
           logs: [localLogLine('error', 'unexpected_error', { detail: errorMessage(err) })],
         });
         setShowLogs(true);
@@ -462,7 +471,7 @@ export const NewConnectionModal: React.FC = () => {
     if (!host.trim()) {
       setTestResult({
         type: 'error',
-        message: 'Veuillez saisir une adresse d\'hôte valide.',
+        message: t('validation.hostRequired'),
         logs: [localLogLine('error', 'validation.host_required')],
       });
       return;
@@ -470,7 +479,7 @@ export const NewConnectionModal: React.FC = () => {
     if (!username.trim()) {
       setTestResult({
         type: 'error',
-        message: 'Veuillez renseigner un nom d\'utilisateur SSH.',
+        message: t('validation.usernameRequired'),
         logs: [localLogLine('error', 'validation.username_required')],
       });
       return;
@@ -484,7 +493,7 @@ export const NewConnectionModal: React.FC = () => {
     if (!isShared && bastionEnabled && effectiveBastionMode === 'custom' && !bastionHost.trim()) {
       setTestResult({
         type: 'error',
-        message: 'Veuillez renseigner l\'hôte du Bastion SSH.',
+        message: t('validation.bastionHostRequired'),
         logs: [localLogLine('error', 'validation.bastion_host_required')],
       });
       return;
@@ -493,7 +502,7 @@ export const NewConnectionModal: React.FC = () => {
     if (proxyEnabled && !proxyHost.trim()) {
       setTestResult({
         type: 'error',
-        message: 'Veuillez renseigner l\'hôte du Proxy.',
+        message: t('validation.proxyHostRequired'),
         logs: [localLogLine('error', 'validation.proxy_host_required')],
       });
       return;
@@ -503,10 +512,7 @@ export const NewConnectionModal: React.FC = () => {
 
     try {
       const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(
-          () => reject(new Error("Délai d'attente dépassé (90s) : aucune réponse reçue du serveur SSH ou de la validation.")),
-          90000
-        )
+        setTimeout(() => reject(new Error(t('validation.timeout'))), 90000)
       );
 
       let bastionParam = undefined;
@@ -583,7 +589,7 @@ export const NewConnectionModal: React.FC = () => {
     } catch (err: any) {
       setTestResult({
         type: 'error',
-        message: errorMessage(err, 'Impossible d\'établir la connexion au serveur distant.'),
+        message: errorMessage(err, t('validation.sftpUnreachable')),
         logs: [localLogLine('error', 'unexpected_error', { detail: errorMessage(err) })],
       });
       setShowLogs(true);
@@ -613,7 +619,7 @@ export const NewConnectionModal: React.FC = () => {
     if (type === 's3' && !allBuckets && !bucket.trim()) {
       setTestResult({
         type: 'error',
-        message: 'Veuillez saisir un nom de bucket S3, ou activer « Tous les buckets ».',
+        message: t('validation.bucketRequired'),
       });
       return;
     }
@@ -628,7 +634,7 @@ export const NewConnectionModal: React.FC = () => {
         setShowNetworkSettings(true);
         setTestResult({
           type: 'error',
-          message: 'Veuillez renseigner l\'hôte du Bastion SSH.',
+          message: t('validation.bastionHostRequired'),
           logs: [localLogLine('error', 'validation.bastion_host_required')],
         });
         return;
@@ -637,7 +643,7 @@ export const NewConnectionModal: React.FC = () => {
         setShowNetworkSettings(true);
         setTestResult({
           type: 'error',
-          message: 'Veuillez renseigner l\'hôte du Proxy.',
+          message: t('validation.proxyHostRequired'),
           logs: [localLogLine('error', 'validation.proxy_host_required')],
         });
         return;
@@ -762,7 +768,7 @@ export const NewConnectionModal: React.FC = () => {
       } catch (err: any) {
         setTestResult({
           type: 'error',
-          message: `Échec de l'enregistrement : ${errorMessage(err)}`,
+          message: t('validation.saveFailed', { error: errorMessage(err) }),
         });
       }
     } else {
@@ -815,7 +821,7 @@ export const NewConnectionModal: React.FC = () => {
       } catch (err: any) {
         setTestResult({
           type: 'error',
-          message: `Échec de l'enregistrement : ${errorMessage(err)}`,
+          message: t('validation.saveFailed', { error: errorMessage(err) }),
         });
       }
     }
@@ -828,12 +834,12 @@ export const NewConnectionModal: React.FC = () => {
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <h2 className="text-sm font-semibold text-fg">
             {isShared
-              ? 'Personnaliser la connexion partagée'
+              ? t('modal.titleCustomizeShared')
               : editingProfile
-                ? 'Modifier la connexion'
+                ? t('modal.titleEdit')
                 : duplicatingProfile
-                  ? 'Dupliquer la connexion'
-                  : 'Nouvelle connexion'}
+                  ? t('modal.titleDuplicate')
+                  : t('modal.titleNew')}
           </h2>
           <button
             onClick={handleClose}
@@ -849,9 +855,12 @@ export const NewConnectionModal: React.FC = () => {
             <div className="flex items-start gap-2 p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-[11px] text-indigo-800 dark:text-indigo-200">
               <GitBranch className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
               <p className="leading-relaxed">
-                Profil défini dans <span className="font-mono break-all">{editingProfile?.sharedSource}</span>. Seuls le nom,
-                l'utilisateur, l'authentification (clé, agent), sudo et les identifiants sont personnalisables ; ils sont
-                enregistrés localement sans modifier le fichier partagé.
+                <Trans
+                  t={t}
+                  i18nKey="modal.sharedNotice"
+                  values={{ source: editingProfile?.sharedSource }}
+                  components={{ source: <span className="font-mono break-all" /> }}
+                />
               </p>
             </div>
           )}
@@ -860,8 +869,12 @@ export const NewConnectionModal: React.FC = () => {
             <div className="flex items-start gap-2 p-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-[11px] text-indigo-800 dark:text-indigo-200">
               <GitBranch className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
               <p className="leading-relaxed">
-                Copie locale basée sur le profil partagé <span className="font-semibold">{duplicatingProfile.name}</span>.
-                Tous les champs sont modifiables et enregistrés localement sans affecter la source partagée.
+                <Trans
+                  t={t}
+                  i18nKey="modal.duplicateFromSharedNotice"
+                  values={{ name: duplicatingProfile.name }}
+                  components={{ name: <span className="font-semibold" /> }}
+                />
               </p>
             </div>
           )}
@@ -904,7 +917,7 @@ export const NewConnectionModal: React.FC = () => {
           {/* Profile Name */}
           <div>
             <label className="block text-xs font-medium text-fg-secondary mb-1.5">
-              Nom de la connexion
+              {t('form.name.label')}
             </label>
             <input
               type="text"
@@ -914,7 +927,7 @@ export const NewConnectionModal: React.FC = () => {
               spellCheck={false}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="ex: Serveur Production, VPS Debian..."
+              placeholder={t('form.name.placeholder')}
               className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50"
             />
           </div>
@@ -922,7 +935,11 @@ export const NewConnectionModal: React.FC = () => {
           {/* Sidebar folder */}
           <div>
             <label htmlFor="connection-folder" className="block text-xs font-medium text-fg-secondary mb-1.5">
-              Dossier <span className="text-fg-subtle font-normal">(optionnel)</span>
+              <Trans
+                t={t}
+                i18nKey="form.folder.label"
+                components={{ muted: <span className="text-fg-subtle font-normal" /> }}
+              />
             </label>
             <input
               id="connection-folder"
@@ -934,7 +951,11 @@ export const NewConnectionModal: React.FC = () => {
               maxLength={MAX_FOLDER_NAME_LENGTH}
               value={folder}
               onChange={(e) => setFolder(e.target.value)}
-              placeholder={existingFolders.length ? `ex: ${existingFolders[0]}` : 'ex: Clients, Production...'}
+              placeholder={
+                existingFolders.length
+                  ? t('form.folder.placeholderExample', { folder: existingFolders[0] })
+                  : t('form.folder.placeholder')
+              }
               className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50"
             />
             <datalist id="connection-folder-options">
@@ -949,7 +970,7 @@ export const NewConnectionModal: React.FC = () => {
               <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
               <div>
                 <label className="block text-xs font-medium text-fg-secondary mb-1.5">
-                  Endpoint URL (Optionnel pour AWS standard)
+                  {t('s3.endpointLabel')}
                 </label>
                 <input
                   type="text"
@@ -966,7 +987,7 @@ export const NewConnectionModal: React.FC = () => {
                   !endpoint.includes('127.0.0.1') &&
                   !endpoint.includes('::1') && (
                     <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
-                      ⚠️ Attention : cet endpoint utilise HTTP non chiffré. Vos identifiants et données transiteront en clair.
+                      {t('s3.plainHttpWarning')}
                     </p>
                   )}
               </div>
@@ -975,10 +996,10 @@ export const NewConnectionModal: React.FC = () => {
                 <div className="flex-1">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-fg-secondary">
                     <Layers className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                    <span id="all-buckets-label">Tous les buckets</span>
+                    <span id="all-buckets-label">{t('s3.allBuckets')}</span>
                   </div>
                   <p className="text-[11px] text-fg-subtle mt-0.5">
-                    Affiche à la racine tous les buckets accessibles avec ces identifiants (droit <code className="font-mono">s3:ListAllMyBuckets</code> requis).
+                    <Trans t={t} i18nKey="s3.allBucketsHint" components={{ code: <code className="font-mono" /> }} />
                   </p>
                 </div>
                 <button
@@ -1001,7 +1022,7 @@ export const NewConnectionModal: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-fg-secondary mb-1.5">
-                    Bucket Name
+                    {t('s3.bucketLabel')}
                   </label>
                   <input
                     type="text"
@@ -1011,13 +1032,13 @@ export const NewConnectionModal: React.FC = () => {
                     value={allBuckets ? '' : bucket}
                     onChange={(e) => setBucket(e.target.value)}
                     disabled={allBuckets}
-                    placeholder={allBuckets ? 'Tous les buckets' : 'my-bucket'}
+                    placeholder={allBuckets ? t('s3.allBuckets') : 'my-bucket'}
                     className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-fg-secondary mb-1.5">
-                    Région
+                    {t('s3.regionLabel')}
                   </label>
                   <input
                     type="text"
@@ -1055,7 +1076,7 @@ export const NewConnectionModal: React.FC = () => {
                     Secret Access Key
                   </label>
                   <span className="text-[10px] text-fg-subtle flex items-center gap-1">
-                    <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Trousseau OS
+                    <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> {t('form.keychain')}
                   </span>
                 </div>
                 <input
@@ -1076,7 +1097,7 @@ export const NewConnectionModal: React.FC = () => {
               <fieldset disabled={isShared} className="grid grid-cols-4 gap-3 min-w-0 disabled:opacity-60">
                 <div className="col-span-3">
                   <label className="block text-xs font-medium text-fg-secondary mb-1.5">
-                    Hôte ou adresse IP
+                    {t('sftp.hostLabel')}
                   </label>
                   <input
                     type="text"
@@ -1089,7 +1110,7 @@ export const NewConnectionModal: React.FC = () => {
                       setHost(e.target.value);
                       setTestResult(null);
                     }}
-                    placeholder="192.168.1.100 ou ssh.mondomaine.com"
+                    placeholder={t('sftp.hostPlaceholder')}
                     className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                   />
                 </div>
@@ -1120,7 +1141,7 @@ export const NewConnectionModal: React.FC = () => {
               {/* Username */}
               <div>
                 <label className="block text-xs font-medium text-fg-secondary mb-1.5">
-                  Nom d'utilisateur
+                  {t('sftp.usernameLabel')}
                 </label>
                 <input
                   type="text"
@@ -1141,7 +1162,7 @@ export const NewConnectionModal: React.FC = () => {
               {/* SFTP Authentication Type Switcher */}
               <div>
                 <label className="block text-xs font-medium text-fg-secondary mb-1.5">
-                  Méthode d'authentification
+                  {t('sftp.authLabel')}
                 </label>
                 <div className="grid grid-cols-3 gap-2 p-1 bg-surface-muted/80 rounded-lg border border-border-subtle">
                   <button
@@ -1156,7 +1177,7 @@ export const NewConnectionModal: React.FC = () => {
                       }`}
                   >
                     <Key className="w-3.5 h-3.5" />
-                    <span>Clé privée SSH</span>
+                    <span>{t('sftp.authKey')}</span>
                   </button>
                   <button
                     type="button"
@@ -1170,7 +1191,7 @@ export const NewConnectionModal: React.FC = () => {
                       }`}
                   >
                     <Lock className="w-3.5 h-3.5" />
-                    <span>Mot de passe</span>
+                    <span>{t('sftp.authPassword')}</span>
                   </button>
                   <button
                     type="button"
@@ -1185,7 +1206,7 @@ export const NewConnectionModal: React.FC = () => {
                     title="ssh-agent, 1Password, Secretive…"
                   >
                     <Fingerprint className="w-3.5 h-3.5" />
-                    <span>Agent SSH</span>
+                    <span>{t('sftp.authAgent')}</span>
                   </button>
                 </div>
               </div>
@@ -1193,15 +1214,13 @@ export const NewConnectionModal: React.FC = () => {
               {authType === 'agent' ? (
                 <>
                   <p className="text-[11px] text-fg-muted leading-relaxed">
-                    Les clés restent dans l'agent (ssh-agent, 1Password, Secretive…) : Orbit ne stocke aucun secret.
-                    Détection automatique via <span className="font-mono">SSH_AUTH_SOCK</span>, puis les emplacements
-                    connus de 1Password et Secretive.
+                    <Trans t={t} i18nKey="sftp.agentIntro" components={{ mono: <span className="font-mono" /> }} />
                   </p>
 
                   {/* Optional public key restricting the agent identity */}
                   <div>
                     <label className="block text-xs font-medium text-fg-secondary mb-1.5">
-                      Clé à utiliser dans l'agent (optionnel)
+                      {t('sftp.agentKeyLabel')}
                     </label>
                     <div className="flex items-center gap-2">
                       <input
@@ -1214,30 +1233,28 @@ export const NewConnectionModal: React.FC = () => {
                           setAgentKeyPath(e.target.value);
                           setTestResult(null);
                         }}
-                        placeholder="~/.ssh/id_ed25519.pub — toutes les clés de l'agent si vide"
+                        placeholder={t('sftp.agentKeyPlaceholder')}
                         className="flex-1 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                       />
                       <button
                         type="button"
                         onClick={handleBrowseAgentKey}
                         className="px-3 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover text-xs font-medium text-fg-secondary border border-border-subtle transition-colors flex items-center gap-1.5 flex-shrink-0"
-                        title="Ouvrir le sélecteur de fichier natif"
+                        title={t('form.browseTitle')}
                       >
                         <FolderOpen className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                        <span>Parcourir...</span>
+                        <span>{t('form.browse')}</span>
                       </button>
                     </div>
                     <p className="mt-1 text-[10px] text-fg-subtle">
-                      Fichier .pub ou chemin de la clé privée : sert seulement à choisir l'identité, la clé privée
-                      n'est jamais lue. Recommandé si l'agent contient beaucoup de clés (« Too many authentication
-                      failures »).
+                      {t('sftp.agentKeyHint')}
                     </p>
                   </div>
 
                   {/* Optional agent socket override */}
                   <div>
                     <label className="block text-xs font-medium text-fg-secondary mb-1.5">
-                      Socket de l'agent (optionnel)
+                      {t('sftp.agentSocketLabel')}
                     </label>
                     <input
                       type="text"
@@ -1249,7 +1266,7 @@ export const NewConnectionModal: React.FC = () => {
                         setAgentSocket(e.target.value);
                         setTestResult(null);
                       }}
-                      placeholder="Automatique"
+                      placeholder={t('sftp.agentSocketPlaceholder')}
                       className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                     />
                   </div>
@@ -1260,10 +1277,10 @@ export const NewConnectionModal: React.FC = () => {
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-xs font-medium text-fg-secondary">
-                        Fichier de clé privée
+                        {t('sftp.keyFileLabel')}
                       </label>
                       <div className="flex items-center gap-1 text-[10px] text-fg-subtle">
-                        <span>Presets :</span>
+                        <span>{t('sftp.keyPresets')}</span>
                         <button
                           type="button"
                           onClick={() => {
@@ -1300,17 +1317,17 @@ export const NewConnectionModal: React.FC = () => {
                           setKeyPath(e.target.value);
                           setTestResult(null);
                         }}
-                        placeholder="~/.ssh/id_ed25519 ou /chemin/vers/cle.pem"
+                        placeholder={t('sftp.keyPathPlaceholder')}
                         className="flex-1 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                       />
                       <button
                         type="button"
                         onClick={handleBrowseKey}
                         className="px-3 py-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover text-xs font-medium text-fg-secondary border border-border-subtle transition-colors flex items-center gap-1.5 flex-shrink-0"
-                        title="Ouvrir le sélecteur de fichier natif"
+                        title={t('form.browseTitle')}
                       >
                         <FolderOpen className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                        <span>Parcourir...</span>
+                        <span>{t('form.browse')}</span>
                       </button>
                     </div>
                   </div>
@@ -1319,10 +1336,10 @@ export const NewConnectionModal: React.FC = () => {
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-xs font-medium text-fg-secondary">
-                        Passphrase de la clé (si chiffrée)
+                        {t('sftp.passphraseLabel')}
                       </label>
                       <span className="text-[10px] text-fg-subtle flex items-center gap-1">
-                        <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Trousseau OS
+                        <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> {t('form.keychain')}
                       </span>
                     </div>
                     <input
@@ -1335,7 +1352,7 @@ export const NewConnectionModal: React.FC = () => {
                         setPassphrase(e.target.value);
                         setTestResult(null);
                       }}
-                      placeholder={canReuseMainSecret ? STORED_SECRET_PLACEHOLDER : "Laisser vide si la clé n'a pas de passphrase"}
+                      placeholder={canReuseMainSecret ? STORED_SECRET_PLACEHOLDER : t('sftp.passphrasePlaceholder')}
                       className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
                     />
                   </div>
@@ -1345,10 +1362,10 @@ export const NewConnectionModal: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-medium text-fg-secondary">
-                      Mot de passe du compte
+                      {t('sftp.passwordLabel')}
                     </label>
                     <span className="text-[10px] text-fg-subtle flex items-center gap-1">
-                      <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Trousseau OS
+                      <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> {t('form.keychain')}
                     </span>
                   </div>
                   <div className="relative flex items-center">
@@ -1370,7 +1387,7 @@ export const NewConnectionModal: React.FC = () => {
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
                       className="absolute right-2.5 text-fg-muted hover:text-fg transition-colors"
-                      title={showPassword ? 'Masquer' : 'Afficher'}
+                      title={showPassword ? t('form.hideSecret') : t('form.showSecret')}
                     >
                       {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
@@ -1393,16 +1410,16 @@ export const NewConnectionModal: React.FC = () => {
                   <div className="flex-1">
                     <div className="flex items-center gap-1.5 text-xs font-medium text-fg-secondary group-hover:text-fg transition-colors">
                       <ShieldAlert className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
-                      <span>Mode Superutilisateur (Sudo / Root)</span>
+                      <span>{t('sftp.sudoLabel')}</span>
                     </div>
                     <p className="text-[11px] text-fg-subtle mt-0.5">
-                      Lance le serveur SFTP avec sudo pour accéder aux dossiers système protégés (nécessite les privilèges sudo).
+                      {t('sftp.sudoHint')}
                     </p>
                   </div>
                 </label>
               </div>
 
-              {/* Réseau, Bastion & Proxy Accordion */}
+              {/* Network, Bastion & Proxy Accordion */}
               <div className="pt-2 border-t border-border-subtle space-y-3">
                 <button
                   type="button"
@@ -1411,7 +1428,7 @@ export const NewConnectionModal: React.FC = () => {
                 >
                   <div className="flex items-center gap-2">
                     <Globe className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                    <span>Réseau & Passerelle (Bastion SSH / Proxy)</span>
+                    <span>{t('network.toggle')}</span>
                     {(bastionEnabled || proxyEnabled) && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 font-mono">
                         {[bastionEnabled && 'Bastion', proxyEnabled && `Proxy ${proxyType.toUpperCase()}`].filter(Boolean).join(' + ')}
@@ -1442,7 +1459,7 @@ export const NewConnectionModal: React.FC = () => {
                         />
                         <span className="font-semibold text-fg flex items-center gap-1.5">
                           <Network className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                          Passer par un Bastion SSH (Jump Host / ProxyJump)
+                          {t('bastion.enable')}
                         </span>
                       </label>
 
@@ -1464,7 +1481,7 @@ export const NewConnectionModal: React.FC = () => {
                                   }}
                                   className="text-sky-500 focus:ring-0 cursor-pointer"
                                 />
-                                <span>Utiliser un profil SFTP existant</span>
+                                <span>{t('bastion.modeProfile')}</span>
                               </label>
                               <label className="flex items-center gap-1.5 cursor-pointer text-fg-secondary">
                                 <input
@@ -1477,7 +1494,7 @@ export const NewConnectionModal: React.FC = () => {
                                   }}
                                   className="text-sky-500 focus:ring-0 cursor-pointer"
                                 />
-                                <span>Configuration personnalisée</span>
+                                <span>{t('bastion.modeCustom')}</span>
                               </label>
                             </div>
                           )}
@@ -1485,7 +1502,7 @@ export const NewConnectionModal: React.FC = () => {
                           {bastionMode === 'profile' && otherSftpProfiles.length > 0 ? (
                             <div>
                               <label className="block text-[11px] font-medium text-fg-muted mb-1">
-                                Sélectionner la passerelle SSH
+                                {t('bastion.selectLabel')}
                               </label>
                               <select
                                 value={bastionProfileId || otherSftpProfiles[0]?.id || ''}
@@ -1497,7 +1514,7 @@ export const NewConnectionModal: React.FC = () => {
                               >
                                 {bastionProfileUnavailable && (
                                   <option value={bastionProfileId} disabled>
-                                    Bastion indisponible : choisissez-en un autre
+                                    {t('bastion.unavailableOption')}
                                   </option>
                                 )}
                                 {otherSftpProfiles.map((p) => (
@@ -1512,7 +1529,7 @@ export const NewConnectionModal: React.FC = () => {
                               <div className="grid grid-cols-4 gap-2">
                                 <div className="col-span-3">
                                   <label className="block text-[11px] font-medium text-fg-muted mb-1">
-                                    Hôte du Bastion
+                                    {t('bastion.hostLabel')}
                                   </label>
                                   <input
                                     type="text"
@@ -1521,7 +1538,7 @@ export const NewConnectionModal: React.FC = () => {
                                       setBastionHost(e.target.value);
                                       setTestResult(null);
                                     }}
-                                    placeholder="jump.mondomaine.com"
+                                    placeholder={t('bastion.hostPlaceholder')}
                                     className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                   />
                                 </div>
@@ -1551,7 +1568,7 @@ export const NewConnectionModal: React.FC = () => {
 
                               <div>
                                 <label className="block text-[11px] font-medium text-fg-muted mb-1">
-                                  Utilisateur Bastion
+                                  {t('bastion.usernameLabel')}
                                 </label>
                                 <input
                                   type="text"
@@ -1572,21 +1589,21 @@ export const NewConnectionModal: React.FC = () => {
                                     onClick={() => setBastionAuthType('key')}
                                     className={`py-1 rounded text-[11px] font-medium ${bastionAuthType === 'key' ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30' : 'text-fg-muted hover:text-fg'}`}
                                   >
-                                    Clé SSH
+                                    {t('bastion.authKey')}
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setBastionAuthType('password')}
                                     className={`py-1 rounded text-[11px] font-medium ${bastionAuthType === 'password' ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30' : 'text-fg-muted hover:text-fg'}`}
                                   >
-                                    Mot de passe
+                                    {t('sftp.authPassword')}
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setBastionAuthType('agent')}
                                     className={`py-1 rounded text-[11px] font-medium ${bastionAuthType === 'agent' ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30' : 'text-fg-muted hover:text-fg'}`}
                                   >
-                                    Agent SSH
+                                    {t('sftp.authAgent')}
                                   </button>
                                 </div>
 
@@ -1596,14 +1613,14 @@ export const NewConnectionModal: React.FC = () => {
                                       type="text"
                                       value={bastionAgentKeyPath}
                                       onChange={(e) => setBastionAgentKeyPath(e.target.value)}
-                                      placeholder="Clé à utiliser dans l'agent (.pub, optionnel)"
+                                      placeholder={t('bastion.agentKeyPlaceholder')}
                                       className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                     />
                                     <input
                                       type="text"
                                       value={bastionAgentSocket}
                                       onChange={(e) => setBastionAgentSocket(e.target.value)}
-                                      placeholder="Socket SSH agent (optionnel, ex: /tmp/ssh-xxx/agent.sock)"
+                                      placeholder={t('bastion.agentSocketPlaceholder')}
                                       className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                     />
                                   </div>
@@ -1622,14 +1639,14 @@ export const NewConnectionModal: React.FC = () => {
                                         onClick={handleBrowseBastionKey}
                                         className="px-2 py-1 rounded bg-fill-subtle hover:bg-fill-hover text-[11px] text-fg-secondary border border-border-subtle"
                                       >
-                                        Parcourir...
+                                        {t('form.browse')}
                                       </button>
                                     </div>
                                     {!isShared && <input
                                       type="password"
                                       value={bastionPassphrase}
                                       onChange={(e) => setBastionPassphrase(e.target.value)}
-                                      placeholder={canReuseBastionSecret ? STORED_SECRET_PLACEHOLDER : 'Passphrase Bastion (si chiffrée)'}
+                                      placeholder={canReuseBastionSecret ? STORED_SECRET_PLACEHOLDER : t('bastion.passphrasePlaceholder')}
                                       className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                     />}
                                   </div>
@@ -1639,7 +1656,7 @@ export const NewConnectionModal: React.FC = () => {
                                       type={showBastionPassword ? 'text' : 'password'}
                                       value={bastionPassword}
                                       onChange={(e) => setBastionPassword(e.target.value)}
-                                      placeholder={canReuseBastionSecret ? STORED_SECRET_PLACEHOLDER : 'Mot de passe Bastion'}
+                                      placeholder={canReuseBastionSecret ? STORED_SECRET_PLACEHOLDER : t('bastion.passwordLabel')}
                                       className="w-full bg-surface-muted border border-border-light rounded-md pl-2.5 pr-8 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                                     />
                                     <button
@@ -1672,7 +1689,7 @@ export const NewConnectionModal: React.FC = () => {
                         />
                         <span className="font-semibold text-fg flex items-center gap-1.5">
                           <Globe className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                          Passer par un Proxy réseau (SOCKS5 / HTTP)
+                          {t('proxy.enable')}
                         </span>
                       </label>
 
@@ -1707,7 +1724,7 @@ export const NewConnectionModal: React.FC = () => {
                             <div className="flex items-start gap-1.5 p-2 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-800 dark:text-amber-300">
                               <ShieldAlert className="w-3.5 h-3.5 flex-shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                               <span>
-                                Les proxys HTTP CONNECT transmettent les identifiants d'authentification en clair (Base64 non chiffré) sur le réseau local. Utilisez un réseau de confiance ou SOCKS5.
+                                {t('proxy.httpWarning')}
                               </span>
                             </div>
                           )}
@@ -1715,7 +1732,7 @@ export const NewConnectionModal: React.FC = () => {
                           <div className="grid grid-cols-4 gap-2">
                             <div className="col-span-3">
                               <label className="block text-[11px] font-medium text-fg-muted mb-1">
-                                Hôte du Proxy
+                                {t('proxy.hostLabel')}
                               </label>
                               <input
                                 type="text"
@@ -1724,7 +1741,7 @@ export const NewConnectionModal: React.FC = () => {
                                   setProxyHost(e.target.value);
                                   setTestResult(null);
                                 }}
-                                placeholder="127.0.0.1 ou proxy.entreprise.lan"
+                                placeholder={t('proxy.hostPlaceholder')}
                                 className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
                               />
                             </div>
@@ -1755,7 +1772,7 @@ export const NewConnectionModal: React.FC = () => {
                           <div className="grid grid-cols-2 gap-2">
                             <div>
                               <label className="block text-[11px] font-medium text-fg-muted mb-1">
-                                Utilisateur (optionnel)
+                                {t('proxy.usernameLabel')}
                               </label>
                               <input
                                 type="text"
@@ -1770,7 +1787,7 @@ export const NewConnectionModal: React.FC = () => {
                             </div>
                             {!isShared && <div>
                               <label className="block text-[11px] font-medium text-fg-muted mb-1">
-                                Mot de passe (optionnel)
+                                {t('proxy.passwordOptionalLabel')}
                               </label>
                               <div className="relative flex items-center">
                                 <input
@@ -1807,12 +1824,12 @@ export const NewConnectionModal: React.FC = () => {
                   <div className="space-y-2 p-3 bg-surface-muted/40 rounded-lg border border-border-subtle text-xs">
                     <div className="text-[11px] font-medium text-fg-secondary flex items-center gap-1.5">
                       <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                      Secrets réseau (trousseau local)
+                      {t('network.sharedSecretsTitle')}
                     </div>
                     {bastionEnabled && effectiveBastionMode === 'custom' && bastionAuthType !== 'agent' && (
                       <input
                         type="password"
-                        aria-label={bastionAuthType === 'key' ? 'Passphrase Bastion' : 'Mot de passe Bastion'}
+                        aria-label={bastionAuthType === 'key' ? t('bastion.passphraseLabel') : t('bastion.passwordLabel')}
                         value={bastionAuthType === 'key' ? bastionPassphrase : bastionPassword}
                         onChange={(e) =>
                           bastionAuthType === 'key' ? setBastionPassphrase(e.target.value) : setBastionPassword(e.target.value)
@@ -1820,7 +1837,9 @@ export const NewConnectionModal: React.FC = () => {
                         placeholder={
                           canReuseBastionSecret
                             ? STORED_SECRET_PLACEHOLDER
-                            : bastionAuthType === 'key' ? 'Passphrase Bastion (si chiffrée)' : 'Mot de passe Bastion'
+                            : bastionAuthType === 'key'
+                              ? t('bastion.passphrasePlaceholder')
+                              : t('bastion.passwordLabel')
                         }
                         className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
                       />
@@ -1828,13 +1847,13 @@ export const NewConnectionModal: React.FC = () => {
                     {proxyEnabled && proxyUsername.trim() !== '' && (
                       <input
                         type="password"
-                        aria-label="Mot de passe du proxy"
+                        aria-label={t('proxy.passwordLabel')}
                         value={proxyPassword}
                         onChange={(e) => {
                           setProxyPassword(e.target.value);
                           setTestResult(null);
                         }}
-                        placeholder={canReuseProxySecret ? STORED_SECRET_PLACEHOLDER : 'Mot de passe du proxy'}
+                        placeholder={canReuseProxySecret ? STORED_SECRET_PLACEHOLDER : t('proxy.passwordLabel')}
                         className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
                       />
                     )}
@@ -1862,7 +1881,7 @@ export const NewConnectionModal: React.FC = () => {
                   )}
                   <div className="flex-1 min-w-0">
                     <div className="font-semibold mb-0.5">
-                      {testResult.type === 'success' ? 'Connexion réussie' : 'Échec de connexion'}
+                      {testResult.type === 'success' ? t('result.success') : t('result.failure')}
                     </div>
                     <p className="text-[11px] leading-relaxed opacity-90 break-words">
                       {testResult.message}
@@ -1878,7 +1897,7 @@ export const NewConnectionModal: React.FC = () => {
                     className="flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-fill-subtle hover:bg-fill-hover text-fg-secondary transition-colors flex-shrink-0 font-medium"
                   >
                     <Terminal className="w-3 h-3 text-sky-500 dark:text-sky-400" />
-                    <span>{showLogs ? 'Masquer logs' : 'Voir logs'}</span>
+                    <span>{showLogs ? t('result.hideLogs') : t('result.showLogs')}</span>
                     {showLogs ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                   </button>
                 )}
@@ -1890,16 +1909,16 @@ export const NewConnectionModal: React.FC = () => {
                   <div className="flex items-center justify-between pb-1.5 border-b border-border-subtle text-[11px] text-fg-muted font-mono">
                     <span className="flex items-center gap-1.5 text-fg-secondary font-semibold">
                       <Terminal className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                      Journal de négociation SSH / SFTP
+                      {t('result.logTitle')}
                     </span>
                     <button
                       type="button"
                       onClick={handleCopyLogs}
                       className="flex items-center gap-1 text-[10px] text-fg-muted hover:text-fg px-2 py-0.5 rounded bg-fill-subtle hover:bg-fill-hover transition-colors"
-                      title="Copier les logs complets dans le presse-papiers"
+                      title={t('result.copyLogsTitle')}
                     >
                       {copiedLogs ? <Check className="w-3 h-3 text-emerald-500 dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedLogs ? 'Copié !' : 'Copier logs'}</span>
+                      <span>{copiedLogs ? t('result.copied') : t('result.copyLogs')}</span>
                     </button>
                   </div>
 
@@ -1929,12 +1948,12 @@ export const NewConnectionModal: React.FC = () => {
               {isTesting ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-500 dark:text-sky-400" />
-                  <span>Test en cours...</span>
+                  <span>{t('actions.testing')}</span>
                 </>
               ) : (
                 <>
                   <Activity className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                  <span>Tester la connexion</span>
+                  <span>{t('actions.test')}</span>
                 </>
               )}
             </button>
@@ -1945,14 +1964,14 @@ export const NewConnectionModal: React.FC = () => {
                 onClick={handleClose}
                 className="px-3 py-1.5 rounded-md text-xs font-medium text-fg-muted hover:text-fg hover:bg-fill-subtle transition-colors"
               >
-                Annuler
+                {t('actions.cancel', { ns: 'common' })}
               </button>
               <button
                 type="submit"
                 className="px-4 py-1.5 rounded-md text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white shadow-md transition-all flex items-center gap-1.5"
               >
                 <Check className="w-3.5 h-3.5" />
-                <span>{editingProfile ? 'Mettre à jour' : 'Enregistrer & Connecter'}</span>
+                <span>{editingProfile ? t('actions.update') : t('actions.saveAndConnect')}</span>
               </button>
             </div>
           </div>

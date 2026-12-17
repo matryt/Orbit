@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { storageApi } from '../../services/storageApi';
 import {
@@ -13,13 +14,14 @@ import {
 } from 'lucide-react';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import type { ConnectionProfile } from '../../types';
-import { parseAndValidateProfilesJson } from '../../lib/profileImport';
+import { parseAndValidateProfilesJson, type ImportMessage } from '../../lib/profileImport';
 import { errorMessage } from '../../i18n/errors';
 
 type ImportTab = 'ssh' | 'json';
 
 export const ImportProfilesModal: React.FC = () => {
   const { isImportModalOpen, setImportModalOpen, importProfiles, profiles: existingProfiles } = useOrbitStore();
+  const { t } = useTranslation('modals');
 
   const [activeTab, setActiveTab] = useState<ImportTab>('ssh');
   const [sshConfigPath, setSshConfigPath] = useState<string>('~/.ssh/config');
@@ -32,7 +34,7 @@ export const ImportProfilesModal: React.FC = () => {
   // JSON Tab states
   const [jsonInput, setJsonInput] = useState<string>('');
   const [jsonError, setJsonError] = useState<string | null>(null);
-  const [jsonWarnings, setJsonWarnings] = useState<string[]>([]);
+  const [jsonWarnings, setJsonWarnings] = useState<ImportMessage[]>([]);
   const [parsedJsonProfiles, setParsedJsonProfiles] = useState<ConnectionProfile[]>([]);
 
   const [isImporting, setIsImporting] = useState<boolean>(false);
@@ -67,6 +69,13 @@ export const ImportProfilesModal: React.FC = () => {
 
   if (!isImportModalOpen) return null;
 
+  // A warning embedding a validation error renders it through its `{{cause}}` placeholder.
+  const translateMessage = (message: ImportMessage): string =>
+    t(message.key, {
+      ...message.params,
+      ...(message.cause ? { cause: translateMessage(message.cause) } : {}),
+    });
+
   const loadSshConfig = async (path: string) => {
     const currentSeq = ++sshLoadSeqRef.current;
     setIsLoadingSsh(true);
@@ -80,13 +89,13 @@ export const ImportProfilesModal: React.FC = () => {
       // Select all detected profiles by default
       setSelectedProfileIds(new Set(res.profiles.map((p) => p.id)));
       if (res.profiles.length === 0 && res.warnings.length === 0) {
-        setSshError('Aucun profil hôte valide trouvé dans ce fichier de configuration.');
+        setSshError(t('import.ssh.noProfiles'));
       }
     } catch (err: any) {
       if (sshLoadSeqRef.current !== currentSeq) return;
       setDetectedSshProfiles([]);
       setSelectedProfileIds(new Set());
-      setSshError(errorMessage(err, 'Erreur lors de la lecture du fichier .ssh/config'));
+      setSshError(errorMessage(err, t('import.ssh.readFailed')));
     } finally {
       if (sshLoadSeqRef.current === currentSeq) {
         setIsLoadingSsh(false);
@@ -99,14 +108,14 @@ export const ImportProfilesModal: React.FC = () => {
       const selected = await openFileDialog({
         multiple: false,
         directory: false,
-        title: 'Sélectionner un fichier de configuration SSH',
+        title: t('import.ssh.dialogTitle'),
       });
       if (selected && typeof selected === 'string') {
         setSshConfigPath(selected);
         loadSshConfig(selected);
       }
     } catch (err) {
-      console.error('Erreur sélection fichier:', err);
+      console.error('SSH config file selection failed:', err);
     }
   };
 
@@ -115,7 +124,7 @@ export const ImportProfilesModal: React.FC = () => {
       const selected = await openFileDialog({
         multiple: false,
         directory: false,
-        title: 'Sélectionner un fichier de profils JSON Orbit',
+        title: t('import.json.dialogTitle'),
         filters: [{ name: 'JSON', extensions: ['json'] }],
       });
       if (selected && typeof selected === 'string') {
@@ -125,16 +134,16 @@ export const ImportProfilesModal: React.FC = () => {
             handleJsonChange(content);
           } else {
             handleJsonChange('');
-            setJsonError('Le fichier sélectionné est vide.');
+            setJsonError(t('import.json.emptyFile'));
           }
         } catch (readErr: any) {
           setJsonInput('');
           setParsedJsonProfiles([]);
-          setJsonError(`Erreur lors de la lecture du fichier : ${errorMessage(readErr, 'Fichier illisible')}`);
+          setJsonError(t('import.json.readFailed', { error: errorMessage(readErr, t('import.json.unreadableFile')) }));
         }
       }
     } catch (err) {
-      console.error('Erreur sélection JSON:', err);
+      console.error('JSON file selection failed:', err);
     }
   };
 
@@ -146,11 +155,15 @@ export const ImportProfilesModal: React.FC = () => {
       setParsedJsonProfiles([]);
       return;
     }
-    const { profiles, warnings } = parseAndValidateProfilesJson(content, existingProfiles);
+    const { profiles, warnings } = parseAndValidateProfilesJson(
+      content,
+      existingProfiles,
+      t('import.defaultProfileName')
+    );
     setParsedJsonProfiles(profiles);
     setJsonWarnings(warnings);
     if (profiles.length === 0 && warnings.length > 0) {
-      setJsonError(warnings[0]);
+      setJsonError(translateMessage(warnings[0]));
     }
   };
 
@@ -231,13 +244,13 @@ export const ImportProfilesModal: React.FC = () => {
       });
 
       const count = await importProfiles(profilesToImport);
-      setImportSuccessMessage(`${count} profil(s) importé(s) avec succès !`);
+      setImportSuccessMessage(t('import.success', { count }));
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
       closeTimerRef.current = setTimeout(() => {
         handleClose();
       }, 1200);
     } catch (err: any) {
-      alert(`Erreur d'importation : ${errorMessage(err, 'Erreur inconnue')}`);
+      alert(t('import.failed', { error: errorMessage(err, t('import.unknownError')) }));
     } finally {
       setIsImporting(false);
     }
@@ -250,7 +263,7 @@ export const ImportProfilesModal: React.FC = () => {
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <div className="flex items-center gap-2">
             <Upload className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
-            <h2 className="text-sm font-semibold text-fg">Importer des Profils</h2>
+            <h2 className="text-sm font-semibold text-fg">{t('import.title')}</h2>
           </div>
           <button
             onClick={handleClose}
@@ -282,7 +295,7 @@ export const ImportProfilesModal: React.FC = () => {
               }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Fichier JSON Orbit</span>
+            <span>{t('import.tabs.json')}</span>
           </button>
         </div>
 
@@ -291,7 +304,7 @@ export const ImportProfilesModal: React.FC = () => {
           {activeTab === 'ssh' && (
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-fg-secondary">Chemin du fichier de configuration SSH</label>
+                <label className="text-xs font-medium text-fg-secondary">{t('import.ssh.pathLabel')}</label>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
@@ -304,10 +317,10 @@ export const ImportProfilesModal: React.FC = () => {
                     type="button"
                     onClick={handleBrowseSshFile}
                     className="px-3 py-1.5 rounded-md text-xs font-medium bg-fill-subtle hover:bg-fill-hover text-fg-secondary border border-border-subtle flex items-center gap-1.5"
-                    title="Parcourir le système de fichiers"
+                    title={t('import.ssh.browseTitle')}
                   >
                     <FolderOpen className="w-3.5 h-3.5 text-fg-muted" />
-                    <span>Parcourir</span>
+                    <span>{t('actions.browse')}</span>
                   </button>
                   <button
                     type="button"
@@ -315,7 +328,7 @@ export const ImportProfilesModal: React.FC = () => {
                     disabled={isLoadingSsh}
                     className="px-3 py-1.5 rounded-md text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition-all disabled:opacity-50"
                   >
-                    {isLoadingSsh ? 'Lecture...' : 'Charger'}
+                    {isLoadingSsh ? t('import.ssh.loading') : t('import.ssh.load')}
                   </button>
                 </div>
               </div>
@@ -331,7 +344,7 @@ export const ImportProfilesModal: React.FC = () => {
                 <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-800 dark:text-amber-300 space-y-1">
                   <div className="flex items-center gap-1.5 font-medium">
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-                    <span>Avertissements de lecture :</span>
+                    <span>{t('import.ssh.warningsTitle')}</span>
                   </div>
                   <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-700 dark:text-amber-200/80">
                     {sshWarnings.map((w, idx) => (
@@ -345,7 +358,10 @@ export const ImportProfilesModal: React.FC = () => {
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs text-fg-muted px-1">
                     <span className="font-medium text-fg-secondary">
-                      {detectedSshProfiles.length} profil(s) détecté(s) ({selectedProfileIds.size} sélectionné(s))
+                      {t('import.ssh.summary', {
+                        detected: t('import.ssh.detected', { count: detectedSshProfiles.length }),
+                        selected: t('import.ssh.selected', { count: selectedProfileIds.size }),
+                      })}
                     </span>
                     <button
                       type="button"
@@ -353,8 +369,8 @@ export const ImportProfilesModal: React.FC = () => {
                       className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-500 dark:hover:text-indigo-300 transition-colors"
                     >
                       {selectedProfileIds.size === detectedSshProfiles.length
-                        ? 'Tout désélectionner'
-                        : 'Tout sélectionner'}
+                        ? t('import.ssh.deselectAll')
+                        : t('import.ssh.selectAll')}
                     </button>
                   </div>
 
@@ -383,12 +399,12 @@ export const ImportProfilesModal: React.FC = () => {
                                 <span className="text-xs font-semibold text-fg truncate">{p.name}</span>
                                 {p.authType === 'agent' && (
                                   <span className="text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 dark:border-emerald-500/20 px-1.5 py-0.2 rounded font-mono">
-                                    Agent SSH
+                                    {t('import.ssh.agentBadge')}
                                   </span>
                                 )}
                                 {p.bastion?.enabled && (
                                   <span className="flex items-center gap-1 text-[10px] bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/25 dark:border-sky-500/20 px-1.5 py-0.2 rounded font-mono">
-                                    <Route className="w-2.5 h-2.5" /> Bastion
+                                    <Route className="w-2.5 h-2.5" /> {t('import.ssh.bastionBadge')}
                                   </span>
                                 )}
                               </div>
@@ -399,12 +415,12 @@ export const ImportProfilesModal: React.FC = () => {
                                 </span>
                                 {p.keyPath && (
                                   <span className="text-fg-subtle truncate" title={p.keyPath}>
-                                    • clé: {p.keyPath.split('/').pop()}
+                                    {t('import.ssh.key', { name: p.keyPath.split('/').pop() })}
                                   </span>
                                 )}
                                 {p.bastion?.enabled && (
                                   <span className="text-sky-600 dark:text-sky-400/80 truncate">
-                                    • via {p.bastion.profileId ? p.bastion.profileId : p.bastion.host}
+                                    {t('import.ssh.via', { target: p.bastion.profileId ? p.bastion.profileId : p.bastion.host })}
                                   </span>
                                 )}
                               </div>
@@ -423,20 +439,20 @@ export const ImportProfilesModal: React.FC = () => {
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-fg-secondary">Contenu JSON des profils</label>
+                  <label className="text-xs font-medium text-fg-secondary">{t('import.json.contentLabel')}</label>
                   <button
                     type="button"
                     onClick={handleBrowseJsonFile}
                     className="text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-500 dark:hover:text-indigo-300 flex items-center gap-1"
                   >
                     <FolderOpen className="w-3 h-3" />
-                    <span>Ouvrir un fichier .json</span>
+                    <span>{t('import.json.openFile')}</span>
                   </button>
                 </div>
                 <textarea
                   value={jsonInput}
                   onChange={(e) => handleJsonChange(e.target.value)}
-                  placeholder="Collez ici le JSON de vos profils Orbit ou ouvrez un fichier..."
+                  placeholder={t('import.json.placeholder')}
                   rows={8}
                   className="w-full bg-surface-muted border border-border-light rounded-md p-3 text-xs font-mono text-fg-secondary placeholder-fg-subtle focus:outline-none focus:border-indigo-500 leading-relaxed"
                 />
@@ -453,11 +469,11 @@ export const ImportProfilesModal: React.FC = () => {
                 <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-800 dark:text-amber-300 space-y-1">
                   <div className="flex items-center gap-1.5 font-medium">
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-                    <span>Avertissements de validation :</span>
+                    <span>{t('import.json.warningsTitle')}</span>
                   </div>
                   <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-700 dark:text-amber-200/80">
                     {jsonWarnings.map((w, idx) => (
-                      <li key={idx}>{w}</li>
+                      <li key={idx}>{translateMessage(w)}</li>
                     ))}
                   </ul>
                 </div>
@@ -467,7 +483,7 @@ export const ImportProfilesModal: React.FC = () => {
                 <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-medium">
                     <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    {parsedJsonProfiles.length} profil(s) valide(s) prêt(s) à être importé(s)
+                    {t('import.json.ready', { count: parsedJsonProfiles.length })}
                   </span>
                 </div>
               )}
@@ -485,8 +501,8 @@ export const ImportProfilesModal: React.FC = () => {
             ) : (
               <span className="text-fg-subtle text-[11px]">
                 {activeTab === 'ssh'
-                  ? 'Importation automatique des hôtes, clés et sauts de bastion'
-                  : 'Importation sécurisée avec assainissement des identifiants'}
+                  ? t('import.ssh.footerHint')
+                  : t('import.json.footerHint')}
               </span>
             )}
           </div>
@@ -496,7 +512,7 @@ export const ImportProfilesModal: React.FC = () => {
               onClick={handleClose}
               className="px-3 py-1.5 rounded-md text-xs font-medium text-fg-secondary hover:text-fg hover:bg-fill-subtle transition-colors"
             >
-              Fermer
+              {t('actions.close')}
             </button>
             <button
               type="button"
@@ -511,10 +527,10 @@ export const ImportProfilesModal: React.FC = () => {
               <Upload className="w-3.5 h-3.5" />
               <span>
                 {isImporting
-                  ? 'Importation...'
+                  ? t('import.importing')
                   : activeTab === 'ssh'
-                    ? `Importer (${selectedProfileIds.size})`
-                    : `Importer (${parsedJsonProfiles.length})`}
+                    ? t('import.submit', { selected: selectedProfileIds.size })
+                    : t('import.submit', { selected: parsedJsonProfiles.length })}
               </span>
             </button>
           </div>
