@@ -3981,6 +3981,7 @@ dependencies = [
  "tokio",
  "urlencoding",
  "window-vibrancy 0.5.3",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
