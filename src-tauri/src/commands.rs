@@ -13,6 +13,7 @@ use crate::models::{
     ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, S3ConnectConfig,
     SftpConnectConfig, TransferProgress,
 };
+use crate::network_settings::{self, NetworkSettings, NetworkSettingsState, ProxyUsage};
 use crate::provider::StorageProvider;
 use crate::s3::client::S3Provider;
 use crate::session::{Reconnector, SessionManager};
@@ -174,6 +175,21 @@ async fn resolve_sftp_credentials(
         }
     }
 
+    // No proxy of its own: use the global one when the user routes connections through it.
+    if !config.proxy.as_ref().is_some_and(|p| p.enabled) {
+        let first_hop = config
+            .bastion
+            .as_ref()
+            .filter(|b| b.enabled)
+            .and_then(|b| b.host.clone())
+            .unwrap_or_else(|| config.host.clone());
+        if let Some(proxy) =
+            network_settings::proxy_for(app, ProxyUsage::Connection, &first_hop).await
+        {
+            config.proxy = Some(proxy);
+        }
+    }
+
     Ok(())
 }
 
@@ -299,6 +315,20 @@ pub async fn connect_sftp(
     }
 }
 
+/// Global proxy for an S3 connection, when the user routes connections through it.
+async fn s3_proxy(
+    app: &tauri::AppHandle,
+    config: &S3ConnectConfig,
+) -> Option<crate::models::ProxyConfig> {
+    let endpoint = crate::s3::client::normalize_endpoint(config.endpoint.as_deref());
+    let host = endpoint
+        .as_deref()
+        .and_then(|e| reqwest::Url::parse(e).ok())
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| "s3.amazonaws.com".to_string());
+    network_settings::proxy_for(app, ProxyUsage::Connection, &host).await
+}
+
 #[tauri::command]
 pub async fn test_s3_connection(
     app: tauri::AppHandle,
@@ -314,6 +344,7 @@ pub async fn test_s3_connection(
         }
     }
 
+    config.proxy = s3_proxy(&app, &config).await;
     match S3Provider::test_connection(config).await {
         Ok((_provider, logs)) => Ok(ConnectionTestResult {
             success: true,
@@ -350,6 +381,7 @@ pub async fn connect_s3(
             }
         }
 
+        config.proxy = s3_proxy(&app, &config).await;
         let provider = S3Provider::new(config).await?;
         provider.validate_access().await?;
         Ok::<S3Provider, AppError>(provider)
@@ -1042,8 +1074,44 @@ pub async fn local_rename(old_path: String, new_path: String) -> Result<(), AppE
 }
 
 #[tauri::command]
-pub async fn check_app_update() -> Result<crate::updater::UpdateCheckResult, AppError> {
-    crate::updater::check_for_updates().await
+pub async fn check_app_update(
+    app: tauri::AppHandle,
+) -> Result<crate::updater::UpdateCheckResult, AppError> {
+    let proxy = network_settings::proxy_for(&app, ProxyUsage::Updates, "").await;
+    crate::updater::check_for_updates(proxy).await
+}
+
+/// Downloads and installs the available update (through the global proxy when configured).
+#[tauri::command]
+pub async fn install_app_update(
+    app: tauri::AppHandle,
+    on_event: Channel<crate::updater::InstallProgress>,
+) -> Result<Option<String>, AppError> {
+    #[cfg(desktop)]
+    {
+        let proxy = network_settings::proxy_for(&app, ProxyUsage::Updates, "").await;
+        crate::updater::download_and_install(&app, proxy, on_event).await
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, on_event);
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub async fn network_get_settings(app: tauri::AppHandle) -> Result<NetworkSettingsState, AppError> {
+    Ok(network_settings::state(&app).await)
+}
+
+/// `password`: absent keeps the stored proxy password, `""` deletes it.
+#[tauri::command]
+pub async fn network_set_settings(
+    app: tauri::AppHandle,
+    settings: NetworkSettings,
+    password: Option<String>,
+) -> Result<NetworkSettingsState, AppError> {
+    network_settings::save(&app, settings, password).await
 }
 
 #[tauri::command]

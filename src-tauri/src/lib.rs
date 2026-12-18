@@ -9,6 +9,7 @@ pub mod keyring_service;
 pub mod local_edit;
 pub mod local_fs;
 pub mod models;
+pub mod network_settings;
 pub mod provider;
 pub mod s3;
 pub mod session;
@@ -120,6 +121,9 @@ pub fn run() {
             commands::local_copy,
             commands::local_dir_size,
             commands::check_app_update,
+            commands::install_app_update,
+            commands::network_get_settings,
+            commands::network_set_settings,
             commands::open_in_external_terminal,
             commands::storage_set_permissions,
             commands::local_set_permissions,

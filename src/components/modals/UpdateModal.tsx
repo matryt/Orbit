@@ -3,7 +3,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { APP_VERSION } from '../../version';
-import { isTauri } from '../../services/storageApi';
+import { isTauri, storageApi } from '../../services/storageApi';
 import { SnoozeDuration, isUpdateSnoozed, normalizeVersion } from '../../lib/updateSnooze';
 import {
   Rocket,
@@ -30,11 +30,6 @@ type InstallPhase =
   /** `version` is the release actually installed, which a later check may have superseded. */
   | { kind: 'ready'; version: string }
   | { kind: 'error'; message: string };
-
-// The check only fetches latest.json; the download timeout bounds the whole transfer,
-// so it must leave room for slow connections.
-const CHECK_TIMEOUT_MS = 15_000;
-const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
 const SNOOZE_DURATIONS: SnoozeDuration[] = ['1h', '24h', '7d', 'version'];
 
@@ -132,20 +127,10 @@ export const UpdateModal: React.FC = () => {
     setSnoozeMenuOpen(false);
     setPhase({ kind: 'downloading', downloaded: 0, total: null });
     try {
-      const { check } = await import('@tauri-apps/plugin-updater');
-      const update = await check({ timeout: CHECK_TIMEOUT_MS });
-      if (!update) {
-        // GitHub lists a newer release but its signed updater manifest is missing.
-        setPhase({
-          kind: 'error',
-          message: t('errors.noIntegratedUpdate'),
-        });
-        return;
-      }
-
+      // The backend runs the updater plugin, so the download follows the network settings (proxy).
       let downloaded = 0;
       let total: number | null = null;
-      await update.downloadAndInstall((event) => {
+      const installedVersion = await storageApi.installAppUpdate((event) => {
         switch (event.event) {
           case 'Started':
             total = event.data.contentLength ?? null;
@@ -159,8 +144,16 @@ export const UpdateModal: React.FC = () => {
             setPhase({ kind: 'installing' });
             break;
         }
-      }, { timeout: DOWNLOAD_TIMEOUT_MS });
-      setPhase({ kind: 'ready', version: normalizeVersion(update.version) });
+      });
+      if (!installedVersion) {
+        // GitHub lists a newer release but its signed updater manifest is missing.
+        setPhase({
+          kind: 'error',
+          message: t('errors.noIntegratedUpdate'),
+        });
+        return;
+      }
+      setPhase({ kind: 'ready', version: normalizeVersion(installedVersion) });
     } catch (err: unknown) {
       console.warn('In-app update failed:', err);
       const message = errorMessage(err);

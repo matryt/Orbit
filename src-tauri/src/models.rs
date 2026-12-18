@@ -236,6 +236,10 @@ pub struct S3ConnectConfig {
     pub secret_key: Option<String>,
     #[serde(rename = "forcePathStyle", default)]
     pub force_path_style: Option<bool>,
+    /// HTTP proxy for the S3 requests. Filled in by the backend from the global network
+    /// settings, never taken from the frontend.
+    #[serde(skip)]
+    pub proxy: Option<ProxyConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

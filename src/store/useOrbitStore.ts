@@ -128,6 +128,8 @@ interface OrbitState {
   moveProfilesToFolder: (ids: string[], folder: string | undefined) => Promise<void>;
   isSharedSourcesModalOpen: boolean;
   setSharedSourcesModalOpen: (open: boolean) => void;
+  isNetworkSettingsModalOpen: boolean;
+  setNetworkSettingsModalOpen: (open: boolean) => void;
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
   disconnectProfile: (id: string) => Promise<void>;
 
@@ -1819,6 +1821,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   isSharedSourcesModalOpen: false,
   setSharedSourcesModalOpen: (open) => set({ isSharedSourcesModalOpen: open }),
+  isNetworkSettingsModalOpen: false,
+  setNetworkSettingsModalOpen: (open) => set({ isNetworkSettingsModalOpen: open }),
   resetProfileOverride: async (id: string) => {
     await storageApi.resetProfileOverride(id);
     await get().refreshProfiles();

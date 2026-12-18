@@ -3,7 +3,7 @@ import i18n from '../i18n';
 import { errorMessage } from '../i18n/errors';
 import { rawErrorMessage } from '../lib/backendError';
 import { localLogLine } from '../lib/connectionLog';
-import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HistoryEntry, HistorySettings, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
+import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HistoryEntry, HistorySettings, HostKeyDecision, NetworkSettings, NetworkSettingsState, UpdateInstallEvent, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
 
@@ -67,6 +67,12 @@ function withTranslatedMessage(
 const mockHistory: { settings: HistorySettings; entries: HistoryEntry[] } = {
   settings: { enabled: null, maxEntries: 100 },
   entries: [],
+};
+
+/** Browser mock of the network settings. */
+const mockNetwork: { settings: NetworkSettings; hasPassword: boolean } = {
+  settings: { proxy: { enabled: false, proxyType: 'http' }, useForUpdates: true, useForConnections: false, bypass: [] },
+  hasPassword: false,
 };
 
 function failedTest(err: unknown): ConnectionTestResult {
@@ -687,6 +693,33 @@ export const storageApi = {
       profileId,
       remotePath: remotePath || null,
     });
+  },
+
+  /**
+   * Downloads and installs the available update in the backend (through the global proxy when
+   * configured). Resolves with the installed version, or null when the release has no signed
+   * updater manifest yet.
+   */
+  async installAppUpdate(onEvent: (event: UpdateInstallEvent) => void): Promise<string | null> {
+    const channel = new Channel<UpdateInstallEvent>();
+    channel.onmessage = onEvent;
+    return await invoke<string | null>('install_app_update', { onEvent: channel });
+  },
+
+  async networkGetSettings(): Promise<NetworkSettingsState> {
+    if (!isTauri()) return { settings: { ...mockNetwork.settings }, hasPassword: mockNetwork.hasPassword };
+    return await invoke<NetworkSettingsState>('network_get_settings');
+  },
+
+  /** `password`: undefined keeps the stored proxy password, '' deletes it. */
+  async networkSetSettings(settings: NetworkSettings, password?: string): Promise<NetworkSettingsState> {
+    if (!isTauri()) {
+      mockNetwork.settings = { ...settings, proxy: { ...settings.proxy, password: undefined } };
+      if (password !== undefined) mockNetwork.hasPassword = password !== '';
+      if (!settings.proxy.username) mockNetwork.hasPassword = false;
+      return { settings: { ...mockNetwork.settings }, hasPassword: mockNetwork.hasPassword };
+    }
+    return await invoke<NetworkSettingsState>('network_set_settings', { settings, password: password ?? null });
   },
 
   async historyGetSettings(): Promise<HistorySettings> {

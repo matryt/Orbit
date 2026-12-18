@@ -240,6 +240,28 @@ export interface TransferGroup {
 }
 
 /** Answer of the history consent prompt and the size of the history. */
+/** Application-wide network settings (global proxy). The password stays in the keychain. */
+export interface NetworkSettings {
+  proxy: ProxyConfig;
+  /** Update check and update download go through the proxy. */
+  useForUpdates: boolean;
+  /** Connections without a proxy of their own (SFTP, S3) go through the proxy. */
+  useForConnections: boolean;
+  /** Hosts reached directly: exact names, or `.example.com` / `*.example.com`. */
+  bypass: string[];
+}
+
+export interface NetworkSettingsState {
+  settings: NetworkSettings;
+  hasPassword: boolean;
+}
+
+/** Progress of an in-app update download. */
+export type UpdateInstallEvent =
+  | { event: 'Started'; data: { contentLength: number | null } }
+  | { event: 'Progress'; data: { chunkLength: number } }
+  | { event: 'Finished' };
+
 export interface HistorySettings {
   /** null until the user answers the consent prompt. */
   enabled: boolean | null;
