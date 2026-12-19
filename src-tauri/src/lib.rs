@@ -19,6 +19,8 @@ pub mod terminal;
 pub mod transfer;
 pub mod updater;
 pub mod walk;
+#[cfg(windows)]
+pub mod win_acl;
 
 use std::sync::Arc;
 

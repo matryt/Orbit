@@ -342,8 +342,9 @@ pub fn ppk_to_openssh(
 /// `ssh` lancé juste avant ne lit donc jamais une clé vide ou partielle, et un échec d'écriture
 /// laisse la copie précédente intacte.
 ///
-/// Sous Windows, le fichier hérite des ACL du profil utilisateur (`%LOCALAPPDATA%`), ce
-/// qu'OpenSSH accepte.
+/// Sous Windows, le fichier temporaire reçoit, avant d'être rempli, une ACL réservée à
+/// l'utilisateur courant : les ACL héritées du profil peuvent accorder l'accès à d'autres
+/// comptes (un administrateur sur un poste géré), et OpenSSH refuse alors la clé (#93).
 fn write_private_key_file(path: &Path, contents: &str) -> std::io::Result<()> {
     use std::io::Write;
 
@@ -363,6 +364,8 @@ fn write_private_key_file(path: &Path, contents: &str) -> std::io::Result<()> {
     }
 
     let result = options.open(&tmp).and_then(|mut file| {
+        #[cfg(windows)]
+        crate::win_acl::restrict_to_current_user(&tmp, false)?;
         file.write_all(contents.as_bytes())?;
         file.sync_all()?;
         drop(file);
@@ -376,6 +379,9 @@ fn write_private_key_file(path: &Path, contents: &str) -> std::io::Result<()> {
 
 /// Crée `dir` et vérifie qu'il est privé : un vrai dossier (pas un lien symbolique), appartenant
 /// à l'utilisateur courant, en mode `0700`. Toute vérification impossible est une erreur.
+///
+/// Sous Windows, son ACL est remplacée par une entrée unique, héritable, pour l'utilisateur
+/// courant.
 fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("Impossible de créer le dossier des clés converties : {e}"))?;
@@ -401,6 +407,9 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("Impossible de protéger le dossier des clés converties : {e}"))?;
     }
+    #[cfg(windows)]
+    crate::win_acl::restrict_to_current_user(dir, true)
+        .map_err(|e| format!("Impossible de protéger le dossier des clés converties : {e}"))?;
     Ok(())
 }
 
