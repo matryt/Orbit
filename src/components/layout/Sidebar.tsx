@@ -9,6 +9,7 @@ import {
   Upload,
   Server,
   Cloud,
+  Boxes,
   ShieldCheck,
   Loader2,
   Trash2,
@@ -344,7 +345,13 @@ export const Sidebar: React.FC = () => {
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            {profile.type === 's3' ? (
+            {profile.type === 'k8s' ? (
+              <Boxes
+                className={`w-4 h-4 flex-shrink-0 ${
+                  isActive ? 'text-violet-500 dark:text-violet-400' : 'text-fg-subtle group-hover:text-violet-500 dark:group-hover:text-violet-400/80'
+                }`}
+              />
+            ) : profile.type === 's3' ? (
               <Cloud
                 className={`w-4 h-4 flex-shrink-0 ${
                   isActive ? 'text-amber-500 dark:text-amber-400' : 'text-fg-subtle group-hover:text-amber-500 dark:group-hover:text-amber-400/80'
@@ -370,7 +377,9 @@ export const Sidebar: React.FC = () => {
               <div className={`text-[10px] truncate mt-0.5 font-mono ${isOrphan ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>
                 {isOrphan
                   ? t('profiles.orphanSubtitle')
-                  : profile.allBuckets ? t('profiles.allBuckets') : profile.bucket || profile.host || 'orbit-storage'}
+                  : profile.type === 'k8s'
+                    ? [profile.kubeContext || t('profiles.currentContext'), profile.namespace].filter(Boolean).join(' / ')
+                    : profile.allBuckets ? t('profiles.allBuckets') : profile.bucket || profile.host || 'orbit-storage'}
               </div>
             </div>
           </div>
@@ -379,7 +388,9 @@ export const Sidebar: React.FC = () => {
           <div className="flex items-center gap-1 flex-shrink-0 ml-1.5">
             <span
               className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-semibold uppercase tracking-wider ${
-                profile.type === 's3'
+                profile.type === 'k8s'
+                  ? 'bg-violet-500/10 text-violet-700 dark:text-violet-400/90 border border-violet-500/25 dark:border-violet-500/20'
+                  : profile.type === 's3'
                   ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400/90 border border-amber-500/25 dark:border-amber-500/20'
                   : 'bg-sky-500/10 text-sky-700 dark:text-sky-400/90 border border-sky-500/25 dark:border-sky-500/20'
               }`}

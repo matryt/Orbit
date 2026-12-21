@@ -346,6 +346,10 @@ fn expand_profile(p: &mut ConnectionProfile, env: &dyn Fn(&str) -> Option<String
     exp(&mut p.bucket);
     exp(&mut p.access_key);
     exp(&mut p.region);
+    exp(&mut p.kube_context);
+    exp(&mut p.namespace);
+    exp(&mut p.kubeconfig_path);
+    exp(&mut p.kubectl_path);
     if let Some(b) = p.bastion.as_mut() {
         exp(&mut b.host);
         exp(&mut b.username);
@@ -527,6 +531,10 @@ fn orphan_profile(id: &str, ov: &ProfileOverride) -> ConnectionProfile {
         use_sudo: false,
         bastion: None,
         proxy: None,
+        kube_context: None,
+        namespace: None,
+        kubeconfig_path: None,
+        kubectl_path: None,
         folder: None,
         shared_source: ov.source.clone(),
         overridden_fields: Vec::new(),
@@ -567,6 +575,10 @@ mod tests {
             use_sudo: false,
             bastion: None,
             proxy: None,
+            kube_context: None,
+            namespace: None,
+            kubeconfig_path: None,
+            kubectl_path: None,
             folder: None,
             shared_source: None,
             overridden_fields: Vec::new(),

@@ -9,6 +9,11 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### 🚀 Nouveautés
 
+* **Connexions Kubernetes (via `kubectl`)** :
+  - Nouveau type de connexion « Kubernetes » qui s'appuie sur le `kubectl` et le kubeconfig de l'utilisateur (contexte, namespace, fichier kubeconfig et chemin de `kubectl` facultatifs) : les plugins d'authentification (EKS, GKE, OIDC...) fonctionnent comme dans un terminal.
+  - Le cluster se parcourt comme des dossiers : namespaces, pods, conteneurs, puis le système de fichiers de chaque conteneur. Aperçu, envoi, téléchargement, édition locale, création, renommage, copie, suppression et permissions fonctionnent dans les conteneurs (shell `sh` requis : GNU coreutils et BusyBox sont pris en charge, pas les images « distroless »).
+  - Menu clic droit sur un pod ou un conteneur : terminal (`kubectl exec`), suivi des logs (`kubectl logs -f`) et port-forward (`kubectl port-forward`, lié à `127.0.0.1`), ouverts dans le terminal externe.
+
 * **Proxy global (réglages « Réseau »)** :
   - Nouvelle fenêtre « Réseau » (icône globe en bas de la barre latérale) pour définir un proxy HTTP ou SOCKS5 applicable à toute l'application ; le mot de passe est conservé dans le trousseau du système (`network.json` ne contient aucun secret).
   - La vérification des mises à jour et le téléchargement des mises à jour intégrées passent par ce proxy (le téléchargement est désormais piloté par le backend).

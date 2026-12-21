@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ConnectionProfile, FileEntry, HistoryFileFailure, HistorySettings, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult } from '../types';
+import { ConnectionProfile, FileEntry, HistoryFileFailure, K8sTerminalAction, HistorySettings, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult } from '../types';
 import {
   ResolvedTheme,
   ThemePreference,
@@ -38,6 +38,7 @@ import {
 } from '../lib/updateSnooze';
 import { buildCopyName, buildNewFolderPath, joinChildPath, buildRenamePath, canOpenTerminal, parentPath, resolveTerminalTargetPath } from '../lib/pathUtils';
 import { storageNamespaceKey } from '../lib/s3Utils';
+import { isConnectableProfile, isK8sPodOrBelow } from '../lib/k8sPaths';
 import {
   findFileDirCollisions,
   folderDestination,
@@ -166,6 +167,8 @@ interface OrbitState {
   clearRemoteSelection: () => void;
   refreshRemote: () => Promise<void>;
   openExternalTerminal: (remotePath?: string) => Promise<void>;
+  /** Kubernetes: opens a kubectl shell, log stream or port forward for the pod at `remotePath`. */
+  openK8sTerminal: (remotePath: string, action: K8sTerminalAction) => Promise<void>;
   createRemoteFolder: (folderName: string) => Promise<void>;
   renameRemoteItem: (oldPath: string, newName: string) => Promise<void>;
   deleteRemoteItem: (path: string, isDir: boolean) => Promise<void>;
@@ -743,7 +746,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       remoteNavigationError: null,
     });
 
-    if (profile && (profile.type === 'sftp' || profile.type === 's3')) {
+    if (profile && isConnectableProfile(profile)) {
       await get().connectProfile(id);
     } else {
       const files = MOCK_REMOTE_FILES['/'] || [];
@@ -794,7 +797,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       };
     });
 
-    if (profile.type === 'sftp' || profile.type === 's3') {
+    if (isConnectableProfile(profile)) {
       await get().connectProfile(profile.id, secret);
     }
   },
@@ -891,7 +894,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     // (name, folder, favorite...) must not restart a live session and reset its view.
     const newSecret = Boolean(secret || bastionSecret || proxySecret);
     const needsConnection = staleSession || newSecret || !wasConnected;
-    if (needsConnection && get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
+    if (needsConnection && get().activeProfileId === profile.id && isConnectableProfile(profile)) {
       await get().connectProfile(profile.id, secret);
     }
   },
@@ -993,7 +996,15 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const secretVal = profile.authType === 'agent' ? undefined : secret || undefined;
 
       let sessionInfo;
-      if (profile.type === 's3') {
+      if (profile.type === 'k8s') {
+        sessionInfo = await storageApi.connectK8s({
+          profile_id: profile.id,
+          kubeContext: profile.kubeContext,
+          namespace: profile.namespace,
+          kubeconfigPath: profile.kubeconfigPath,
+          kubectlPath: profile.kubectlPath,
+        });
+      } else if (profile.type === 's3') {
         sessionInfo = await storageApi.connectS3({
           profile_id: profile.id,
           endpoint: profile.endpoint,
@@ -1093,7 +1104,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     });
 
     try {
-      if (profile && (profile.type === 'sftp' || profile.type === 's3') && profile.status === 'connected') {
+      if (profile && isConnectableProfile(profile) && profile.status === 'connected') {
         const liveFiles = await storageApi.listDir(activeProfileId, path);
         if (remoteNavGen !== reqGen) return;
         set({
@@ -1144,6 +1155,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   openExternalTerminal: async (remotePath?: string) => {
     const { activeProfileId, profiles, currentPath } = get();
     const profile = profiles.find((p) => p.id === activeProfileId);
+    if (profile?.type === 'k8s') {
+      await get().openK8sTerminal(resolveTerminalTargetPath(remotePath, currentPath), { kind: 'shell' });
+      return;
+    }
     if (!canOpenTerminal(profile)) return;
 
     const initiatingProfileId = activeProfileId;
@@ -1155,6 +1170,21 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const errMsg = errorMessage(err);
       console.error('Failed to open external terminal:', errMsg);
       set({ connectionError: `Erreur terminal : ${errMsg}` });
+    }
+  },
+
+  openK8sTerminal: async (remotePath, action) => {
+    const { activeProfileId, profiles } = get();
+    const profile = profiles.find((p) => p.id === activeProfileId);
+    if (!isK8sPodOrBelow(profile, remotePath)) return;
+    const initiatingProfileId = activeProfileId;
+    try {
+      await storageApi.k8sOpenTerminal(initiatingProfileId, remotePath, action);
+    } catch (err: unknown) {
+      if (get().activeProfileId !== initiatingProfileId) return;
+      const errMsg = errorMessage(err);
+      console.error('Failed to open kubectl terminal:', errMsg);
+      set({ connectionError: i18n.t('k8s.terminalFailed', { ns: 'explorer', error: errMsg }) });
     }
   },
 

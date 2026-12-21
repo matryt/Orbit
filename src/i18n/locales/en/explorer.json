@@ -56,7 +56,8 @@
     "noMatch": "No file matches “{{query}}”",
     "noBuckets": "No bucket accessible with these credentials",
     "emptyFolder": "Empty folder or no files found",
-    "createFolder": "Create a folder"
+    "createFolder": "Create a folder",
+    "noK8sEntries": "Nothing to show here"
   },
   "size": {
     "bytes_one": "{{n}} byte",
@@ -108,7 +109,9 @@
     "pasteLocal_one": "Copying {{count}} item to the local disk…",
     "pasteLocal_other": "Copying {{count}} items to the local disk…",
     "pasteRemote_one": "Copying {{count}} item to the server…",
-    "pasteRemote_other": "Copying {{count}} items to the server…"
+    "pasteRemote_other": "Copying {{count}} items to the server…",
+    "containerRequiredSend": "Open a container first before sending an item to it.",
+    "containerRequiredDrop": "Open a container first (or drop onto one): files can only be sent into a container."
   },
   "modals": {
     "in": "In: {{path}}",
@@ -145,5 +148,20 @@
       "submit": "Delete permanently",
       "error": "Error while deleting"
     }
+  },
+  "k8s": {
+    "menu": {
+      "logs": "Follow logs",
+      "portForward": "Port forward…"
+    },
+    "portForward": {
+      "title": "Port forward",
+      "remotePort": "Pod port",
+      "localPort": "Local port",
+      "hint": "localhost:{{local}} → pod port {{remote}}, in a new terminal window.",
+      "invalid": "Enter a port between 1 and 65535.",
+      "submit": "Start"
+    },
+    "terminalFailed": "kubectl error: {{error}}"
   }
 }

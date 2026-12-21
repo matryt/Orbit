@@ -5,6 +5,7 @@ pub mod config_service;
 pub mod connection_log;
 pub mod error;
 pub mod history;
+pub mod k8s;
 pub mod keyring_service;
 pub mod local_edit;
 pub mod local_fs;
@@ -79,6 +80,9 @@ pub fn run() {
             commands::connect_sftp,
             commands::test_s3_connection,
             commands::connect_s3,
+            commands::test_k8s_connection,
+            commands::connect_k8s,
+            commands::k8s_open_terminal,
             commands::get_session_info,
             commands::respond_host_key_prompt,
             commands::get_pending_host_key_prompts,

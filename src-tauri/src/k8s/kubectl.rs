@@ -1,0 +1,559 @@
+//! Locating and running the `kubectl` binary.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::process::Command;
+
+use crate::error::{AppError, ErrorDetail, coded};
+
+/// Upper bound for a short command (listing, stat, mkdir...). Transfers have no bound.
+pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Passed to `kubectl get` so an unreachable API server fails fast.
+const REQUEST_TIMEOUT_ARG: &str = "--request-timeout=20s";
+
+/// How Orbit reaches a cluster: which `kubectl`, kubeconfig and context.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KubectlSettings {
+    /// Explicit `kubectl` binary; looked up in the `PATH` when absent.
+    pub kubectl_path: Option<String>,
+    /// Explicit kubeconfig file; `kubectl`'s default (`$KUBECONFIG`, `~/.kube/config`) otherwise.
+    pub kubeconfig: Option<String>,
+    /// Context of the kubeconfig; its current context otherwise.
+    pub context: Option<String>,
+}
+
+fn non_blank(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+impl KubectlSettings {
+    /// Global flags put before every subcommand. `--flag=value` keeps a value starting with
+    /// `-` from being read as another option.
+    pub fn global_args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(path) = non_blank(&self.kubeconfig) {
+            args.push(format!(
+                "--kubeconfig={}",
+                crate::terminal::resolve_home_path(path)
+            ));
+        }
+        if let Some(context) = non_blank(&self.context) {
+            args.push(format!("--context={context}"));
+        }
+        args
+    }
+}
+
+/// Directories where `kubectl` and the credential plugins it runs (`aws`,
+/// `gke-gcloud-auth-plugin`, `kubelogin`...) are usually installed. An app started from the
+/// Finder or a desktop launcher does not get the `PATH` of the user's shell, so these are
+/// appended to it.
+fn extra_bin_dirs() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
+    let mut dirs: Vec<PathBuf> = [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/opt/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/snap/bin",
+        "/opt/homebrew/share/google-cloud-sdk/bin",
+        "/usr/local/share/google-cloud-sdk/bin",
+        "/Applications/Docker.app/Contents/Resources/bin",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    if let Some(home) = dirs::home_dir() {
+        for rel in [
+            ".local/bin",
+            "bin",
+            ".rd/bin",
+            ".krew/bin",
+            ".docker/bin",
+            "google-cloud-sdk/bin",
+        ] {
+            dirs.push(home.join(rel));
+        }
+    }
+    dirs
+}
+
+/// The process `PATH` followed by [`extra_bin_dirs`] (without duplicates).
+pub fn augmented_path() -> OsString {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    for dir in extra_bin_dirs() {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+
+fn binary_name() -> &'static str {
+    if cfg!(windows) {
+        "kubectl.exe"
+    } else {
+        "kubectl"
+    }
+}
+
+fn not_found_error() -> AppError {
+    AppError::Config(coded(
+        "k8s.kubectl_not_found",
+        "kubectl was not found. Install it or set its path in the connection settings.",
+    ))
+}
+
+/// Resolves the `kubectl` binary: the configured path, or the first match in
+/// [`augmented_path`].
+pub fn locate_kubectl(settings: &KubectlSettings) -> Result<PathBuf, AppError> {
+    if let Some(explicit) = non_blank(&settings.kubectl_path) {
+        let path = PathBuf::from(crate::terminal::resolve_home_path(explicit));
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(AppError::Config(
+            coded(
+                "k8s.kubectl_path_invalid",
+                format!("kubectl not found at {}", path.display()),
+            )
+            .with("path", path.display()),
+        ));
+    }
+    std::env::split_paths(&augmented_path())
+        .map(|dir| dir.join(binary_name()))
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(not_found_error)
+}
+
+/// Output of a finished `kubectl` command.
+#[derive(Debug)]
+pub struct CommandOutput {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+}
+
+impl CommandOutput {
+    pub fn success(&self) -> bool {
+        self.code == Some(0)
+    }
+}
+
+/// A resolved `kubectl` with its global flags, ready to run commands.
+#[derive(Debug, Clone)]
+pub struct Kubectl {
+    program: PathBuf,
+    global_args: Vec<String>,
+    path_env: OsString,
+}
+
+impl Kubectl {
+    pub fn new(settings: &KubectlSettings) -> Result<Self, AppError> {
+        Ok(Self {
+            program: locate_kubectl(settings)?,
+            global_args: settings.global_args(),
+            path_env: augmented_path(),
+        })
+    }
+
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
+    pub fn global_args(&self) -> &[String] {
+        &self.global_args
+    }
+
+    pub fn path_env(&self) -> &OsString {
+        &self.path_env
+    }
+
+    /// A command with the global flags, `PATH` and stdio set up. Killed when dropped, so an
+    /// abandoned operation (timeout, cancelled transfer) never leaves a `kubectl` behind.
+    pub fn command<S: AsRef<str>>(&self, args: &[S]) -> Command {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.global_args)
+            .args(args.iter().map(AsRef::as_ref))
+            .env("PATH", &self.path_env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            // CREATE_NO_WINDOW: no console window flashes for each command.
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd
+    }
+
+    /// Runs a short command to completion (bounded by [`COMMAND_TIMEOUT`]).
+    pub async fn run<S: AsRef<str>>(&self, args: &[S]) -> Result<CommandOutput, AppError> {
+        let mut cmd = self.command(args);
+        let output = match tokio::time::timeout(COMMAND_TIMEOUT, cmd.output()).await {
+            Ok(res) => res.map_err(|e| self.spawn_error(e))?,
+            Err(_) => {
+                return Err(AppError::NotConnected(coded(
+                    "k8s.timeout",
+                    "kubectl did not answer in time.",
+                )));
+            }
+        };
+        Ok(CommandOutput {
+            code: output.status.code(),
+            stdout: output.stdout,
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+
+    /// Runs `kubectl get <args> -o json` and parses its output.
+    pub async fn get_json(&self, args: &[&str]) -> Result<serde_json::Value, AppError> {
+        let mut full: Vec<&str> = vec!["get"];
+        full.extend_from_slice(args);
+        full.extend_from_slice(&["-o", "json", REQUEST_TIMEOUT_ARG]);
+        let out = self.run(&full).await?;
+        if !out.success() {
+            return Err(classify_error(&out.stderr, out.code));
+        }
+        serde_json::from_slice(&out.stdout).map_err(|e| {
+            AppError::Kubernetes(
+                coded("k8s.bad_output", format!("Unexpected kubectl output: {e}"))
+                    .with("detail", e),
+            )
+        })
+    }
+
+    pub fn spawn_error(&self, err: std::io::Error) -> AppError {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            return not_found_error();
+        }
+        AppError::Io(
+            coded(
+                "k8s.spawn_failed",
+                format!("Cannot run {}: {err}", self.program.display()),
+            )
+            .with("detail", err),
+        )
+    }
+}
+
+/// Exit code the remote scripts use for "the path does not exist".
+pub const EXIT_NOT_FOUND: i32 = 3;
+/// Exit code the remote scripts use for "the destination already exists".
+pub const EXIT_EXISTS: i32 = 17;
+/// Exit code of a shell for a missing command.
+pub const EXIT_MISSING_TOOL: i32 = 127;
+
+fn last_line(stderr: &str) -> String {
+    stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Adds the last line of `stderr` to `detail` (shown in the translated message).
+fn with_stderr(detail: ErrorDetail, stderr: &str) -> ErrorDetail {
+    detail.with("detail", last_line(stderr))
+}
+
+/// Maps a failed `kubectl` command (its stderr and exit code) to an [`AppError`].
+///
+/// `kubectl exec` exits with the code of the remote command, so the codes of Orbit's own
+/// scripts ([`EXIT_NOT_FOUND`], [`EXIT_EXISTS`]) come through unchanged.
+pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
+    let lower = stderr.to_lowercase();
+    let has = |needle: &str| lower.contains(needle);
+
+    // The container has no `sh` (distroless image): nothing can be browsed.
+    if has("executable file not found")
+        || has("exec: \"sh\"")
+        || has("no such file or directory: unknown")
+    {
+        return AppError::Kubernetes(with_stderr(
+            coded(
+                "k8s.no_shell",
+                "This container has no shell (sh): its files cannot be browsed.",
+            ),
+            stderr,
+        ));
+    }
+    if has("unable to connect to the server")
+        || has("connection refused")
+        || has("no such host")
+        || has("i/o timeout")
+        || has("context deadline exceeded")
+        || has("tls handshake timeout")
+    {
+        return AppError::NotConnected(with_stderr(
+            coded(
+                "k8s.unreachable",
+                "The Kubernetes API server cannot be reached.",
+            ),
+            stderr,
+        ));
+    }
+    if has("context was not found") || (has("context") && has("does not exist")) {
+        return AppError::Config(with_stderr(
+            coded(
+                "k8s.context_not_found",
+                "This context does not exist in the kubeconfig.",
+            ),
+            stderr,
+        ));
+    }
+    if has("unauthorized")
+        || has("must be logged in")
+        || has("getting credentials")
+        || has("invalid_grant")
+        || has("token has expired")
+    {
+        return AppError::Auth(with_stderr(
+            coded(
+                "k8s.unauthorized",
+                "The cluster rejected the credentials of the kubeconfig.",
+            ),
+            stderr,
+        ));
+    }
+    if has("forbidden") {
+        return AppError::PermissionDenied(with_stderr(
+            coded(
+                "k8s.forbidden",
+                "Your Kubernetes account is not allowed to do this.",
+            ),
+            stderr,
+        ));
+    }
+    if has("container not found") || has("is not valid for pod") {
+        return AppError::NotFound(with_stderr(
+            coded(
+                "k8s.container_not_found",
+                "This container does not exist (anymore).",
+            ),
+            stderr,
+        ));
+    }
+    if has("cannot exec into a container in a completed pod")
+        || has("container not running")
+        || has("is waiting to start")
+        || has("unable to upgrade connection: container")
+    {
+        return AppError::Kubernetes(with_stderr(
+            coded(
+                "k8s.container_not_running",
+                "This container is not running: its files cannot be reached.",
+            ),
+            stderr,
+        ));
+    }
+    if has("(notfound)") {
+        return AppError::NotFound(with_stderr(
+            coded(
+                "k8s.not_found",
+                "This Kubernetes resource does not exist (anymore).",
+            ),
+            stderr,
+        ));
+    }
+    if has("file exists") {
+        return AppError::Kubernetes(coded(
+            "k8s.already_exists",
+            "The destination already exists.",
+        ));
+    }
+    if has("read-only file system") {
+        return AppError::PermissionDenied(with_stderr(
+            coded(
+                "k8s.read_only",
+                "This location is on a read-only file system.",
+            ),
+            stderr,
+        ));
+    }
+    if has("permission denied") || has("operation not permitted") {
+        return AppError::PermissionDenied(with_stderr(
+            coded(
+                "k8s.permission_denied",
+                "Permission denied in the container.",
+            ),
+            stderr,
+        ));
+    }
+    match code {
+        Some(EXIT_EXISTS) => {
+            return AppError::Kubernetes(coded(
+                "k8s.already_exists",
+                "The destination already exists.",
+            ));
+        }
+        Some(EXIT_NOT_FOUND) => {
+            return AppError::NotFound(coded(
+                "k8s.path_not_found",
+                "This path does not exist in the container.",
+            ));
+        }
+        Some(EXIT_MISSING_TOOL) => {
+            return AppError::Kubernetes(with_stderr(
+                coded(
+                    "k8s.missing_tools",
+                    "This container lacks the basic commands Orbit needs (find, stat, cat...).",
+                ),
+                stderr,
+            ));
+        }
+        _ => {}
+    }
+    if has("no such file or directory") {
+        return AppError::NotFound(with_stderr(
+            coded(
+                "k8s.path_not_found",
+                "This path does not exist in the container.",
+            ),
+            stderr,
+        ));
+    }
+    let line = last_line(stderr);
+    AppError::Kubernetes(
+        coded("k8s.command_failed", format!("kubectl failed: {line}")).with("detail", line),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn global_args_use_equals_form() {
+        let settings = KubectlSettings {
+            kubectl_path: None,
+            kubeconfig: Some("/etc/kube.yaml".into()),
+            context: Some("-prod".into()),
+        };
+        assert_eq!(
+            settings.global_args(),
+            vec!["--kubeconfig=/etc/kube.yaml", "--context=-prod"]
+        );
+    }
+
+    #[test]
+    fn global_args_skip_blank_values() {
+        let settings = KubectlSettings {
+            kubectl_path: None,
+            kubeconfig: Some("  ".into()),
+            context: None,
+        };
+        assert!(settings.global_args().is_empty());
+    }
+
+    #[test]
+    fn explicit_kubectl_path_must_exist() {
+        let settings = KubectlSettings {
+            kubectl_path: Some("/definitely/not/here/kubectl".into()),
+            ..Default::default()
+        };
+        let err = locate_kubectl(&settings).unwrap_err();
+        assert_eq!(err.code(), Some("k8s.kubectl_path_invalid"));
+    }
+
+    #[test]
+    fn augmented_path_keeps_process_path_first() {
+        let path = augmented_path();
+        let first = std::env::split_paths(&path).next();
+        let process_first = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).next());
+        if process_first.is_some() {
+            assert_eq!(first, process_first);
+        }
+    }
+
+    #[test]
+    fn classify_known_errors() {
+        let cases: &[(&str, Option<i32>, &str)] = &[
+            (
+                "OCI runtime exec failed: exec failed: unable to start container process: exec: \"sh\": executable file not found in $PATH: unknown",
+                Some(126),
+                "k8s.no_shell",
+            ),
+            (
+                "Unable to connect to the server: dial tcp 10.0.0.1:443: i/o timeout",
+                Some(1),
+                "k8s.unreachable",
+            ),
+            (
+                "error: context was not found for specified context: nope",
+                Some(1),
+                "k8s.context_not_found",
+            ),
+            (
+                "error: You must be logged in to the server (Unauthorized)",
+                Some(1),
+                "k8s.unauthorized",
+            ),
+            (
+                "Error from server (Forbidden): pods is forbidden: User \"bob\" cannot list resource",
+                Some(1),
+                "k8s.forbidden",
+            ),
+            (
+                "Error from server (NotFound): pods \"api-1\" not found",
+                Some(1),
+                "k8s.not_found",
+            ),
+            (
+                "error: cannot exec into a container in a completed pod; current phase is Succeeded",
+                Some(1),
+                "k8s.container_not_running",
+            ),
+            (
+                "rm: can't remove 'x': Read-only file system",
+                Some(1),
+                "k8s.read_only",
+            ),
+            (
+                "mkdir: can't create directory 'x': Permission denied",
+                Some(1),
+                "k8s.permission_denied",
+            ),
+            ("", Some(EXIT_EXISTS), "k8s.already_exists"),
+            (
+                "mkdir: can't create directory 'x': File exists",
+                Some(1),
+                "k8s.already_exists",
+            ),
+            ("", Some(EXIT_NOT_FOUND), "k8s.path_not_found"),
+            (
+                "sh: stat: not found",
+                Some(EXIT_MISSING_TOOL),
+                "k8s.missing_tools",
+            ),
+            ("something odd\n", Some(2), "k8s.command_failed"),
+        ];
+        for (stderr, code, expected) in cases {
+            assert_eq!(
+                classify_error(stderr, *code).code(),
+                Some(*expected),
+                "stderr: {stderr}"
+            );
+        }
+    }
+
+    #[test]
+    fn classify_keeps_last_stderr_line_as_detail() {
+        let err = classify_error("warning: x\nboom happened\n\n", Some(2));
+        assert_eq!(
+            err.detail().params.get("detail").map(String::as_str),
+            Some("boom happened")
+        );
+    }
+}

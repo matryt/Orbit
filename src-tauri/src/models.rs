@@ -5,7 +5,7 @@ pub struct ConnectionProfile {
     pub id: String,
     pub name: String,
     #[serde(rename = "type")]
-    pub storage_type: String, // "s3" | "sftp"
+    pub storage_type: String, // "s3" | "sftp" | "k8s"
     pub endpoint: Option<String>,
     pub bucket: Option<String>,
     /// S3 only: browse every accessible bucket instead of `bucket`.
@@ -40,6 +40,30 @@ pub struct ConnectionProfile {
     pub bastion: Option<BastionConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyConfig>,
+    /// Kubernetes only: kubeconfig context (`None` = its current context).
+    #[serde(
+        rename = "kubeContext",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kube_context: Option<String>,
+    /// Kubernetes only: namespace to browse (`None` = list every namespace).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// Kubernetes only: kubeconfig file (`None` = kubectl's default).
+    #[serde(
+        rename = "kubeconfigPath",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kubeconfig_path: Option<String>,
+    /// Kubernetes only: kubectl binary (`None` = looked up in the PATH).
+    #[serde(
+        rename = "kubectlPath",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kubectl_path: Option<String>,
     /// Sidebar folder the profile is grouped under (`None` = top level). Flat, no nesting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
@@ -240,6 +264,33 @@ pub struct S3ConnectConfig {
     /// settings, never taken from the frontend.
     #[serde(skip)]
     pub proxy: Option<ProxyConfig>,
+}
+
+/// Settings of a Kubernetes connection, sent by the frontend to test or open it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct K8sConnectConfig {
+    pub profile_id: String,
+    #[serde(rename = "kubeContext", default)]
+    pub context: Option<String>,
+    #[serde(default)]
+    pub namespace: Option<String>,
+    #[serde(rename = "kubeconfigPath", default)]
+    pub kubeconfig_path: Option<String>,
+    #[serde(rename = "kubectlPath", default)]
+    pub kubectl_path: Option<String>,
+}
+
+impl K8sConnectConfig {
+    /// The settings stored in a Kubernetes profile.
+    pub fn from_profile(profile: &ConnectionProfile) -> Self {
+        Self {
+            profile_id: profile.id.clone(),
+            context: profile.kube_context.clone(),
+            namespace: profile.namespace.clone(),
+            kubeconfig_path: profile.kubeconfig_path.clone(),
+            kubectl_path: profile.kubectl_path.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

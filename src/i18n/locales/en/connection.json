@@ -5,7 +5,8 @@
   },
   "test": {
     "sftp_success": "SFTP connection established! Authentication and SFTP subsystem validated.",
-    "s3_success": "S3 connection established!"
+    "s3_success": "S3 connection established!",
+    "k8s_success": "Kubernetes cluster reached!"
   },
   "logs": {
     "sftp": {
@@ -126,7 +127,17 @@
       "bucket_required": "Validation error: the Bucket field is required unless “All buckets” is enabled.",
       "access_key_required": "Validation error: the Access Key field is required."
     },
-    "unexpected_error": "Unexpected error: {{detail}}"
+    "unexpected_error": "Unexpected error: {{detail}}",
+    "k8s": {
+      "kubectl_found": "kubectl: {{path}}",
+      "context": "Context: “{{context}}”",
+      "current_context": "Context: current context of the kubeconfig",
+      "namespaces_listed_one": "{{count}} namespace listed",
+      "namespaces_listed_other": "{{count}} namespaces listed",
+      "pods_listed_one": "Namespace “{{namespace}}”: {{count}} pod",
+      "pods_listed_other": "Namespace “{{namespace}}”: {{count}} pods",
+      "set_namespace_hint": "Set the namespace you have access to in the “Namespace” field."
+    }
   },
   "modal": {
     "titleCustomizeShared": "Customize shared connection",
@@ -272,5 +283,23 @@
     "acceptOnce": "This session only",
     "acceptAndRemember": "Always trust and remember",
     "replaceAndContinue": "Replace the old key and continue"
+  },
+  "k8s": {
+    "intro": "Orbit uses your kubectl and its kubeconfig: browse the files of running containers, open a shell, follow logs and forward ports. Containers need a shell (sh).",
+    "contextLabel": "Context",
+    "contextPlaceholder": "Current context of the kubeconfig",
+    "contextHint": "Name of a context of the kubeconfig (kubectl config get-contexts). Empty: its current context.",
+    "namespaceLabel": "Namespace",
+    "namespaceHint": "Empty: every namespace you can list. Set it when your account can only see one.",
+    "kubeconfigLabel": "Kubeconfig file",
+    "kubeconfigHint": "Empty: $KUBECONFIG or ~/.kube/config.",
+    "kubeconfigDialogTitle": "Choose a kubeconfig file",
+    "kubectlLabel": "kubectl binary",
+    "kubectlPlaceholder": "Found automatically",
+    "kubectlHint": "Empty: looked up in the PATH and the usual install folders (Homebrew, /usr/local/bin...).",
+    "kubectlDialogTitle": "Choose the kubectl binary",
+    "browse": "Browse…",
+    "invalidNamespace": "Invalid namespace: lowercase letters, digits, \"-\" and \".\" only.",
+    "namespacePlaceholder": "All namespaces"
   }
 }

@@ -61,7 +61,8 @@
       "usernameLeadingDash": "Le nom d'utilisateur ne peut pas commencer par '-'.",
       "endpointProtocol": "Le protocole de l'endpoint S3 doit être http ou https.",
       "endpointMetadata": "L'endpoint cible une adresse de métadonnées d'instance interdite (SSRF).",
-      "endpointInvalid": "Format d'URL de l'endpoint S3 invalide."
+      "endpointInvalid": "Format d'URL de l'endpoint S3 invalide.",
+      "namespaceInvalid": "Le namespace Kubernetes est invalide (minuscules, chiffres, « - » et « . »)."
     },
     "warnings": {
       "notAnObject": "Format de profil invalide (non-objet)",

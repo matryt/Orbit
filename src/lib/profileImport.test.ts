@@ -331,3 +331,47 @@ describe('profileImport security & validation', () => {
     assert.equal(long.profile?.folder?.length, 64);
   });
 });
+
+describe('Kubernetes profiles', () => {
+  it('imports and exports the Kubernetes settings', () => {
+    const raw = {
+      id: 'k1',
+      name: 'Cluster',
+      type: 'k8s',
+      kubeContext: ' prod-eu ',
+      namespace: 'shop',
+      kubeconfigPath: '~/.kube/prod',
+      kubectlPath: '',
+      host: 'ignored.example',
+    };
+    const { profile, warnings } = sanitizeImportedProfile(raw, new Set(), DEFAULT_NAME);
+    assert.deepEqual(warnings, []);
+    assert.equal(profile?.type, 'k8s');
+    assert.equal(profile?.kubeContext, 'prod-eu');
+    assert.equal(profile?.namespace, 'shop');
+    assert.equal(profile?.kubeconfigPath, '~/.kube/prod');
+    assert.equal(profile?.kubectlPath, undefined);
+    assert.equal(profile?.host, undefined);
+
+    const exported = sanitizeProfileForExport(profile as ConnectionProfile);
+    assert.deepEqual(exported, {
+      id: 'k1',
+      name: 'Cluster',
+      type: 'k8s',
+      isFavorite: true,
+      kubeContext: 'prod-eu',
+      namespace: 'shop',
+      kubeconfigPath: '~/.kube/prod',
+    });
+  });
+
+  it('skips a Kubernetes profile with an invalid namespace', () => {
+    const { profile, warnings } = sanitizeImportedProfile(
+      { id: 'k2', name: 'Bad', type: 'k8s', namespace: '--all' },
+      new Set(),
+      DEFAULT_NAME
+    );
+    assert.equal(profile, null);
+    assert.equal(warnings[0].cause?.key, 'import.validation.namespaceInvalid');
+  });
+});

@@ -204,3 +204,20 @@ describe('profileSharing', () => {
     assert.equal(computeSecretReuse({ ...pwdSame, port: 2222 }).main, false);
   });
 });
+
+describe('Kubernetes profiles', () => {
+  const k8s: ConnectionProfile = {
+    id: 'k1',
+    name: 'Cluster',
+    type: 'k8s',
+    namespace: 'shop',
+    status: 'connected',
+    isFavorite: false,
+  };
+
+  it('drops the session when the cluster settings change', () => {
+    assert.deepEqual(sessionsToDrop([k8s], [{ ...k8s, status: 'idle', name: 'Renamed' }]), []);
+    assert.deepEqual(sessionsToDrop([k8s], [{ ...k8s, namespace: 'other' }]), ['k1']);
+    assert.deepEqual(sessionsToDrop([k8s], [{ ...k8s, kubeContext: 'staging' }]), ['k1']);
+  });
+});

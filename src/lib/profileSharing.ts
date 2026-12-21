@@ -117,7 +117,8 @@ export function computeSecretReuse(input: SecretReuseInput): SecretReuseFlags {
   }
 
   let main = false;
-  if (input.storedMain) {
+  // Kubernetes connections keep no secret: kubectl uses the kubeconfig's credentials.
+  if (input.storedMain && input.type !== 'k8s') {
     if (input.type === 's3') {
       main = isEdit || (norm(input.endpoint) === norm(source.endpoint) && norm(input.accessKey) === norm(source.accessKey));
     } else if (input.authType !== 'agent' && input.authType === (source.authType || 'key')) {
@@ -180,6 +181,7 @@ function connectionSignature(p: ConnectionProfile): string {
   return JSON.stringify([
     p.type, p.host, p.port, p.username, p.authType, p.keyPath, p.agentSocket, p.useSudo,
     p.endpoint, p.bucket, p.allBuckets, p.region, p.accessKey, p.bastion ?? null, p.proxy ?? null,
+    p.kubeContext, p.namespace, p.kubeconfigPath, p.kubectlPath,
   ]);
 }
 

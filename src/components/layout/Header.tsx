@@ -1,5 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { useOrbitStore } from '../../store/useOrbitStore';
+import { isK8sPodOrBelow } from '../../lib/k8sPaths';
 import {
   ChevronRight,
   Search,
@@ -59,6 +60,8 @@ export const Header: React.FC = () => {
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';
+  // Kubernetes: kubectl shell from a pod or container downwards.
+  const canOpenK8sShell = isK8sPodOrBelow(activeProfile, currentPath);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -263,8 +266,8 @@ export const Header: React.FC = () => {
           />
         </button>
 
-        {/* External Terminal button (SFTP distant only) */}
-        {!isLocalActive && isSftp && (
+        {/* External Terminal button (remote SFTP, Kubernetes pod or container) */}
+        {!isLocalActive && (isSftp || canOpenK8sShell) && (
           <button
             type="button"
             onClick={() => openExternalTerminal(currentPath)}

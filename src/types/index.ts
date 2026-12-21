@@ -1,4 +1,4 @@
-export type StorageType = 's3' | 'sftp';
+export type StorageType = 's3' | 'sftp' | 'k8s';
 
 export type ProxyType = 'socks5' | 'http';
 
@@ -51,6 +51,14 @@ export interface ConnectionProfile {
   useSudo?: boolean;
   bastion?: BastionConfig;
   proxy?: ProxyConfig;
+  /** Kubernetes only: kubeconfig context; absent = its current context. */
+  kubeContext?: string;
+  /** Kubernetes only: namespace to browse; absent = list every namespace. */
+  namespace?: string;
+  /** Kubernetes only: kubeconfig file; absent = kubectl's default. */
+  kubeconfigPath?: string;
+  /** Kubernetes only: kubectl binary; absent = looked up in the PATH. */
+  kubectlPath?: string;
   /** Sidebar folder (flat); absent = top level. See `lib/profileFolders.ts`. */
   folder?: string;
   /** Set by the backend: shared file this profile comes from (absent for local profiles). */
@@ -203,6 +211,20 @@ export interface S3ConnectParams {
   secretKey?: string;
   forcePathStyle?: boolean;
 }
+
+export interface K8sConnectParams {
+  profile_id: string;
+  kubeContext?: string;
+  namespace?: string;
+  kubeconfigPath?: string;
+  kubectlPath?: string;
+}
+
+/** What `k8s_open_terminal` runs in the external terminal (see `k8s/terminal.rs`). */
+export type K8sTerminalAction =
+  | { kind: 'shell' }
+  | { kind: 'logs' }
+  | { kind: 'portForward'; localPort: number; remotePort: number };
 
 export interface NavigationError {
   pane: 'remote' | 'local';

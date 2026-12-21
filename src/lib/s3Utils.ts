@@ -98,9 +98,13 @@ export function storageNamespaceKey(
   profile?: Pick<
     ConnectionProfile,
     'type' | 'endpoint' | 'bucket' | 'allBuckets' | 'host' | 'port' | 'username'
+    | 'kubeContext' | 'namespace' | 'kubeconfigPath'
   >
 ): string | null {
   if (!profile) return null;
+  if (profile.type === 'k8s') {
+    return `k8s:${(profile.kubeconfigPath || '').trim()}:${(profile.kubeContext || '').trim()}:${(profile.namespace || '').trim()}`;
+  }
   if (profile.type === 's3') {
     const scope = profile.allBuckets ? '*' : `bucket:${(profile.bucket || '').trim()}`;
     return `s3:${normalizeS3Endpoint(profile.endpoint) ?? ''}:${scope}`;

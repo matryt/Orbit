@@ -32,10 +32,14 @@ import {
   Globe,
   Network,
   GitBranch,
+  Boxes,
 } from 'lucide-react';
 import { errorMessage } from '../../i18n/errors';
 import { formatLogLine } from '../../i18n/connectionLog';
 import { ConnectionLogLine, LogLevel, localLogLine } from '../../lib/connectionLog';
+
+/** Valid Kubernetes namespace name (DNS-1123 label, as checked by the backend). */
+const K8S_NAME = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
 
 /** Text style of each connection log level. */
 const LOG_LEVEL_CLASSES: Record<LogLevel, string> = {
@@ -73,6 +77,12 @@ export const NewConnectionModal: React.FC = () => {
   const [region, setRegion] = useState('eu-west-3');
   const [accessKey, setAccessKey] = useState('');
   const [secretKey, setSecretKey] = useState('');
+
+  // Kubernetes Fields
+  const [kubeContext, setKubeContext] = useState('');
+  const [namespace, setNamespace] = useState('');
+  const [kubeconfigPath, setKubeconfigPath] = useState('');
+  const [kubectlPath, setKubectlPath] = useState('');
 
   // SFTP state
   const [host, setHost] = useState('');
@@ -205,6 +215,10 @@ export const NewConnectionModal: React.FC = () => {
       setAllBuckets(Boolean(target.allBuckets));
       setRegion(target.region || 'eu-west-3');
       setAccessKey(target.accessKey || '');
+      setKubeContext(target.kubeContext || '');
+      setNamespace(target.namespace || '');
+      setKubeconfigPath(target.kubeconfigPath || '');
+      setKubectlPath(target.kubectlPath || '');
       setHost(target.host || '');
       setPort(target.port || 22);
       setUsername(target.username || '');
@@ -296,6 +310,10 @@ export const NewConnectionModal: React.FC = () => {
       setRegion('eu-west-3');
       setAccessKey('');
       setSecretKey('');
+      setKubeContext('');
+      setNamespace('');
+      setKubeconfigPath('');
+      setKubectlPath('');
       setHost('');
       setPort(22);
       setUsername('');
@@ -408,9 +426,43 @@ export const NewConnectionModal: React.FC = () => {
     }
   };
 
+  const handleBrowseK8sFile = async (setter: (value: string) => void, title: string) => {
+    try {
+      const selected = await openFileDialog({ multiple: false, directory: false, title });
+      if (selected && typeof selected === 'string') {
+        setter(selected);
+        setTestResult(null);
+      }
+    } catch (err) {
+      console.warn('Dialog not available in browser mode:', err);
+    }
+  };
+
   const handleTestConnection = async () => {
     setTestResult(null);
     setShowLogs(false);
+
+    if (type === 'k8s') {
+      setIsTesting(true);
+      try {
+        const res = await storageApi.testK8sConnection({
+          profile_id: editingProfile?.id || `test-${Date.now()}`,
+          ...k8sFields(),
+        });
+        setTestResult({ type: res.success ? 'success' : 'error', message: res.message, logs: res.logs });
+        if (!res.success) setShowLogs(true);
+      } catch (err: any) {
+        setTestResult({
+          type: 'error',
+          message: errorMessage(err),
+          logs: [localLogLine('error', 'unexpected_error', { detail: errorMessage(err) })],
+        });
+        setShowLogs(true);
+      } finally {
+        setIsTesting(false);
+      }
+      return;
+    }
 
     if (type === 's3') {
       if (!allBuckets && !bucket.trim()) {
@@ -605,6 +657,14 @@ export const NewConnectionModal: React.FC = () => {
     setTimeout(() => setCopiedLogs(false), 2000);
   };
 
+  /** Kubernetes settings of the form, blank fields left out. */
+  const k8sFields = () => ({
+    kubeContext: kubeContext.trim() || undefined,
+    namespace: namespace.trim() || undefined,
+    kubeconfigPath: kubeconfigPath.trim() || undefined,
+    kubectlPath: kubectlPath.trim() || undefined,
+  });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -650,8 +710,15 @@ export const NewConnectionModal: React.FC = () => {
       }
     }
 
+    if (type === 'k8s' && namespace.trim() && !K8S_NAME.test(namespace.trim())) {
+      setTestResult({ type: 'error', message: t('k8s.invalidNamespace') });
+      return;
+    }
+
     const secret =
-      type === 's3'
+      type === 'k8s'
+        ? ''
+        : type === 's3'
         ? secretKey.trim()
         : authType === 'key'
           ? passphrase.trim()
@@ -727,8 +794,30 @@ export const NewConnectionModal: React.FC = () => {
         name: name.trim(),
         folder: folderUntouched ? liveFolder : resolvedFolder,
         type,
-        ...(type === 's3'
+        ...(type === 'k8s'
           ? {
+            ...k8sFields(),
+            endpoint: undefined,
+            bucket: undefined,
+            allBuckets: undefined,
+            region: undefined,
+            accessKey: undefined,
+            host: undefined,
+            port: undefined,
+            username: undefined,
+            authType: undefined,
+            keyPath: undefined,
+            agentSocket: undefined,
+            useSudo: undefined,
+            bastion: undefined,
+            proxy: undefined,
+          }
+          : type === 's3'
+          ? {
+            kubeContext: undefined,
+            namespace: undefined,
+            kubeconfigPath: undefined,
+            kubectlPath: undefined,
             endpoint: endpoint.trim() || undefined,
             bucket: allBuckets ? undefined : bucket.trim() || undefined,
             allBuckets: allBuckets || undefined,
@@ -758,10 +847,15 @@ export const NewConnectionModal: React.FC = () => {
             allBuckets: undefined,
             region: undefined,
             accessKey: undefined,
+            kubeContext: undefined,
+            namespace: undefined,
+            kubeconfigPath: undefined,
+            kubectlPath: undefined,
           }),
       };
-      // Switching to agent auth drops any password/passphrase left in the OS keyring.
-      const secretUpdate = type === 'sftp' && authType === 'agent' ? '' : secret || undefined;
+      // Switching to agent auth (or to Kubernetes, which keeps no secret) drops any
+      // password/passphrase left in the OS keyring.
+      const secretUpdate = (type === 'sftp' && authType === 'agent') || type === 'k8s' ? '' : secret || undefined;
       try {
         await updateProfile(updatedProfile, secretUpdate, bastionSecretToSave, proxySecretToSave);
         handleClose();
@@ -779,7 +873,9 @@ export const NewConnectionModal: React.FC = () => {
         type,
         status: 'idle',
         isFavorite: duplicatingProfile ? duplicatingProfile.isFavorite : true,
-        ...(type === 's3'
+        ...(type === 'k8s'
+          ? k8sFields()
+          : type === 's3'
           ? {
             endpoint: endpoint.trim() || undefined,
             bucket: allBuckets ? undefined : bucket.trim() || undefined,
@@ -881,7 +977,7 @@ export const NewConnectionModal: React.FC = () => {
 
           {/* Protocol Switcher */}
           <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
-          <div className="grid grid-cols-2 gap-2 p-1 bg-surface-muted rounded-lg border border-border-subtle">
+          <div className="grid grid-cols-3 gap-2 p-1 bg-surface-muted rounded-lg border border-border-subtle">
             <button
               type="button"
               onClick={() => {
@@ -909,6 +1005,20 @@ export const NewConnectionModal: React.FC = () => {
             >
               <Cloud className={`w-4 h-4 ${type === 's3' ? 'text-amber-600 dark:text-amber-400' : 'text-fg-muted'}`} />
               <span>Amazon S3 / R2 / MinIO</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setType('k8s');
+                setTestResult(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${type === 'k8s'
+                  ? 'bg-violet-500/15 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-500/35 dark:border-violet-500/30 shadow-sm'
+                  : 'text-fg-muted hover:text-fg hover:bg-fill-subtle border border-transparent'
+                }`}
+            >
+              <Boxes className={`w-4 h-4 ${type === 'k8s' ? 'text-violet-600 dark:text-violet-400' : 'text-fg-muted'}`} />
+              <span>Kubernetes</span>
             </button>
           </div>
 
@@ -965,7 +1075,113 @@ export const NewConnectionModal: React.FC = () => {
             </datalist>
           </div>
 
-          {type === 's3' ? (
+          {type === 'k8s' ? (
+            <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
+              <p className="text-[11px] text-fg-subtle rounded-md border border-border-subtle bg-surface-muted/50 px-3 py-2">
+                {t('k8s.intro')}
+              </p>
+              <div>
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+                  {t('k8s.contextLabel')}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={kubeContext}
+                    onChange={(e) => {
+                      setKubeContext(e.target.value);
+                      setTestResult(null);
+                    }}
+                    placeholder={t('k8s.contextPlaceholder')}
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-fg-subtle">{t('k8s.contextHint')}</p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+                  {t('k8s.namespaceLabel')}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={namespace}
+                    onChange={(e) => {
+                      setNamespace(e.target.value);
+                      setTestResult(null);
+                    }}
+                    placeholder={t('k8s.namespacePlaceholder')}
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-fg-subtle">{t('k8s.namespaceHint')}</p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+                  {t('k8s.kubeconfigLabel')}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={kubeconfigPath}
+                    onChange={(e) => {
+                      setKubeconfigPath(e.target.value);
+                      setTestResult(null);
+                    }}
+                    placeholder="~/.kube/config"
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleBrowseK8sFile(setKubeconfigPath, t('k8s.kubeconfigDialogTitle'))}
+                    title={t('k8s.browse')}
+                    className="px-2.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-light text-fg-muted hover:text-fg transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-fg-subtle">{t('k8s.kubeconfigHint')}</p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+                  {t('k8s.kubectlLabel')}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={kubectlPath}
+                    onChange={(e) => {
+                      setKubectlPath(e.target.value);
+                      setTestResult(null);
+                    }}
+                    placeholder={t('k8s.kubectlPlaceholder')}
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleBrowseK8sFile(setKubectlPath, t('k8s.kubectlDialogTitle'))}
+                    title={t('k8s.browse')}
+                    className="px-2.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-light text-fg-muted hover:text-fg transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-fg-subtle">{t('k8s.kubectlHint')}</p>
+              </div>
+            </fieldset>
+          ) : type === 's3' ? (
             <>
               <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
               <div>

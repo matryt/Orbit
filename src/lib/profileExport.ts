@@ -23,6 +23,11 @@ export function sanitizeProfileForExport(profile: ConnectionProfile): Partial<Co
     if (profile.allBuckets) exported.allBuckets = true;
     if (profile.region) exported.region = profile.region;
     if (profile.accessKey) exported.accessKey = profile.accessKey;
+  } else if (profile.type === 'k8s') {
+    if (profile.kubeContext) exported.kubeContext = profile.kubeContext;
+    if (profile.namespace) exported.namespace = profile.namespace;
+    if (profile.kubeconfigPath) exported.kubeconfigPath = profile.kubeconfigPath;
+    if (profile.kubectlPath) exported.kubectlPath = profile.kubectlPath;
   } else if (profile.type === 'sftp') {
     if (profile.host) exported.host = profile.host;
     if (profile.port) exported.port = profile.port;
