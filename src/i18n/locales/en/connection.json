@@ -136,7 +136,8 @@
       "namespaces_listed_other": "{{count}} namespaces listed",
       "pods_listed_one": "Namespace “{{namespace}}”: {{count}} pod",
       "pods_listed_other": "Namespace “{{namespace}}”: {{count}} pods",
-      "set_namespace_hint": "Set the namespace you have access to in the “Namespace” field."
+      "set_namespace_hint": "Set the namespace you have access to in the “Namespace” field.",
+      "teleport_login_hint": "Teleport: run `tsh login` in a terminal, then test again. Orbit cannot open the Teleport login (browser, security key) itself."
     }
   },
   "modal": {

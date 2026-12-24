@@ -268,6 +268,57 @@ fn with_stderr(detail: ErrorDetail, stderr: &str) -> ErrorDetail {
     detail.with("detail", last_line(stderr))
 }
 
+/// True when the failing credential plugin is Teleport's `tsh` (`tsh kube credentials`,
+/// written in the kubeconfig by `tsh kube login`). `lower` is the lowercased stderr.
+fn is_teleport_failure(lower: &str) -> bool {
+    lower.contains("executable tsh")
+        || lower.contains("/tsh ")
+        || lower.contains("\\tsh")
+        || lower.contains("tsh.exe")
+        || lower.contains("tsh login")
+        || lower.contains("teleport")
+}
+
+/// The error line printed by `tsh` itself (`ERROR: ...`), else the last line of `stderr`.
+fn tsh_error_line(stderr: &str) -> String {
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("ERROR:"))
+        .map(|l| l.trim_start_matches("ERROR:").trim().to_string())
+        .unwrap_or_else(|| last_line(stderr))
+}
+
+/// Error for a failed `tsh kube credentials`: the Teleport proxy is unreachable, or (most
+/// often) there is no valid `tsh` session and the user must log in again.
+fn teleport_error(stderr: &str, lower: &str) -> AppError {
+    let detail = tsh_error_line(stderr);
+    let network = [
+        "connection refused",
+        "no such host",
+        "i/o timeout",
+        "network is unreachable",
+    ]
+    .iter()
+    .any(|n| lower.contains(n));
+    if network {
+        return AppError::NotConnected(
+            coded(
+                "k8s.teleport_unreachable",
+                format!("The Teleport proxy cannot be reached: {detail}"),
+            )
+            .with("detail", detail),
+        );
+    }
+    AppError::Auth(
+        coded(
+            "k8s.teleport_login_required",
+            format!("No valid Teleport session: run `tsh login` in a terminal, then reconnect ({detail})"),
+        )
+        .with("detail", detail),
+    )
+}
+
 /// Maps a failed `kubectl` command (its stderr and exit code) to an [`AppError`].
 ///
 /// `kubectl exec` exits with the code of the remote command, so the codes of Orbit's own
@@ -285,6 +336,21 @@ pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
             coded(
                 "k8s.no_shell",
                 "This container has no shell (sh): its files cannot be browsed.",
+            ),
+            stderr,
+        ));
+    }
+    // A credential plugin (`users[].user.exec` in the kubeconfig) failed. kubectl reports it
+    // as "Unable to connect to the server: getting credentials: ...", so this comes before the
+    // network checks: the server itself was never contacted.
+    if has("getting credentials") {
+        if is_teleport_failure(&lower) {
+            return teleport_error(stderr, &lower);
+        }
+        return AppError::Auth(with_stderr(
+            coded(
+                "k8s.unauthorized",
+                "The cluster rejected the credentials of the kubeconfig.",
             ),
             stderr,
         ));
@@ -315,7 +381,6 @@ pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
     }
     if has("unauthorized")
         || has("must be logged in")
-        || has("getting credentials")
         || has("invalid_grant")
         || has("token has expired")
     {
@@ -546,6 +611,42 @@ mod tests {
                 "stderr: {stderr}"
             );
         }
+    }
+
+    #[test]
+    fn classify_teleport_credential_failures() {
+        let expired = "ERROR: Your credentials have expired, please login using `tsh login`\n\
+            Unable to connect to the server: getting credentials: exec: executable /usr/local/bin/tsh failed with exit code 1\n";
+        let err = classify_error(expired, Some(1));
+        assert_eq!(err.code(), Some("k8s.teleport_login_required"));
+        assert_eq!(err.kind(), "Auth");
+        assert_eq!(
+            err.detail().params.get("detail").map(String::as_str),
+            Some("Your credentials have expired, please login using `tsh login`")
+        );
+
+        let windows = "Unable to connect to the server: getting credentials: exec: executable C:\\Program Files\\Teleport\\tsh.exe failed with exit code 1";
+        assert_eq!(
+            classify_error(windows, Some(1)).code(),
+            Some("k8s.teleport_login_required")
+        );
+
+        let offline = "ERROR: dial tcp: lookup teleport.example.com: no such host\n\
+            Unable to connect to the server: getting credentials: exec: executable tsh failed with exit code 1";
+        assert_eq!(
+            classify_error(offline, Some(1)).code(),
+            Some("k8s.teleport_unreachable")
+        );
+    }
+
+    #[test]
+    fn classify_other_credential_plugins_as_unauthorized() {
+        // Before the network checks, although kubectl says "Unable to connect to the server".
+        let aws = "Unable to connect to the server: getting credentials: exec: executable aws failed with exit code 255";
+        assert_eq!(
+            classify_error(aws, Some(1)).code(),
+            Some("k8s.unauthorized")
+        );
     }
 
     #[test]

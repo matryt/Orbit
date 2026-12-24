@@ -330,8 +330,14 @@ impl K8sProvider {
             }
             Err(e) => {
                 logs.push(LogLine::error(&e));
-                if e.code() == Some("k8s.namespaces_forbidden") {
-                    logs.push(LogLine::hint("k8s.set_namespace_hint"));
+                match e.code() {
+                    Some("k8s.namespaces_forbidden") => {
+                        logs.push(LogLine::hint("k8s.set_namespace_hint"));
+                    }
+                    Some("k8s.teleport_login_required") => {
+                        logs.push(LogLine::hint("k8s.teleport_login_hint"));
+                    }
+                    _ => {}
                 }
                 Err((e, logs))
             }

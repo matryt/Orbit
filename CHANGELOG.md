@@ -13,6 +13,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
   - Nouveau type de connexion « Kubernetes » qui s'appuie sur le `kubectl` et le kubeconfig de l'utilisateur (contexte, namespace, fichier kubeconfig et chemin de `kubectl` facultatifs) : les plugins d'authentification (EKS, GKE, OIDC...) fonctionnent comme dans un terminal.
   - Le cluster se parcourt comme des dossiers : namespaces, pods, conteneurs, puis le système de fichiers de chaque conteneur. Aperçu, envoi, téléchargement, édition locale, création, renommage, copie, suppression et permissions fonctionnent dans les conteneurs (shell `sh` requis : GNU coreutils et BusyBox sont pris en charge, pas les images « distroless »).
   - Menu clic droit sur un pod ou un conteneur : terminal (`kubectl exec`), suivi des logs (`kubectl logs -f`) et port-forward (`kubectl port-forward`, lié à `127.0.0.1`), ouverts dans le terminal externe.
+  - Message dédié quand la session Teleport (`tsh`) a expiré ou que le proxy Teleport est injoignable ; plus généralement, l'échec d'un plugin d'identifiants du kubeconfig n'est plus présenté comme un serveur injoignable.
 
 * **Proxy global (réglages « Réseau »)** :
   - Nouvelle fenêtre « Réseau » (icône globe en bas de la barre latérale) pour définir un proxy HTTP ou SOCKS5 applicable à toute l'application ; le mot de passe est conservé dans le trousseau du système (`network.json` ne contient aucun secret).

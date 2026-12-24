@@ -136,7 +136,8 @@
       "namespaces_listed_other": "{{count}} namespaces listés",
       "pods_listed_one": "Namespace « {{namespace}} » : {{count}} pod",
       "pods_listed_other": "Namespace « {{namespace}} » : {{count}} pods",
-      "set_namespace_hint": "Indiquez dans le champ « Namespace » celui auquel vous avez accès."
+      "set_namespace_hint": "Indiquez dans le champ « Namespace » celui auquel vous avez accès.",
+      "teleport_login_hint": "Teleport : lancez `tsh login` dans un terminal puis refaites le test. Orbit ne peut pas ouvrir lui-même la connexion Teleport (navigateur, clé de sécurité)."
     }
   },
   "modal": {

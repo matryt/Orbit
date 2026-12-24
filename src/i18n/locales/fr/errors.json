@@ -206,6 +206,8 @@
     "timeout": "kubectl n'a pas répondu à temps.",
     "unauthorized": "Le cluster a refusé les identifiants du kubeconfig (session expirée ?) : {{detail}}",
     "unreachable": "Le serveur d'API Kubernetes est injoignable : {{detail}}",
-    "virtual_level": "« {{path}} » est un namespace, un pod ou un conteneur : Orbit ne peut ni le créer, ni le renommer, ni le supprimer."
+    "virtual_level": "« {{path}} » est un namespace, un pod ou un conteneur : Orbit ne peut ni le créer, ni le renommer, ni le supprimer.",
+    "teleport_login_required": "Votre session Teleport a expiré ou n'existe pas : lancez `tsh login` dans un terminal (puis `tsh kube login <cluster>` si besoin) et reconnectez-vous. Message de tsh : {{detail}}",
+    "teleport_unreachable": "Le proxy Teleport est injoignable (réseau, VPN ?) : {{detail}}"
   }
 }
