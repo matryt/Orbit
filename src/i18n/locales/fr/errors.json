@@ -209,6 +209,7 @@
     "virtual_level": "« {{path}} » est un namespace, un pod ou un conteneur : Orbit ne peut ni le créer, ni le renommer, ni le supprimer.",
     "teleport_login_required": "Votre session Teleport a expiré ou n'existe pas : lancez `tsh login` dans un terminal (puis `tsh kube login <cluster>` si besoin) et reconnectez-vous. Message de tsh : {{detail}}",
     "teleport_unreachable": "Le proxy Teleport est injoignable (réseau, VPN ?) : {{detail}}",
-    "no_current_context": "Le kubeconfig n'a pas de contexte courant : indiquez un contexte dans la connexion."
+    "no_current_context": "Le kubeconfig n'a pas de contexte courant : indiquez un contexte dans la connexion.",
+    "newline_name": "Ce dossier contient un nom de fichier avec un retour à la ligne, qu'Orbit ne sait pas gérer (renommez-le depuis le shell du conteneur) : {{detail}}"
   }
 }

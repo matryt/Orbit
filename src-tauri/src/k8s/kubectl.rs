@@ -149,6 +149,25 @@ impl CommandOutput {
     }
 }
 
+/// The kubeconfig kubectl would use by default (`$KUBECONFIG` when it names a single file,
+/// else `~/.kube/config` when it exists), passed explicitly with `--kubeconfig`: commands run
+/// in an external terminal, whose shell may define another `KUBECONFIG`, then read the same
+/// file as Orbit. `None` (kubectl's own default) when `$KUBECONFIG` lists several files, which
+/// `--kubeconfig` cannot express.
+fn default_kubeconfig(env: Option<&std::ffi::OsStr>, home: Option<&Path>) -> Option<String> {
+    if let Some(value) = env.filter(|v| !v.is_empty()) {
+        let files: Vec<PathBuf> = std::env::split_paths(value)
+            .filter(|p| !p.as_os_str().is_empty())
+            .collect();
+        return match files.as_slice() {
+            [single] => Some(single.to_string_lossy().into_owned()),
+            _ => None,
+        };
+    }
+    let path = home?.join(".kube").join("config");
+    path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
 /// A resolved `kubectl` with its global flags, ready to run commands.
 #[derive(Debug, Clone)]
 pub struct Kubectl {
@@ -161,8 +180,15 @@ pub struct Kubectl {
 
 impl Kubectl {
     pub fn new(settings: &KubectlSettings) -> Result<Self, AppError> {
+        let mut settings = settings.clone();
+        if non_blank(&settings.kubeconfig).is_none() {
+            settings.kubeconfig = default_kubeconfig(
+                std::env::var_os("KUBECONFIG").as_deref(),
+                dirs::home_dir().as_deref(),
+            );
+        }
         Ok(Self {
-            program: locate_kubectl(settings)?,
+            program: locate_kubectl(&settings)?,
             global_args: settings.global_args(),
             path_env: augmented_path(),
             context: non_blank(&settings.context).map(str::to_string),
@@ -494,6 +520,15 @@ pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
             stderr,
         ));
     }
+    if remote_has("entry name contains a line break") {
+        return AppError::Kubernetes(with_stderr(
+            coded(
+                "k8s.newline_name",
+                "This folder holds a file name with a line break, which Orbit cannot handle.",
+            ),
+            stderr,
+        ));
+    }
     if remote_has("file exists") {
         return AppError::Kubernetes(coded(
             "k8s.already_exists",
@@ -691,6 +726,35 @@ mod tests {
         // kubectl's own lines may name a pod, not a remote path.
         let pod = "Error from server (NotFound): pods \"forbidden-api\" not found";
         assert_eq!(classify_error(pod, Some(1)).code(), Some("k8s.not_found"));
+    }
+
+    #[test]
+    fn default_kubeconfig_choice() {
+        use std::ffi::OsStr;
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        assert_eq!(
+            default_kubeconfig(Some(OsStr::new("/tmp/one")), None).as_deref(),
+            Some("/tmp/one")
+        );
+        let several = format!("/tmp/a{sep}/tmp/b");
+        assert_eq!(default_kubeconfig(Some(OsStr::new(&several)), None), None);
+
+        let home = std::env::temp_dir().join(format!("orbit-kube-{}", fastrand::u64(..)));
+        assert_eq!(default_kubeconfig(None, Some(&home)), None);
+        std::fs::create_dir_all(home.join(".kube")).unwrap();
+        std::fs::write(home.join(".kube").join("config"), "").unwrap();
+        let found = default_kubeconfig(Some(OsStr::new("")), Some(&home)).unwrap();
+        assert!(found.ends_with("config"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn classify_newline_names() {
+        let err = classify_error(
+            "/srv/data: entry name contains a line break\ncommand terminated with exit code 1",
+            Some(1),
+        );
+        assert_eq!(err.code(), Some("k8s.newline_name"));
     }
 
     #[test]

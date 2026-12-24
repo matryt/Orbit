@@ -86,6 +86,9 @@ export const NewConnectionModal: React.FC = () => {
   // Bumped whenever a setting changes: a test answering after that is about settings no longer
   // shown, and its result is discarded.
   const testGeneration = useRef(0);
+  // A Kubernetes test is running: invalidating it also ends its loading state, and only the
+  // current test may end it when it completes.
+  const k8sTestPending = useRef(false);
 
   // SFTP state
   const [host, setHost] = useState('');
@@ -432,6 +435,10 @@ export const NewConnectionModal: React.FC = () => {
   function invalidateTest() {
     testGeneration.current += 1;
     setTestResult(null);
+    if (k8sTestPending.current) {
+      k8sTestPending.current = false;
+      setIsTesting(false);
+    }
   }
 
   const handleBrowseK8sFile = async (setter: (value: string) => void, title: string) => {
@@ -453,6 +460,7 @@ export const NewConnectionModal: React.FC = () => {
     if (type === 'k8s') {
       const generation = testGeneration.current;
       const current = () => generation === testGeneration.current;
+      k8sTestPending.current = true;
       setIsTesting(true);
       try {
         const res = await storageApi.testK8sConnection({
@@ -471,7 +479,10 @@ export const NewConnectionModal: React.FC = () => {
         });
         setShowLogs(true);
       } finally {
-        setIsTesting(false);
+        if (current()) {
+          k8sTestPending.current = false;
+          setIsTesting(false);
+        }
       }
       return;
     }

@@ -11,8 +11,9 @@ use crate::k8s::path::Location;
 /// On Windows the command may go through PowerShell, whose older versions drop the double
 /// quotes of the arguments given to native programs and mangle quoted ones. So the script
 /// holds no double quotes (field splitting and globbing are disabled instead), and the path
-/// holds neither quotes nor spaces once encoded.
-const SHELL_SCRIPT: &str = "set -f; IFS=; d=$(printf %b $1); cd -- $d 2>/dev/null; \
+/// holds neither quotes nor spaces once encoded. The `/` added before decoding keeps a
+/// trailing line break of the folder name, which the command substitution would remove.
+const SHELL_SCRIPT: &str = "set -f; IFS=; d=$(printf %b $1/); cd -- $d 2>/dev/null; \
      unset IFS; set +f; if command -v bash >/dev/null 2>&1; then exec bash; fi; exec sh";
 
 /// Writes every byte of `path` other than ASCII letters, digits and `/._-` as a `\0NNN` octal

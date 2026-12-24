@@ -51,9 +51,22 @@ pub fn posix_quote(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', "'\\''"))
 }
 
-/// Échappe un argument pour PowerShell en l'entourant d'apostrophes simples (`' -> ''`).
+/// Échappe un argument pour PowerShell en l'entourant d'apostrophes simples.
+///
+/// PowerShell traite aussi les apostrophes typographiques `‘ ’ ‚ ‛` comme des délimiteurs de
+/// chaîne : chacune est doublée comme `'`, sinon elle fermerait la chaîne et la suite serait
+/// interprétée comme du code.
 pub fn powershell_quote(arg: &str) -> String {
-    format!("'{}'", arg.replace('\'', "''"))
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('\'');
+    for c in arg.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1295,6 +1308,11 @@ Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
     fn test_powershell_quote() {
         assert_eq!(powershell_quote("normal"), "'normal'");
         assert_eq!(powershell_quote("has 'quote'"), "'has ''quote'''");
+        // Typographic apostrophes close a PowerShell string too.
+        assert_eq!(
+            powershell_quote("ctx\u{2019}; calc; \u{2018}x\u{201A}\u{201B}"),
+            "'ctx\u{2019}\u{2019}; calc; \u{2018}\u{2018}x\u{201A}\u{201A}\u{201B}\u{201B}'"
+        );
     }
 
     #[test]

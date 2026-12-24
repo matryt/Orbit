@@ -43,8 +43,9 @@ const LINKS_MARKER: &str = "//orbit-links//";
 ///   the argument size limit (BusyBox `find -exec {} +` does not, and still exits with 0).
 ///   The exit status of `find` is checked, so a failed listing is an error, not an empty
 ///   directory. Without `find`/`xargs` (minimal images), `stat` runs once per entry.
-/// - Names holding a line break are left out: one entry per line could not represent them,
-///   and a truncated name could designate another file.
+/// - A directory holding a name with a line break fails to list (`k8s.newline_name`): one
+///   entry per line cannot represent it, and skipping it would let a recursive download or a
+///   size computation report success without it.
 /// - `stat -L` reports what links point to; its failures (broken links) are ignored. Links
 ///   are listed again after the marker, which also catches broken ones.
 const LIST_SCRIPT: &str = r#"command -v stat >/dev/null 2>&1 || exit 127
@@ -55,6 +56,9 @@ if ! cd -- "$1" 2>/dev/null; then
 fi
 nl='
 '
+for f in .[!.]* ..?* *; do
+  case $f in *"$nl"*) echo "$1: entry name contains a line break" >&2; exit 1 ;; esac
+done
 if command -v find >/dev/null 2>&1 && command -v xargs >/dev/null 2>&1; then
   { r=$( { { find . -mindepth 1 -maxdepth 1 ! -name "*$nl*" -print0 3>&- 4>&-; echo $? >&3; } | xargs -0 sh -c 'stat -L -c "$0" -- "$@" 2>/dev/null; exit 0' "$ORBIT_FMT" >&4 3>&-; } 3>&1 ) || exit 1; } 4>&1
   [ "$r" = 0 ] || exit 1
@@ -73,19 +77,44 @@ else
 fi
 exit 0"#;
 
-/// Replaces the upload destination `$2` with the staging file `$1` once it holds the `$3`
-/// bytes sent.
+/// Shell prelude of the upload scripts, which get the staging file name as `$1` and the
+/// destination as `$2`. Sets `d` to the destination, resolved when it is a link (an upload
+/// writes through links, like an editor saving the file a link points to), and `t` to the
+/// staging file, in the same directory as `d`: the final `mv` is then a rename within one file
+/// system, never a copy that could leave a half-written file.
 ///
-/// - A link is written through: its target is replaced and the link kept, like an editor
-///   saving the file it points to.
-/// - A directory destination is refused ([`EXIT_IS_DIRECTORY`]): `mv` would move the file
-///   into it.
+/// `readlink`'s output gets a sentinel `/` so that the command substitution keeps a trailing
+/// line break of the target's name; the sentinel and `readlink`'s own line break are removed.
+macro_rules! resolve_upload_paths {
+    () => {
+        r#"nl='
+'
+d=$2
+if [ -h "$d" ]; then
+  d=$(readlink -f -- "$d" && echo /) || exit 1
+  d=${d%/}; d=${d%"$nl"}
+fi
+t=${d%/*}/$1
+"#
+    };
+}
+
+/// Streams stdin into the staging file, private from creation: it may sit in a directory
+/// others can read.
+const SEND_UPLOAD_SCRIPT: &str = concat!(resolve_upload_paths!(), r#"umask 077; exec cat > "$t""#);
+
+/// Removes the staging file of a failed or cancelled upload.
+const REMOVE_STAGING_SCRIPT: &str = concat!(resolve_upload_paths!(), r#"exec rm -f -- "$t""#);
+
+/// Replaces the destination with the staging file once it holds the `$3` bytes sent.
+///
+/// - A directory destination is refused (exit 21): `mv` would move the file into it.
 /// - The mode of the replaced file is kept; a new file gets the default mode (0666 minus the
 ///   umask). If the mode cannot be read or applied, the destination is left untouched.
-const FINALIZE_UPLOAD_SCRIPT: &str = r#"d=$2
-if [ -h "$d" ]; then d=$(readlink -f -- "$d") || exit 1; fi
-if [ -d "$d" ]; then echo "$2: Is a directory" >&2; exit 21; fi
-s=$(stat -c %s -- "$1") || exit 1
+const FINALIZE_UPLOAD_SCRIPT: &str = concat!(
+    resolve_upload_paths!(),
+    r#"if [ -d "$d" ]; then echo "$2: Is a directory" >&2; exit 21; fi
+s=$(stat -c %s -- "$t") || exit 1
 if [ "$s" != "$3" ]; then echo "incomplete upload ($s of $3 bytes)" >&2; exit 5; fi
 if [ -e "$d" ]; then
   m=$(stat -c %a -- "$d") || exit 1
@@ -93,8 +122,9 @@ else
   u=$(umask) || exit 1
   m=$(printf '%o' $(( 0666 & ~0$u ))) || exit 1
 fi
-chmod "$m" "$1" || exit 1
-exec mv -f -- "$1" "$d""#;
+chmod "$m" "$t" || exit 1
+exec mv -f -- "$t" "$d""#
+);
 
 /// Upper bound for the cleanup after a failed or cancelled upload.
 const CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -276,14 +306,6 @@ fn check_account_name(name: &str) -> Result<(), AppError> {
         ));
     }
     Ok(())
-}
-
-/// Parent directory of an absolute container path.
-fn parent_dir(path: &str) -> &str {
-    match path.trim_end_matches('/').rfind('/') {
-        Some(0) | None => "/",
-        Some(idx) => &path[..idx],
-    }
 }
 
 pub struct K8sProvider {
@@ -510,12 +532,14 @@ impl K8sProvider {
         }
     }
 
-    /// Streams the local file into `tmp` in the container. Returns the bytes sent.
+    /// Streams the local file into the staging file `tmp` (a name, see
+    /// [`SEND_UPLOAD_SCRIPT`]) for the destination `dst`. Returns the bytes sent.
     async fn send_file(
         &self,
         local_path: &PathBuf,
         target: &ExecTarget,
         tmp: &str,
+        dst: &str,
         transfer: &mut TransferHandle,
     ) -> Result<u64, AppError> {
         let mut file = tokio::fs::File::open(local_path).await.map_err(|e| {
@@ -531,12 +555,11 @@ impl K8sProvider {
         let total = file.metadata().await.map(|m| m.len()).unwrap_or(0);
         transfer.start(total);
 
-        // Private from creation: the staging file may sit in a directory others can read.
         let mut cmd = self.kubectl.command(&Self::exec_args(
             target,
             true,
-            r#"umask 077; exec cat > "$1""#,
-            &[tmp],
+            SEND_UPLOAD_SCRIPT,
+            &[tmp, dst],
         ));
         cmd.stdin(Stdio::piped()).stdout(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| self.kubectl.spawn_error(e))?;
@@ -589,10 +612,10 @@ impl K8sProvider {
 
     /// Best-effort removal of an upload's staging file, bounded in time so that cancelling a
     /// stalled upload does not wait for another slow command.
-    async fn remove_staging(&self, target: &ExecTarget, tmp: &str) {
+    async fn remove_staging(&self, target: &ExecTarget, tmp: &str, dst: &str) {
         let _ = tokio::time::timeout(
             CLEANUP_TIMEOUT,
-            self.exec(target, r#"exec rm -f -- "$1""#, &[tmp]),
+            self.exec(target, REMOVE_STAGING_SCRIPT, &[tmp, dst]),
         )
         .await;
     }
@@ -749,17 +772,17 @@ impl StorageProvider for K8sProvider {
         if dst == "/" {
             return Err(virtual_level_error(&remote_path));
         }
-        // Written next to the destination, then renamed: a failed or cancelled upload never
-        // leaves a truncated destination behind.
-        let tmp = path::join(
-            parent_dir(&dst),
-            &format!(".orbit-{}.part", fastrand::u64(..)),
-        );
+        // Written next to the (resolved) destination, then renamed: a failed or cancelled
+        // upload never leaves a truncated destination behind.
+        let tmp = format!(".orbit-{}.part", fastrand::u64(..));
 
-        let sent = match self.send_file(&local_path, &target, &tmp, transfer).await {
+        let sent = match self
+            .send_file(&local_path, &target, &tmp, &dst, transfer)
+            .await
+        {
             Ok(sent) => sent,
             Err(e) => {
-                self.remove_staging(&target, &tmp).await;
+                self.remove_staging(&target, &tmp, &dst).await;
                 return Err(e);
             }
         };
@@ -769,7 +792,7 @@ impl StorageProvider for K8sProvider {
             .exec(&target, FINALIZE_UPLOAD_SCRIPT, &[&tmp, &dst, &sent])
             .await
         {
-            self.remove_staging(&target, &tmp).await;
+            self.remove_staging(&target, &tmp, &dst).await;
             return Err(e);
         }
         transfer.complete();
@@ -1011,13 +1034,6 @@ mod tests {
         assert!(check_account_name("a:b").is_err());
         assert!(check_account_name("a b").is_err());
         assert!(check_account_name("").is_err());
-    }
-
-    #[test]
-    fn parent_dirs() {
-        assert_eq!(parent_dir("/a/b.txt"), "/a");
-        assert_eq!(parent_dir("/b.txt"), "/");
-        assert_eq!(parent_dir("/a/b/"), "/a");
     }
 
     #[test]
