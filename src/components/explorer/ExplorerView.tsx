@@ -313,7 +313,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   // Keyboard navigation & shortcuts inside list
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // If a modal is open, let modal handle keys
-    if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget || shareTarget) return;
+    if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget || shareTarget || portForwardPod) return;
 
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'v' && pasteAvailable && !isReadOnlyList) {
@@ -1492,7 +1492,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               )}
 
               {/* Paste into this folder */}
-              {contextMenu.file.is_dir && pasteAvailable && (
+              {contextMenu.file.is_dir && pasteAvailable && (isLocal || !isReadOnlyListing(activeProfile, contextMenu.file.path)) && (
                 <button
                   type="button"
                   onClick={() => handlePaste(contextMenu.file!.path)}
@@ -1503,8 +1503,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
-              {/* Recursive folder size */}
-              {contextMenu.file.is_dir && (
+              {/* Recursive folder size (not for Kubernetes namespaces and pods) */}
+              {contextMenu.file.is_dir && (isLocal || !isK8sVirtualListing(activeProfile, contextMenu.file.path)) && (
                 <button
                   type="button"
                   onClick={() => handleComputeSize(contextMenu.file!)}

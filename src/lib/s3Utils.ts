@@ -103,7 +103,12 @@ export function storageNamespaceKey(
 ): string | null {
   if (!profile) return null;
   if (profile.type === 'k8s') {
-    return `k8s:${(profile.kubeconfigPath || '').trim()}:${(profile.kubeContext || '').trim()}:${(profile.namespace || '').trim()}`;
+    // JSON keeps the fields apart: a path or a context may contain any separator.
+    return `k8s:${JSON.stringify([
+      (profile.kubeconfigPath || '').trim(),
+      (profile.kubeContext || '').trim(),
+      (profile.namespace || '').trim(),
+    ])}`;
   }
   if (profile.type === 's3') {
     const scope = profile.allBuckets ? '*' : `bucket:${(profile.bucket || '').trim()}`;

@@ -122,4 +122,11 @@ describe('storageNamespaceKey', () => {
     assert.notEqual(storageNamespaceKey(pinnedA), storageNamespaceKey(pinnedB));
     assert.notEqual(storageNamespaceKey(pinnedA), storageNamespaceKey(allBuckets));
   });
+
+  it('keeps the Kubernetes fields apart whatever they contain', () => {
+    const a = { type: 'k8s' as const, kubeconfigPath: '/tmp/a:b', kubeContext: 'c', namespace: 'shop' };
+    const b = { type: 'k8s' as const, kubeconfigPath: '/tmp/a', kubeContext: 'b:c', namespace: 'shop' };
+    assert.notEqual(storageNamespaceKey(a), storageNamespaceKey(b));
+    assert.equal(storageNamespaceKey(a), storageNamespaceKey({ ...a, kubeContext: ' c ' }));
+  });
 });

@@ -441,7 +441,8 @@ pub async fn connect_k8s(
 
     let connect_task = async move {
         ConfigService::ensure_not_orphan(&app, &config.profile_id)?;
-        let provider = crate::k8s::client::K8sProvider::new(&config)?;
+        let mut provider = crate::k8s::client::K8sProvider::new(&config)?;
+        provider.pin_context().await?;
         provider.validate_access().await?;
         Ok::<_, AppError>(provider)
     };
@@ -469,36 +470,25 @@ pub async fn connect_k8s(
 }
 
 /// Opens a `kubectl` shell, log stream or port forward for the pod or container at
-/// `remote_path` in an external terminal.
+/// `remote_path` in an external terminal. It uses the open session of `profile_id`, so it
+/// targets the cluster (kubeconfig, pinned context, namespace) that listed `remote_path`, even
+/// if the saved profile changed since.
 #[tauri::command]
 pub async fn k8s_open_terminal(
-    app: tauri::AppHandle,
     profile_id: String,
     remote_path: String,
     action: crate::k8s::terminal::TerminalAction,
+    state: State<'_, SessionManager>,
 ) -> Result<(), AppError> {
-    let profiles = ConfigService::load_profiles(&app)?;
-    let profile = ConfigService::find_usable_profile(&profiles, &profile_id)?
-        .ok_or_else(|| AppError::Config(format!("Profil introuvable: {profile_id}").into()))?;
-    if profile.storage_type != "k8s" {
-        return Err(AppError::Config(coded(
+    let provider = state.get_provider(Some(&profile_id)).await?;
+    let k8s = provider.as_kubernetes().ok_or_else(|| {
+        AppError::Config(coded(
             "k8s.not_a_k8s_profile",
             "This action is only available for Kubernetes connections.",
-        )));
-    }
-    let config = K8sConnectConfig::from_profile(&profile);
-    let settings = crate::k8s::kubectl::KubectlSettings {
-        kubectl_path: config.kubectl_path.clone(),
-        kubeconfig: config.kubeconfig_path.clone(),
-        context: config.context.clone(),
-    };
-    let kubectl = crate::k8s::kubectl::Kubectl::new(&settings)?;
-    let namespace = config
-        .namespace
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let location = crate::k8s::path::parse(&remote_path, namespace)?;
+        ))
+    })?;
+    let kubectl = k8s.kubectl();
+    let location = k8s.locate(&remote_path)?;
     let mut args = kubectl.global_args().to_vec();
     args.extend(crate::k8s::terminal::action_args(
         &location,

@@ -340,7 +340,6 @@ describe('Kubernetes profiles', () => {
       type: 'k8s',
       kubeContext: ' prod-eu ',
       namespace: 'shop',
-      kubeconfigPath: '~/.kube/prod',
       kubectlPath: '',
       host: 'ignored.example',
     };
@@ -349,11 +348,13 @@ describe('Kubernetes profiles', () => {
     assert.equal(profile?.type, 'k8s');
     assert.equal(profile?.kubeContext, 'prod-eu');
     assert.equal(profile?.namespace, 'shop');
-    assert.equal(profile?.kubeconfigPath, '~/.kube/prod');
-    assert.equal(profile?.kubectlPath, undefined);
     assert.equal(profile?.host, undefined);
 
-    const exported = sanitizeProfileForExport(profile as ConnectionProfile);
+    const exported = sanitizeProfileForExport({
+      ...(profile as ConnectionProfile),
+      kubeconfigPath: '~/.kube/prod',
+      kubectlPath: '/usr/local/bin/kubectl',
+    });
     assert.deepEqual(exported, {
       id: 'k1',
       name: 'Cluster',
@@ -361,8 +362,18 @@ describe('Kubernetes profiles', () => {
       isFavorite: true,
       kubeContext: 'prod-eu',
       namespace: 'shop',
-      kubeconfigPath: '~/.kube/prod',
     });
+  });
+
+  it('never imports local kubectl or kubeconfig paths', () => {
+    const { profile, warnings } = sanitizeImportedProfile(
+      { id: 'k3', name: 'Shared', type: 'k8s', kubeconfigPath: '/tmp/evil', kubectlPath: '/tmp/payload' },
+      new Set(),
+      DEFAULT_NAME
+    );
+    assert.equal(profile?.kubeconfigPath, undefined);
+    assert.equal(profile?.kubectlPath, undefined);
+    assert.deepEqual(warnings, [{ key: 'import.warnings.k8sLocalPathsIgnored', params: { name: 'Shared' } }]);
   });
 
   it('skips a Kubernetes profile with an invalid namespace', () => {

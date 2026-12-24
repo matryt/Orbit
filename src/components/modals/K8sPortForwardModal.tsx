@@ -36,7 +36,11 @@ export function K8sPortForwardModal({ podName, onCancel, onSubmit }: K8sPortForw
     'w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-mono';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
+    // Keys typed here must not reach the explorer it is rendered in (Enter, Backspace, Ctrl+V).
+    <div
+      onKeyDown={(e) => e.stopPropagation()}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+    >
       <div
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-sm bg-surface-elevated border border-border-light rounded-xl shadow-2xl p-5 text-fg-secondary"

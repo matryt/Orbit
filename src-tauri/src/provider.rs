@@ -128,6 +128,12 @@ pub trait StorageProvider: Send + Sync {
         false
     }
 
+    /// The Kubernetes provider behind this session, for the actions specific to it (shell,
+    /// logs, port-forward), which must target the cluster this session browses.
+    fn as_kubernetes(&self) -> Option<&crate::k8s::client::K8sProvider> {
+        None
+    }
+
     /// Cheap check that the underlying connection is still open. Providers without a
     /// long-lived session (S3) are always connected.
     fn is_connected(&self) -> bool {

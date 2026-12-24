@@ -26,7 +26,8 @@ export type ImportWarningKey =
   | 'import.warnings.bastionSkipped'
   | 'import.warnings.jsonSyntax'
   | 'import.warnings.jsonInvalid'
-  | 'import.warnings.ambiguousBastion';
+  | 'import.warnings.ambiguousBastion'
+  | 'import.warnings.k8sLocalPathsIgnored';
 
 /**
  * Translatable message (key in the `modals` namespace). A warning caused by a field validation
@@ -217,14 +218,17 @@ export function sanitizeImportedProfile(
       });
       return { profile: null, warnings, originalId: rawId };
     }
+    // The kubectl and kubeconfig paths choose local programs to run (kubectl, and the
+    // credential plugins a kubeconfig declares): an imported file must not decide them.
+    if (text(raw.kubeconfigPath) || text(raw.kubectlPath)) {
+      warnings.push({ key: 'import.warnings.k8sLocalPathsIgnored', params: { name } });
+    }
     const profile: ConnectionProfile = {
       id,
       name,
       type: 'k8s',
       kubeContext: text(raw.kubeContext),
       namespace,
-      kubeconfigPath: text(raw.kubeconfigPath),
-      kubectlPath: text(raw.kubectlPath),
       isFavorite,
       ...(folder ? { folder } : {}),
       status: 'idle',

@@ -208,6 +208,7 @@
     "unreachable": "The Kubernetes API server cannot be reached: {{detail}}",
     "virtual_level": "\"{{path}}\" is a namespace, a pod or a container: Orbit cannot create, rename or delete it.",
     "teleport_login_required": "Your Teleport session has expired or is missing: run `tsh login` in a terminal (then `tsh kube login <cluster>` if needed), and reconnect. tsh said: {{detail}}",
-    "teleport_unreachable": "The Teleport proxy cannot be reached (network, VPN?): {{detail}}"
+    "teleport_unreachable": "The Teleport proxy cannot be reached (network, VPN?): {{detail}}",
+    "no_current_context": "The kubeconfig has no current context: set a context in the connection."
   }
 }

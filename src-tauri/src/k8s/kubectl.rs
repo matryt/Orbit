@@ -155,6 +155,8 @@ pub struct Kubectl {
     program: PathBuf,
     global_args: Vec<String>,
     path_env: OsString,
+    /// Context passed with `--context`; `None` while kubectl uses the kubeconfig's current one.
+    context: Option<String>,
 }
 
 impl Kubectl {
@@ -163,7 +165,35 @@ impl Kubectl {
             program: locate_kubectl(settings)?,
             global_args: settings.global_args(),
             path_env: augmented_path(),
+            context: non_blank(&settings.context).map(str::to_string),
         })
+    }
+
+    pub fn context(&self) -> Option<&str> {
+        self.context.as_deref()
+    }
+
+    /// Without an explicit context, reads the kubeconfig's current context once and passes it
+    /// explicitly from then on: running `kubectl config use-context` elsewhere then cannot send
+    /// the following operations of this session to another cluster. Returns the context used.
+    pub async fn pin_current_context(&mut self) -> Result<String, AppError> {
+        if let Some(ctx) = &self.context {
+            return Ok(ctx.clone());
+        }
+        let out = self.run(&["config", "current-context"]).await?;
+        let ctx = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !out.success() || ctx.is_empty() {
+            return Err(AppError::Config(with_stderr(
+                coded(
+                    "k8s.no_current_context",
+                    "The kubeconfig has no current context: choose a context in the connection.",
+                ),
+                &out.stderr,
+            )));
+        }
+        self.global_args.push(format!("--context={ctx}"));
+        self.context = Some(ctx.clone());
+        Ok(ctx)
     }
 
     pub fn program(&self) -> &Path {
@@ -268,6 +298,30 @@ fn with_stderr(detail: ErrorDetail, stderr: &str) -> ErrorDetail {
     detail.with("detail", last_line(stderr))
 }
 
+/// True for a line written by kubectl or a credential plugin rather than by the command run
+/// in the container: kubectl's `error: ...` / `Error from server ...` / `Unable to connect
+/// ...`, klog lines (`E1224 10:00:00.000000 ...`), container runtime messages, and `tsh`'s
+/// `ERROR: ...`.
+fn is_kubectl_line(line: &str) -> bool {
+    let l = line.trim_start().to_lowercase();
+    const PREFIXES: [&str; 6] = [
+        "error:",
+        "error from server",
+        "unable to connect to the server",
+        "the connection to the server",
+        "oci runtime exec failed",
+        "command terminated with exit code",
+    ];
+    if PREFIXES.iter().any(|p| l.starts_with(p)) {
+        return true;
+    }
+    let b = l.as_bytes();
+    b.len() > 6
+        && matches!(b[0], b'i' | b'w' | b'e' | b'f')
+        && b[1..5].iter().all(u8::is_ascii_digit)
+        && b[5] == b' '
+}
+
 /// True when the failing credential plugin is Teleport's `tsh` (`tsh kube credentials`,
 /// written in the kubeconfig by `tsh kube login`). `lower` is the lowercased stderr.
 fn is_teleport_failure(lower: &str) -> bool {
@@ -325,7 +379,15 @@ fn teleport_error(stderr: &str, lower: &str) -> AppError {
 /// scripts ([`EXIT_NOT_FOUND`], [`EXIT_EXISTS`]) come through unchanged.
 pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
     let lower = stderr.to_lowercase();
-    let has = |needle: &str| lower.contains(needle);
+    // Cluster diagnostics are only searched in the lines written by kubectl (and its
+    // credential plugins), filesystem ones only in the lines of the commands run in the
+    // container: those quote paths, and a file named `unauthorized.log` must not turn a
+    // missing file into an authentication error.
+    let (client, remote): (Vec<&str>, Vec<&str>) = stderr.lines().partition(|l| is_kubectl_line(l));
+    let client = client.join("\n").to_lowercase();
+    let remote = remote.join("\n").to_lowercase();
+    let has = |needle: &str| client.contains(needle);
+    let remote_has = |needle: &str| remote.contains(needle);
 
     // The container has no `sh` (distroless image): nothing can be browsed.
     if has("executable file not found")
@@ -379,7 +441,7 @@ pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
             stderr,
         ));
     }
-    if has("unauthorized")
+    if has("(unauthorized)")
         || has("must be logged in")
         || has("invalid_grant")
         || has("token has expired")
@@ -392,7 +454,7 @@ pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
             stderr,
         ));
     }
-    if has("forbidden") {
+    if has("(forbidden)") || has(" is forbidden") {
         return AppError::PermissionDenied(with_stderr(
             coded(
                 "k8s.forbidden",
@@ -432,13 +494,13 @@ pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
             stderr,
         ));
     }
-    if has("file exists") {
+    if remote_has("file exists") {
         return AppError::Kubernetes(coded(
             "k8s.already_exists",
             "The destination already exists.",
         ));
     }
-    if has("read-only file system") {
+    if remote_has("read-only file system") {
         return AppError::PermissionDenied(with_stderr(
             coded(
                 "k8s.read_only",
@@ -447,7 +509,7 @@ pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
             stderr,
         ));
     }
-    if has("permission denied") || has("operation not permitted") {
+    if remote_has("permission denied") || remote_has("operation not permitted") {
         return AppError::PermissionDenied(with_stderr(
             coded(
                 "k8s.permission_denied",
@@ -480,7 +542,7 @@ pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
         }
         _ => {}
     }
-    if has("no such file or directory") {
+    if remote_has("no such file or directory") {
         return AppError::NotFound(with_stderr(
             coded(
                 "k8s.path_not_found",
@@ -611,6 +673,40 @@ mod tests {
                 "stderr: {stderr}"
             );
         }
+    }
+
+    #[test]
+    fn classify_ignores_cluster_words_in_remote_paths() {
+        let missing = "stat: cannot statx '/var/log/unauthorized.log': No such file or directory\n\
+            command terminated with exit code 1";
+        assert_eq!(
+            classify_error(missing, Some(1)).code(),
+            Some("k8s.path_not_found")
+        );
+        let denied = "rm: cannot remove '/srv/forbidden/context does not exist': Permission denied";
+        assert_eq!(
+            classify_error(denied, Some(1)).code(),
+            Some("k8s.permission_denied")
+        );
+        // kubectl's own lines may name a pod, not a remote path.
+        let pod = "Error from server (NotFound): pods \"forbidden-api\" not found";
+        assert_eq!(classify_error(pod, Some(1)).code(), Some("k8s.not_found"));
+    }
+
+    #[test]
+    fn kubectl_lines() {
+        assert!(is_kubectl_line(
+            "error: You must be logged in to the server (Unauthorized)"
+        ));
+        assert!(is_kubectl_line(
+            "Error from server (Forbidden): pods is forbidden"
+        ));
+        assert!(is_kubectl_line(
+            "E1224 10:00:00.000000   12345 memcache.go:265] couldn't get current server API group list"
+        ));
+        assert!(is_kubectl_line("ERROR: Your credentials have expired"));
+        assert!(!is_kubectl_line("rm: cannot remove 'x': Permission denied"));
+        assert!(!is_kubectl_line("/data/E1234 x: No such file or directory"));
     }
 
     #[test]

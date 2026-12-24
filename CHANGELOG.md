@@ -14,6 +14,9 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
   - Le cluster se parcourt comme des dossiers : namespaces, pods, conteneurs, puis le système de fichiers de chaque conteneur. Aperçu, envoi, téléchargement, édition locale, création, renommage, copie, suppression et permissions fonctionnent dans les conteneurs (shell `sh` requis : GNU coreutils et BusyBox sont pris en charge, pas les images « distroless »).
   - Menu clic droit sur un pod ou un conteneur : terminal (`kubectl exec`), suivi des logs (`kubectl logs -f`) et port-forward (`kubectl port-forward`, lié à `127.0.0.1`), ouverts dans le terminal externe.
   - Message dédié quand la session Teleport (`tsh`) a expiré ou que le proxy Teleport est injoignable ; plus généralement, l'échec d'un plugin d'identifiants du kubeconfig n'est plus présenté comme un serveur injoignable.
+  - Les chemins kubectl et kubeconfig d'un profil Kubernetes ne sont jamais repris d'un fichier partagé ni d'un import JSON, car ils désignent des programmes exécutés sur l'ordinateur. Ils restent modifiables localement, y compris sur un profil partagé.
+  - Sans contexte indiqué, le contexte courant du kubeconfig est lu à la connexion et gardé pour toute la session. Le shell, les logs et le port-forward réutilisent la session ouverte.
+  - Fichiers des conteneurs : les très grands dossiers sont listés en entier ; les noms contenant un retour à la ligne sont ignorés ; un envoi écrit à travers un lien symbolique, refuse un dossier comme destination, n'aboutit que si les droits du fichier remplacé ont pu être conservés, et son fichier temporaire est privé dès sa création.
 
 * **Proxy global (réglages « Réseau »)** :
   - Nouvelle fenêtre « Réseau » (icône globe en bas de la barre latérale) pour définir un proxy HTTP ou SOCKS5 applicable à toute l'application ; le mot de passe est conservé dans le trousseau du système (`network.json` ne contient aucun secret).

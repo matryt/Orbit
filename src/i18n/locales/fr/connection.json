@@ -131,7 +131,7 @@
     "k8s": {
       "kubectl_found": "kubectl : {{path}}",
       "context": "Contexte : « {{context}} »",
-      "current_context": "Contexte : contexte courant du kubeconfig",
+      "current_context": "Contexte : contexte courant du kubeconfig, « {{context}} » (gardé pour toute la session)",
       "namespaces_listed_one": "{{count}} namespace listé",
       "namespaces_listed_other": "{{count}} namespaces listés",
       "pods_listed_one": "Namespace « {{namespace}} » : {{count}} pod",
@@ -301,6 +301,7 @@
     "kubectlDialogTitle": "Choisir le binaire kubectl",
     "browse": "Parcourir…",
     "invalidNamespace": "Namespace invalide : minuscules, chiffres, « - » et « . » uniquement.",
-    "namespacePlaceholder": "Tous les namespaces"
+    "namespacePlaceholder": "Tous les namespaces",
+    "localPathsHint": "Le kubeconfig et kubectl désignent des programmes de cet ordinateur : ils ne viennent jamais du fichier partagé et restent modifiables ici (personnalisation locale)."
   }
 }

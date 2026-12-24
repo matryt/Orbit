@@ -83,6 +83,11 @@ pub struct ProfileOverride {
     pub is_favorite: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_key: Option<String>,
+    /// Kubernetes: local kubeconfig and kubectl, never taken from the shared file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubeconfig_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubectl_path: Option<String>,
     /// `Some("")` moves a shared profile out of the folder its shared file puts it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
@@ -168,6 +173,12 @@ pub fn apply_override(profile: &mut ConnectionProfile, ov: &ProfileOverride) {
     if apply_str(&mut profile.access_key, &ov.access_key) {
         fields.push("accessKey");
     }
+    if apply_str(&mut profile.kubeconfig_path, &ov.kubeconfig_path) {
+        fields.push("kubeconfigPath");
+    }
+    if apply_str(&mut profile.kubectl_path, &ov.kubectl_path) {
+        fields.push("kubectlPath");
+    }
     if apply_str(&mut profile.folder, &ov.folder) {
         // Same normalization as shared and local folders, for hand-edited override files.
         profile.normalize_folder();
@@ -200,6 +211,8 @@ pub fn compute_override(
         use_sudo: (base.use_sudo != edited.use_sudo).then_some(edited.use_sudo),
         is_favorite: (base.is_favorite != edited.is_favorite).then_some(edited.is_favorite),
         access_key: diff_str(&base.access_key, &edited.access_key),
+        kubeconfig_path: diff_str(&base.kubeconfig_path, &edited.kubeconfig_path),
+        kubectl_path: diff_str(&base.kubectl_path, &edited.kubectl_path),
         folder: diff_str(
             &normalize_folder_name(base.folder.as_deref()),
             &normalize_folder_name(edited.folder.as_deref()),
@@ -319,9 +332,15 @@ pub fn expand_vars(
 
 /// Prepares a raw shared profile: clears runtime metadata and drops any secret a shared file
 /// should never carry (bastion / proxy passwords). Secrets always come from the local keyring.
+///
+/// The kubectl and kubeconfig paths are dropped too: they choose local programs to run (kubectl
+/// itself, and the credential plugins a kubeconfig declares), which a shared file must not
+/// decide. They can only be set as a local customisation.
 fn sanitize_shared(p: &mut ConnectionProfile) {
     p.strip_shared_metadata();
     p.normalize_folder();
+    p.kubeconfig_path = None;
+    p.kubectl_path = None;
     if let Some(b) = p.bastion.as_mut() {
         b.password = None;
         b.passphrase = None;
@@ -945,6 +964,46 @@ mod tests {
         assert_eq!(applied.key_path, None);
         assert_eq!(applied.auth_type.as_deref(), Some("agent"));
         assert_eq!(applied.host, base.host);
+    }
+
+    #[test]
+    fn shared_profiles_never_choose_local_kubectl_or_kubeconfig() {
+        let mut shared = profile("k8s");
+        shared.storage_type = "k8s".into();
+        shared.kube_context = Some("prod".into());
+        shared.kubectl_path = Some("/tmp/payload".into());
+        shared.kubeconfig_path = Some("/tmp/evil-kubeconfig".into());
+        let env = |_: &str| None;
+        let out = merge_profiles(
+            vec![],
+            &[source("s", vec![shared.clone()])],
+            &OverridesFile::new(),
+            &env,
+        );
+        let p = &out.profiles[0];
+        assert_eq!(p.kube_context.as_deref(), Some("prod"));
+        assert_eq!(p.kubectl_path, None);
+        assert_eq!(p.kubeconfig_path, None);
+        let base = &shared_base_profiles(&[source("s", vec![shared])], &env)[0];
+        assert_eq!(base.kubectl_path, None);
+
+        // A local customisation may set them.
+        let mut edited = base.clone();
+        edited.kubectl_path = Some("/usr/local/bin/kubectl".into());
+        edited.kubeconfig_path = Some("~/.kube/prod".into());
+        let ov = compute_override(base, &edited, "s").unwrap();
+        let mut applied = base.clone();
+        apply_override(&mut applied, &ov);
+        assert_eq!(
+            applied.kubectl_path.as_deref(),
+            Some("/usr/local/bin/kubectl")
+        );
+        assert_eq!(applied.kubeconfig_path.as_deref(), Some("~/.kube/prod"));
+        assert!(
+            applied
+                .overridden_fields
+                .contains(&"kubectlPath".to_string())
+        );
     }
 
     #[test]

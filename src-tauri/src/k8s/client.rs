@@ -38,20 +38,66 @@ const STAT_FORMAT: &str = "%F|%s|%Y|%A|%U|%G|%n";
 const LINKS_MARKER: &str = "//orbit-links//";
 
 /// Lists the directory `$1` (`$ORBIT_FMT` is replaced with [`STAT_FORMAT`] before running).
-/// The globs cover hidden entries but not `.` and `..`; a glob that
-/// matches nothing stays literal and `stat` simply fails on it. `stat -L` reports what links
-/// point to; links are listed again after the marker, which also catches broken ones.
+///
+/// - Large directories are listed whole: `xargs` splits the entries into batches that fit
+///   the argument size limit (BusyBox `find -exec {} +` does not, and still exits with 0).
+///   The exit status of `find` is checked, so a failed listing is an error, not an empty
+///   directory. Without `find`/`xargs` (minimal images), `stat` runs once per entry.
+/// - Names holding a line break are left out: one entry per line could not represent them,
+///   and a truncated name could designate another file.
+/// - `stat -L` reports what links point to; its failures (broken links) are ignored. Links
+///   are listed again after the marker, which also catches broken ones.
 const LIST_SCRIPT: &str = r#"command -v stat >/dev/null 2>&1 || exit 127
 if ! cd -- "$1" 2>/dev/null; then
   if [ -d "$1" ]; then echo "$1: Permission denied" >&2; exit 1; fi
   if [ -e "$1" ]; then echo "$1: Not a directory" >&2; exit 20; fi
   exit 3
 fi
-set -- .[!.]* ..?* *
-stat -L -c "$ORBIT_FMT" -- "$@" 2>/dev/null
-echo '//orbit-links//'
-for f in "$@"; do [ -h "$f" ] && printf '%s\n' "$f"; done
+nl='
+'
+if command -v find >/dev/null 2>&1 && command -v xargs >/dev/null 2>&1; then
+  { r=$( { { find . -mindepth 1 -maxdepth 1 ! -name "*$nl*" -print0 3>&- 4>&-; echo $? >&3; } | xargs -0 sh -c 'stat -L -c "$0" -- "$@" 2>/dev/null; exit 0' "$ORBIT_FMT" >&4 3>&-; } 3>&1 ) || exit 1; } 4>&1
+  [ "$r" = 0 ] || exit 1
+  echo '//orbit-links//'
+  find . -mindepth 1 -maxdepth 1 -type l ! -name "*$nl*" || exit 1
+else
+  for f in .[!.]* ..?* *; do
+    case $f in *"$nl"*) continue ;; esac
+    if [ -e "$f" ] || [ -h "$f" ]; then stat -L -c "$ORBIT_FMT" -- "$f" 2>/dev/null; fi
+  done
+  echo '//orbit-links//'
+  for f in .[!.]* ..?* *; do
+    case $f in *"$nl"*) continue ;; esac
+    if [ -h "$f" ]; then printf '%s\n' "$f"; fi
+  done
+fi
 exit 0"#;
+
+/// Replaces the upload destination `$2` with the staging file `$1` once it holds the `$3`
+/// bytes sent.
+///
+/// - A link is written through: its target is replaced and the link kept, like an editor
+///   saving the file it points to.
+/// - A directory destination is refused ([`EXIT_IS_DIRECTORY`]): `mv` would move the file
+///   into it.
+/// - The mode of the replaced file is kept; a new file gets the default mode (0666 minus the
+///   umask). If the mode cannot be read or applied, the destination is left untouched.
+const FINALIZE_UPLOAD_SCRIPT: &str = r#"d=$2
+if [ -h "$d" ]; then d=$(readlink -f -- "$d") || exit 1; fi
+if [ -d "$d" ]; then echo "$2: Is a directory" >&2; exit 21; fi
+s=$(stat -c %s -- "$1") || exit 1
+if [ "$s" != "$3" ]; then echo "incomplete upload ($s of $3 bytes)" >&2; exit 5; fi
+if [ -e "$d" ]; then
+  m=$(stat -c %a -- "$d") || exit 1
+else
+  u=$(umask) || exit 1
+  m=$(printf '%o' $(( 0666 & ~0$u ))) || exit 1
+fi
+chmod "$m" "$1" || exit 1
+exec mv -f -- "$1" "$d""#;
+
+/// Upper bound for the cleanup after a failed or cancelled upload.
+const CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Fails with [`EXIT_EXISTS`] when `$2` exists (even as a broken link), else runs the rest.
 const IF_ABSENT: &str = r#"if [ -e "$2" ] || [ -h "$2" ]; then exit 17; fi; "#;
@@ -109,10 +155,21 @@ fn parse_stat_line(line: &str) -> Option<StatLine> {
 /// Lines that cannot be parsed (a name holding a line break) are skipped.
 fn parse_listing(output: &str, virtual_dir: &str) -> Vec<FileEntry> {
     let (stats, links) = output.split_once(LINKS_MARKER).unwrap_or((output, ""));
-    let links: Vec<&str> = links.lines().filter(|l| !l.is_empty()).collect();
+    // `find .` prints `./name`.
+    let links: Vec<&str> = links
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| l.strip_prefix("./").unwrap_or(l))
+        .collect();
     let mut entries: Vec<FileEntry> = stats
         .lines()
         .filter_map(parse_stat_line)
+        .map(|mut s| {
+            if let Some(name) = s.name.strip_prefix("./") {
+                s.name = name.to_string();
+            }
+            s
+        })
         .filter(|s| s.name != "." && s.name != ".." && !s.name.contains('/'))
         .map(|s| FileEntry {
             path: path::join(virtual_dir, &s.name),
@@ -266,6 +323,11 @@ impl K8sProvider {
         &self.kubectl
     }
 
+    /// See [`Kubectl::pin_current_context`]. Called once when connecting.
+    pub async fn pin_context(&mut self) -> Result<String, AppError> {
+        self.kubectl.pin_current_context().await
+    }
+
     pub fn locate(&self, path: &str) -> Result<Location, AppError> {
         path::parse(path, self.namespace.as_deref())
     }
@@ -299,7 +361,7 @@ impl K8sProvider {
         config: &K8sConnectConfig,
     ) -> Result<Vec<LogLine>, (AppError, Vec<LogLine>)> {
         let mut logs = Vec::new();
-        let provider = match Self::new(config) {
+        let mut provider = match Self::new(config) {
             Ok(p) => p,
             Err(e) => {
                 logs.push(LogLine::error(&e));
@@ -309,14 +371,14 @@ impl K8sProvider {
         logs.push(
             LogLine::info("k8s.kubectl_found").with("path", provider.kubectl.program().display()),
         );
-        match config
-            .context
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(ctx) => logs.push(LogLine::info("k8s.context").with("context", ctx)),
-            None => logs.push(LogLine::info("k8s.current_context")),
+        let explicit = provider.kubectl.context().is_some();
+        match provider.kubectl.pin_current_context().await {
+            Ok(ctx) if explicit => logs.push(LogLine::info("k8s.context").with("context", ctx)),
+            Ok(ctx) => logs.push(LogLine::info("k8s.current_context").with("context", ctx)),
+            Err(e) => {
+                logs.push(LogLine::error(&e));
+                return Err((e, logs));
+            }
         }
         match provider.validate_access().await {
             Ok(count) => {
@@ -469,9 +531,13 @@ impl K8sProvider {
         let total = file.metadata().await.map(|m| m.len()).unwrap_or(0);
         transfer.start(total);
 
-        let mut cmd =
-            self.kubectl
-                .command(&Self::exec_args(target, true, r#"exec cat > "$1""#, &[tmp]));
+        // Private from creation: the staging file may sit in a directory others can read.
+        let mut cmd = self.kubectl.command(&Self::exec_args(
+            target,
+            true,
+            r#"umask 077; exec cat > "$1""#,
+            &[tmp],
+        ));
         cmd.stdin(Stdio::piped()).stdout(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| self.kubectl.spawn_error(e))?;
         let mut stdin = child.stdin.take().expect("piped stdin");
@@ -519,6 +585,16 @@ impl K8sProvider {
             return Err(classify_error(&stderr, status.code()));
         }
         Ok(sent)
+    }
+
+    /// Best-effort removal of an upload's staging file, bounded in time so that cancelling a
+    /// stalled upload does not wait for another slow command.
+    async fn remove_staging(&self, target: &ExecTarget, tmp: &str) {
+        let _ = tokio::time::timeout(
+            CLEANUP_TIMEOUT,
+            self.exec(target, r#"exec rm -f -- "$1""#, &[tmp]),
+        )
+        .await;
     }
 
     /// Streams `path` from the container into the local `.part` file. Returns the bytes read.
@@ -576,6 +652,10 @@ impl K8sProvider {
 
 #[async_trait]
 impl StorageProvider for K8sProvider {
+    fn as_kubernetes(&self) -> Option<&K8sProvider> {
+        Some(self)
+    }
+
     async fn list_dir(&self, path: &str) -> Result<Vec<FileEntry>, AppError> {
         let location = self.locate(path)?;
         let Location::File {
@@ -679,19 +759,17 @@ impl StorageProvider for K8sProvider {
         let sent = match self.send_file(&local_path, &target, &tmp, transfer).await {
             Ok(sent) => sent,
             Err(e) => {
-                let _ = self.exec(&target, r#"exec rm -f -- "$1""#, &[&tmp]).await;
+                self.remove_staging(&target, &tmp).await;
                 return Err(e);
             }
         };
 
-        // Check the size before replacing the destination, keeping its mode when it exists.
-        let finalize = r#"s=$(stat -c %s -- "$1") || exit 1
-if [ "$s" != "$3" ]; then rm -f -- "$1"; echo "incomplete upload ($s of $3 bytes)" >&2; exit 5; fi
-if [ -e "$2" ]; then m=$(stat -c %a -- "$2") && chmod "$m" "$1"; fi
-exec mv -f -- "$1" "$2""#;
         let sent = sent.to_string();
-        if let Err(e) = self.exec(&target, finalize, &[&tmp, &dst, &sent]).await {
-            let _ = self.exec(&target, r#"exec rm -f -- "$1""#, &[&tmp]).await;
+        if let Err(e) = self
+            .exec(&target, FINALIZE_UPLOAD_SCRIPT, &[&tmp, &dst, &sent])
+            .await
+        {
+            self.remove_staging(&target, &tmp).await;
             return Err(e);
         }
         transfer.complete();
@@ -839,6 +917,20 @@ mod tests {
         assert_eq!(entries[1].size, 10);
         assert!(entries[2].is_dir && entries[2].is_symlink);
         assert!(!entries[3].is_dir && entries[3].is_symlink);
+    }
+
+    #[test]
+    fn parse_listing_of_find_output() {
+        let out = "regular file|3|1700000000|-rw-r--r--|root|root|./a|b\n\
+            directory|4096|1700000000|drwxr-xr-x|root|root|./.cache\n\
+            //orbit-links//\n./a|b\n";
+        let entries = parse_listing(out, "/prod/api/app/srv");
+        let link = entries.iter().find(|e| e.name == "a|b").unwrap();
+        assert_eq!(link.path, "/prod/api/app/srv/a|b");
+        assert!(link.is_symlink);
+        let dir = entries.iter().find(|e| e.name == ".cache").unwrap();
+        assert!(dir.is_dir && !dir.is_symlink);
+        assert_eq!(entries.len(), 2);
     }
 
     #[test]

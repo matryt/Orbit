@@ -71,7 +71,8 @@
       "bastionSkipped": "Bastion of profile '{{name}}' skipped: {{cause}}",
       "jsonSyntax": "JSON syntax error: {{detail}}",
       "jsonInvalid": "JSON syntax error: invalid JSON",
-      "ambiguousBastion": "Ambiguous bastion reference for '{{name}}': several imported profiles shared the identifier '{{id}}'."
+      "ambiguousBastion": "Ambiguous bastion reference for '{{name}}': several imported profiles shared the identifier '{{id}}'.",
+      "k8sLocalPathsIgnored": "Profile '{{name}}': kubeconfig and kubectl paths ignored. They choose programs to run on this computer and are never imported; set them in the profile if needed."
     }
   },
   "export": {

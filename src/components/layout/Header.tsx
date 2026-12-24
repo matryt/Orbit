@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { useOrbitStore } from '../../store/useOrbitStore';
-import { isK8sPodOrBelow } from '../../lib/k8sPaths';
+import { isK8sPodOrBelow, isReadOnlyListing } from '../../lib/k8sPaths';
 import {
   ChevronRight,
   Search,
@@ -62,6 +62,8 @@ export const Header: React.FC = () => {
   const isSftp = activeProfile?.type === 'sftp';
   // Kubernetes: kubectl shell from a pod or container downwards.
   const canOpenK8sShell = isK8sPodOrBelow(activeProfile, currentPath);
+  // Nothing can be created at the root of an all-buckets S3 connection nor above a container.
+  const remoteReadOnly = isReadOnlyListing(activeProfile, currentPath);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -235,7 +237,7 @@ export const Header: React.FC = () => {
         )}
 
         {/* Upload File button */}
-        {!isLocalActive && (
+        {!isLocalActive && !remoteReadOnly && (
           <button
             onClick={handleUploadClick}
             className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
@@ -246,13 +248,15 @@ export const Header: React.FC = () => {
         )}
 
         {/* New Folder button */}
-        <button
-          onClick={() => setNewFolderModalOpen(true)}
-          className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
-          title={isLocalActive ? t('header.newFolderLocal') : t('header.newFolderRemote')}
-        >
-          <FolderPlus className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
-        </button>
+        {(isLocalActive || !remoteReadOnly) && (
+          <button
+            onClick={() => setNewFolderModalOpen(true)}
+            className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
+            title={isLocalActive ? t('header.newFolderLocal') : t('header.newFolderRemote')}
+          >
+            <FolderPlus className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
+          </button>
+        )}
 
         {/* Refresh button */}
         <button

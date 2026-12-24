@@ -5,13 +5,30 @@ use serde::Deserialize;
 use crate::error::{AppError, coded};
 use crate::k8s::path::Location;
 
-/// Starts a shell in `$1` (when it exists), preferring bash.
+/// Starts a shell in the folder `$1` (when it exists), preferring bash. `$1` is encoded by
+/// [`encode_path`] and decoded with `printf %b`.
 ///
-/// The script holds no double quotes: on Windows it goes through PowerShell, whose older
-/// versions drop the double quotes of the arguments given to native programs. Field
-/// splitting (`IFS=`) and globbing (`set -f`) are disabled instead, so `$1` is used as is.
-const SHELL_SCRIPT: &str = "set -f; IFS=; cd -- $1 2>/dev/null; unset IFS; set +f; \
-     if command -v bash >/dev/null 2>&1; then exec bash; fi; exec sh";
+/// On Windows the command may go through PowerShell, whose older versions drop the double
+/// quotes of the arguments given to native programs and mangle quoted ones. So the script
+/// holds no double quotes (field splitting and globbing are disabled instead), and the path
+/// holds neither quotes nor spaces once encoded.
+const SHELL_SCRIPT: &str = "set -f; IFS=; d=$(printf %b $1); cd -- $d 2>/dev/null; \
+     unset IFS; set +f; if command -v bash >/dev/null 2>&1; then exec bash; fi; exec sh";
+
+/// Writes every byte of `path` other than ASCII letters, digits and `/._-` as a `\0NNN` octal
+/// escape for `printf %b`. The result has no quote, space or shell character, and never ends
+/// with a backslash.
+fn encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("\\0{b:03o}"));
+        }
+    }
+    out
+}
 
 /// What to run in the terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -67,7 +84,7 @@ pub fn action_args(
                 args.extend([s("-c"), s(c)]);
             }
             args.extend([s("--"), s("sh"), s("-c"), s(SHELL_SCRIPT), s("sh")]);
-            args.push(fs_path.cloned().unwrap_or_else(|| "/".to_string()));
+            args.push(encode_path(fs_path.map_or("/", String::as_str)));
         }
         TerminalAction::Logs => {
             args.extend([
@@ -131,6 +148,18 @@ mod tests {
             ]
         );
         assert!(!SHELL_SCRIPT.contains('"'));
+    }
+
+    #[test]
+    fn shell_paths_are_encoded_without_quotes_or_spaces() {
+        assert_eq!(encode_path("/var/www-1/a_b.txt"), "/var/www-1/a_b.txt");
+        assert_eq!(
+            encode_path("/tmp/a\"b c\\é"),
+            "/tmp/a\\0042b\\0040c\\0134\\0303\\0251"
+        );
+        let loc = parse("/prod/api/app/a\"b", None).unwrap();
+        let args = action_args(&loc, "/prod/api/app/a\"b", &TerminalAction::Shell).unwrap();
+        assert_eq!(args.last().map(String::as_str), Some("/a\\0042b"));
     }
 
     #[test]

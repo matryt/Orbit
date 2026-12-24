@@ -26,8 +26,7 @@ export function sanitizeProfileForExport(profile: ConnectionProfile): Partial<Co
   } else if (profile.type === 'k8s') {
     if (profile.kubeContext) exported.kubeContext = profile.kubeContext;
     if (profile.namespace) exported.namespace = profile.namespace;
-    if (profile.kubeconfigPath) exported.kubeconfigPath = profile.kubeconfigPath;
-    if (profile.kubectlPath) exported.kubectlPath = profile.kubectlPath;
+    // kubeconfigPath / kubectlPath are local: an import ignores them, so they are not exported.
   } else if (profile.type === 'sftp') {
     if (profile.host) exported.host = profile.host;
     if (profile.port) exported.port = profile.port;

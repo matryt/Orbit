@@ -131,7 +131,7 @@
     "k8s": {
       "kubectl_found": "kubectl: {{path}}",
       "context": "Context: “{{context}}”",
-      "current_context": "Context: current context of the kubeconfig",
+      "current_context": "Context: current context of the kubeconfig, “{{context}}” (kept for the whole session)",
       "namespaces_listed_one": "{{count}} namespace listed",
       "namespaces_listed_other": "{{count}} namespaces listed",
       "pods_listed_one": "Namespace “{{namespace}}”: {{count}} pod",
@@ -301,6 +301,7 @@
     "kubectlDialogTitle": "Choose the kubectl binary",
     "browse": "Browse…",
     "invalidNamespace": "Invalid namespace: lowercase letters, digits, \"-\" and \".\" only.",
-    "namespacePlaceholder": "All namespaces"
+    "namespacePlaceholder": "All namespaces",
+    "localPathsHint": "The kubeconfig and kubectl choose programs on this computer: they never come from the shared file and can be changed here (local customisation)."
   }
 }
