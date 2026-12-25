@@ -24,6 +24,9 @@ pub struct KubectlSettings {
     pub kubeconfig: Option<String>,
     /// Context of the kubeconfig; its current context otherwise.
     pub context: Option<String>,
+    /// Default kubeconfig found in the environment (see [`default_kubeconfig`]), used when
+    /// `kubeconfig` is blank. Set by [`Kubectl::new`]; kept apart because it is not trimmed.
+    pub inherited_kubeconfig: Option<String>,
 }
 
 fn non_blank(value: &Option<String>) -> Option<&str> {
@@ -40,6 +43,9 @@ impl KubectlSettings {
                 "--kubeconfig={}",
                 crate::terminal::resolve_home_path(path)
             ));
+        } else if let Some(path) = &self.inherited_kubeconfig {
+            // A file name taken from the environment is used as is, never trimmed.
+            args.push(format!("--kubeconfig={path}"));
         }
         if let Some(context) = non_blank(&self.context) {
             args.push(format!("--context={context}"));
@@ -182,7 +188,7 @@ impl Kubectl {
     pub fn new(settings: &KubectlSettings) -> Result<Self, AppError> {
         let mut settings = settings.clone();
         if non_blank(&settings.kubeconfig).is_none() {
-            settings.kubeconfig = default_kubeconfig(
+            settings.inherited_kubeconfig = default_kubeconfig(
                 std::env::var_os("KUBECONFIG").as_deref(),
                 dirs::home_dir().as_deref(),
             );
@@ -602,6 +608,7 @@ mod tests {
             kubectl_path: None,
             kubeconfig: Some("/etc/kube.yaml".into()),
             context: Some("-prod".into()),
+            inherited_kubeconfig: None,
         };
         assert_eq!(
             settings.global_args(),
@@ -615,8 +622,23 @@ mod tests {
             kubectl_path: None,
             kubeconfig: Some("  ".into()),
             context: None,
+            inherited_kubeconfig: None,
         };
         assert!(settings.global_args().is_empty());
+    }
+
+    #[test]
+    fn inherited_kubeconfig_is_not_trimmed_and_yields_to_the_profile() {
+        let mut settings = KubectlSettings {
+            inherited_kubeconfig: Some("/tmp/cluster.yaml ".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            settings.global_args(),
+            vec!["--kubeconfig=/tmp/cluster.yaml "]
+        );
+        settings.kubeconfig = Some("/etc/kube.yaml".into());
+        assert_eq!(settings.global_args(), vec!["--kubeconfig=/etc/kube.yaml"]);
     }
 
     #[test]

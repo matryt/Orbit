@@ -700,8 +700,10 @@ fn launch_macos(posix_cmd: &str, path_env: Option<&std::ffi::OsStr>) -> Result<(
         }
     }
 
-    // Méthode 2 : Fallback AppleScript si disponible et autorisé
-    let escaped_cmd = posix_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    // Méthode 2 : Fallback AppleScript si disponible et autorisé. Le PATH demandé est exporté
+    // comme dans le script .command (plugins d'identifiants de kubectl).
+    let fallback_cmd = format!("{}{posix_cmd}", path_line.replace('\n', " "));
+    let escaped_cmd = fallback_cmd.replace('\\', "\\\\").replace('"', "\\\"");
     let script = format!(
         "tell application \"Terminal\"\n\
             activate\n\

@@ -334,6 +334,7 @@ impl K8sProvider {
             kubectl_path: config.kubectl_path.clone(),
             kubeconfig: config.kubeconfig_path.clone(),
             context: config.context.clone(),
+            inherited_kubeconfig: None,
         };
         Ok(Self {
             kubectl: Kubectl::new(&settings)?,
@@ -788,8 +789,10 @@ impl StorageProvider for K8sProvider {
         };
 
         let sent = sent.to_string();
-        if let Err(e) = self
-            .exec(&target, FINALIZE_UPLOAD_SCRIPT, &[&tmp, &dst, &sent])
+        // Cancellable: if the cluster stops answering here, cancelling does not wait for the
+        // command timeout. A cancellation that comes after the rename ran is not rolled back.
+        if let Err(e) = transfer
+            .guard(self.exec(&target, FINALIZE_UPLOAD_SCRIPT, &[&tmp, &dst, &sent]))
             .await
         {
             self.remove_staging(&target, &tmp, &dst).await;
