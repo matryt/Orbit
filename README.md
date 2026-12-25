@@ -16,6 +16,7 @@
 - ⚡ **Pure Rust Engine**: Powered by `tokio` and `russh`. High-performance streaming transfers without loading files into RAM.
 - 🔑 **Modern SFTP**: Pure Rust SFTP client with password and SSH Key authentication (`ed25519`, `rsa`, `id_ecdsa`).
 - 🪣 **Universal S3 & S3-Compatible Storage**: Native support for AWS S3, Cloudflare R2, MinIO, Scaleway, Wasabi, and Ceph with custom endpoint URLs, virtual folder navigation, multipart uploads, and region configuration.
+- ☸️ **Kubernetes Containers**: Browse the files of running containers through your own `kubectl` and kubeconfig (namespaces → pods → containers → files), with upload, download, preview and local editing, plus one-click `kubectl exec` shell, log following and port forwarding in your terminal. Containers need a `sh` shell (GNU or BusyBox).
 - 🖱️ **Fluid Dual-Pane Drag & Drop**: High-performance pointer-based transfers between local and remote panes with multi-file selection, target folder dropping, and instant cancellation via `Escape`, alongside native OS file drops from macOS Finder, Windows Explorer and Linux file managers.
 - 🔒 **Native OS Keyring Security**: Credentials, passwords, and SSH passphrases are encrypted and stored directly in your operating system's native secure store (macOS Keychain, Windows Credential Manager, or the Secret Service on Linux: GNOME Keyring, KWallet, KeePassXC). Never plain text.
 - 🪟 **Native macOS, Windows & Linux Experience**:

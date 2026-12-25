@@ -1,6 +1,9 @@
 import type { ConnectionProfile, BastionConfig, ProxyConfig, SshAuthType, StorageType } from '../types/index.ts';
 import { normalizeFolderName, truncateFolderName } from './profileFolders.ts';
 
+/** Valid Kubernetes namespace (DNS-1123), as checked by the backend. */
+const K8S_NAMESPACE = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
+
 /** Keys (in the `modals` namespace) of the profile field validation errors. */
 export type ImportValidationKey =
   | 'import.validation.hostEmpty'
@@ -12,7 +15,8 @@ export type ImportValidationKey =
   | 'import.validation.usernameLeadingDash'
   | 'import.validation.endpointProtocol'
   | 'import.validation.endpointMetadata'
-  | 'import.validation.endpointInvalid';
+  | 'import.validation.endpointInvalid'
+  | 'import.validation.namespaceInvalid';
 
 /** Keys (in the `modals` namespace) of the import warnings. */
 export type ImportWarningKey =
@@ -22,7 +26,8 @@ export type ImportWarningKey =
   | 'import.warnings.bastionSkipped'
   | 'import.warnings.jsonSyntax'
   | 'import.warnings.jsonInvalid'
-  | 'import.warnings.ambiguousBastion';
+  | 'import.warnings.ambiguousBastion'
+  | 'import.warnings.k8sLocalPathsIgnored';
 
 /**
  * Translatable message (key in the `modals` namespace). A warning caused by a field validation
@@ -186,7 +191,7 @@ export function sanitizeImportedProfile(
     return { profile: null, warnings: [{ key: 'import.warnings.notAnObject' }] };
   }
 
-  const type: StorageType = raw.type === 's3' ? 's3' : 'sftp';
+  const type: StorageType = raw.type === 's3' ? 's3' : raw.type === 'k8s' ? 'k8s' : 'sftp';
   const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : defaultName;
   const warnings: ImportMessage[] = [];
 
@@ -200,6 +205,36 @@ export function sanitizeImportedProfile(
   const isFavorite = Boolean(raw.isFavorite ?? true);
   const rawFolder = normalizeFolderName(raw.folder);
   const folder = rawFolder && truncateFolderName(rawFolder);
+
+  if (type === 'k8s') {
+    const text = (value: unknown): string | undefined =>
+      typeof value === 'string' && value.trim() ? value.trim() : undefined;
+    const namespace = text(raw.namespace);
+    if (namespace && !K8S_NAMESPACE.test(namespace)) {
+      warnings.push({
+        key: 'import.warnings.profileSkipped',
+        params: { name },
+        cause: { key: 'import.validation.namespaceInvalid' },
+      });
+      return { profile: null, warnings, originalId: rawId };
+    }
+    // The kubectl and kubeconfig paths choose local programs to run (kubectl, and the
+    // credential plugins a kubeconfig declares): an imported file must not decide them.
+    if (text(raw.kubeconfigPath) || text(raw.kubectlPath)) {
+      warnings.push({ key: 'import.warnings.k8sLocalPathsIgnored', params: { name } });
+    }
+    const profile: ConnectionProfile = {
+      id,
+      name,
+      type: 'k8s',
+      kubeContext: text(raw.kubeContext),
+      namespace,
+      isFavorite,
+      ...(folder ? { folder } : {}),
+      status: 'idle',
+    };
+    return { profile, warnings, originalId: rawId };
+  }
 
   if (type === 'sftp') {
     const rawHost = typeof raw.host === 'string' ? raw.host : '';

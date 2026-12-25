@@ -56,7 +56,8 @@
     "noMatch": "Aucun fichier ne correspond à « {{query}} »",
     "noBuckets": "Aucun bucket accessible avec ces identifiants",
     "emptyFolder": "Dossier vide ou aucun fichier trouvé",
-    "createFolder": "Créer un dossier"
+    "createFolder": "Créer un dossier",
+    "noK8sEntries": "Rien à afficher ici"
   },
   "size": {
     "bytes_one": "{{n}} octet",
@@ -108,7 +109,9 @@
     "pasteLocal_one": "Copie de {{count}} élément sur le disque local…",
     "pasteLocal_other": "Copie de {{count}} éléments sur le disque local…",
     "pasteRemote_one": "Copie de {{count}} élément sur le serveur…",
-    "pasteRemote_other": "Copie de {{count}} éléments sur le serveur…"
+    "pasteRemote_other": "Copie de {{count}} éléments sur le serveur…",
+    "containerRequiredSend": "Ouvrez d'abord un conteneur avant d'y envoyer un élément.",
+    "containerRequiredDrop": "Ouvrez d'abord un conteneur (ou déposez sur l'un d'eux) : les fichiers ne peuvent être envoyés que dans un conteneur."
   },
   "modals": {
     "in": "Dans : {{path}}",
@@ -145,5 +148,20 @@
       "submit": "Supprimer définitivement",
       "error": "Erreur lors de la suppression"
     }
+  },
+  "k8s": {
+    "menu": {
+      "logs": "Suivre les logs",
+      "portForward": "Port-forward…"
+    },
+    "portForward": {
+      "title": "Port-forward",
+      "remotePort": "Port du pod",
+      "localPort": "Port local",
+      "hint": "localhost:{{local}} → port {{remote}} du pod, dans une nouvelle fenêtre de terminal.",
+      "invalid": "Saisissez un port entre 1 et 65535.",
+      "submit": "Lancer"
+    },
+    "terminalFailed": "Erreur kubectl : {{error}}"
   }
 }

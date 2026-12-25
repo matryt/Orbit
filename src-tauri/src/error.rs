@@ -105,6 +105,7 @@ app_error! {
     InvalidPath => "Invalid path: {}",
     Transfer => "Transfer error: {}",
     S3 => "S3 error: {}",
+    Kubernetes => "Kubernetes error: {}",
 }
 
 impl AppError {

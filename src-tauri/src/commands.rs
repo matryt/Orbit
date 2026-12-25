@@ -10,8 +10,8 @@ use crate::history::{HistoryEntry, HistoryManager, HistorySettings};
 use crate::keyring_service::KeyringService;
 use crate::local_edit::{LocalEditAction, LocalEditInfo, LocalEditManager};
 use crate::models::{
-    ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, S3ConnectConfig,
-    SftpConnectConfig, TransferProgress,
+    ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, K8sConnectConfig,
+    S3ConnectConfig, SftpConnectConfig, TransferProgress,
 };
 use crate::network_settings::{self, NetworkSettings, NetworkSettingsState, ProxyUsage};
 use crate::provider::StorageProvider;
@@ -406,6 +406,97 @@ pub async fn connect_s3(
             })
         }
     }
+}
+
+#[tauri::command]
+pub async fn test_k8s_connection(
+    app: tauri::AppHandle,
+    config: K8sConnectConfig,
+) -> Result<ConnectionTestResult, AppError> {
+    ConfigService::ensure_not_orphan(&app, &config.profile_id)?;
+    match crate::k8s::client::K8sProvider::test_connection(&config).await {
+        Ok(logs) => Ok(ConnectionTestResult {
+            success: true,
+            message: "Kubernetes cluster reached.".into(),
+            logs,
+            error: None,
+        }),
+        Err((err, logs)) => Ok(ConnectionTestResult {
+            success: false,
+            message: err.message().to_string(),
+            logs,
+            error: Some(err),
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn connect_k8s(
+    app: tauri::AppHandle,
+    config: K8sConnectConfig,
+    state: State<'_, SessionManager>,
+) -> Result<crate::models::SftpSessionInfo, AppError> {
+    let profile_id = config.profile_id.clone();
+    let (generation, mut cancel_rx) = state.start_connecting(&profile_id).await;
+
+    let connect_task = async move {
+        ConfigService::ensure_not_orphan(&app, &config.profile_id)?;
+        let mut provider = crate::k8s::client::K8sProvider::new(&config)?;
+        provider.pin_context().await?;
+        provider.validate_access().await?;
+        Ok::<_, AppError>(provider)
+    };
+
+    tokio::select! {
+        _ = cancel_rx.changed() => {
+            Err(connection_cancelled())
+        }
+        res = connect_task => {
+            let provider = res?;
+            // No long-lived session: nothing to rebuild when the network drops.
+            if !state
+                .complete_connecting(&profile_id, generation, Arc::new(provider), None)
+                .await
+            {
+                return Err(connection_cancelled());
+            }
+            Ok(crate::models::SftpSessionInfo {
+                profile_id,
+                is_elevated: false,
+                sudo_capability: crate::models::SudoCapability::None,
+            })
+        }
+    }
+}
+
+/// Opens a `kubectl` shell, log stream or port forward for the pod or container at
+/// `remote_path` in an external terminal. It uses the open session of `profile_id`, so it
+/// targets the cluster (kubeconfig, pinned context, namespace) that listed `remote_path`, even
+/// if the saved profile changed since.
+#[tauri::command]
+pub async fn k8s_open_terminal(
+    profile_id: String,
+    remote_path: String,
+    action: crate::k8s::terminal::TerminalAction,
+    state: State<'_, SessionManager>,
+) -> Result<(), AppError> {
+    let provider = state.get_provider(Some(&profile_id)).await?;
+    let k8s = provider.as_kubernetes().ok_or_else(|| {
+        AppError::Config(coded(
+            "k8s.not_a_k8s_profile",
+            "This action is only available for Kubernetes connections.",
+        ))
+    })?;
+    let kubectl = k8s.kubectl();
+    let location = k8s.locate(&remote_path)?;
+    let mut args = kubectl.global_args().to_vec();
+    args.extend(crate::k8s::terminal::action_args(
+        &location,
+        &remote_path,
+        &action,
+    )?);
+    crate::terminal::launch_command(kubectl.program(), &args, Some(kubectl.path_env()))
+        .map_err(|e| AppError::Io(coded("k8s.terminal_failed", e.clone()).with("detail", e)))
 }
 
 #[tauri::command]

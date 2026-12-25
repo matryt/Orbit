@@ -84,7 +84,8 @@
     "moveFailed": "Échec du déplacement : {{error}}",
     "deleteTitle": "Supprimer la connexion ?",
     "deleteBody": "Êtes-vous sûr de vouloir supprimer ce profil ? Les identifiants associés stockés dans le trousseau système seront également effacés.",
-    "deleteOrphanBody": "Ce profil n'existe plus dans sa source partagée. Vos personnalisations locales et les identifiants associés stockés dans le trousseau système seront effacés."
+    "deleteOrphanBody": "Ce profil n'existe plus dans sa source partagée. Vos personnalisations locales et les identifiants associés stockés dans le trousseau système seront effacés.",
+    "currentContext": "Contexte courant"
   },
   "folders": {
     "options": "Options du dossier",

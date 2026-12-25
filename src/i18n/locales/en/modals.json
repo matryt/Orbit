@@ -61,7 +61,8 @@
       "usernameLeadingDash": "The user name cannot start with '-'.",
       "endpointProtocol": "The S3 endpoint protocol must be http or https.",
       "endpointMetadata": "The endpoint targets a forbidden instance metadata address (SSRF).",
-      "endpointInvalid": "Invalid S3 endpoint URL format."
+      "endpointInvalid": "Invalid S3 endpoint URL format.",
+      "namespaceInvalid": "The Kubernetes namespace is invalid (lowercase letters, digits, \"-\" and \".\")."
     },
     "warnings": {
       "notAnObject": "Invalid profile format (not an object)",
@@ -70,7 +71,8 @@
       "bastionSkipped": "Bastion of profile '{{name}}' skipped: {{cause}}",
       "jsonSyntax": "JSON syntax error: {{detail}}",
       "jsonInvalid": "JSON syntax error: invalid JSON",
-      "ambiguousBastion": "Ambiguous bastion reference for '{{name}}': several imported profiles shared the identifier '{{id}}'."
+      "ambiguousBastion": "Ambiguous bastion reference for '{{name}}': several imported profiles shared the identifier '{{id}}'.",
+      "k8sLocalPathsIgnored": "Profile '{{name}}': kubeconfig and kubectl paths ignored. They choose programs to run on this computer and are never imported; set them in the profile if needed."
     }
   },
   "export": {

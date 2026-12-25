@@ -33,9 +33,12 @@ import {
   FilePlus,
   Calculator,
   Link2,
+  ScrollText,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { PermissionsModal } from '../modals/PermissionsModal';
 import { ShareLinkModal } from '../modals/ShareLinkModal';
+import { K8sPortForwardModal } from '../modals/K8sPortForwardModal';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { isTauri, storageApi } from '../../services/storageApi';
 import { recordOperation } from '../../services/historyRecorder';
@@ -46,7 +49,7 @@ import {
   getDefaultDirection,
 } from '../../lib/fileSort';
 import { localDownloadTarget } from '../../lib/transferGroups';
-import { isAllBucketsRoot } from '../../lib/s3Utils';
+import { isK8sPodOrBelow, isK8sVirtualListing, isReadOnlyListing, k8sPodPath } from '../../lib/k8sPaths';
 import { errorMessage } from '../../i18n/errors';
 import { MOD_KEY } from '../../lib/platform';
 import { Trans, useTranslation } from 'react-i18next';
@@ -109,6 +112,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     activeDrag,
     setActiveDrag,
     openExternalTerminal,
+    openK8sTerminal,
     activeProfileId,
     openLocalEdit,
     isElevated,
@@ -129,9 +133,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';
   const isS3 = activeProfile?.type === 's3';
-  // Root of an all-buckets S3 connection: its entries are buckets, which Orbit neither creates,
-  // renames nor deletes, and nothing can be stored next to them.
-  const isBucketList = !isLocal && isAllBucketsRoot(activeProfile, currentPath);
+  const isK8s = activeProfile?.type === 'k8s';
+  // Root of an all-buckets S3 connection (its entries are buckets) or a Kubernetes level above
+  // the containers' files (namespaces, pods, containers): Orbit neither creates, renames nor
+  // deletes these entries, and nothing can be stored next to them.
+  const isReadOnlyList = !isLocal && isReadOnlyListing(activeProfile, currentPath);
+  // Kubernetes namespaces, pods or containers: not downloadable either.
+  const isK8sVirtual = !isLocal && isK8sVirtualListing(activeProfile, currentPath);
+  // kubectl shell / logs / port-forward work from a pod downwards.
+  const canUseKubectl = (path: string) => !isLocal && isK8sPodOrBelow(activeProfile, path);
+  const [portForwardPod, setPortForwardPod] = useState<string | null>(null);
 
   const selectedPaths = isLocal ? selectedLocalPaths : selectedRemotePaths;
 
@@ -302,10 +313,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   // Keyboard navigation & shortcuts inside list
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // If a modal is open, let modal handle keys
-    if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget || shareTarget) return;
+    if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget || shareTarget || portForwardPod) return;
 
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === 'v' && pasteAvailable && !isBucketList) {
+    if (mod && e.key.toLowerCase() === 'v' && pasteAvailable && !isReadOnlyList) {
       e.preventDefault();
       handlePaste();
       return;
@@ -329,16 +340,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       if (selectedFile) {
         handleRowDoubleClick(selectedFile);
       }
-    } else if (mod && e.key.toLowerCase() === 'c' && selectedFile && !isBucketList) {
+    } else if (mod && e.key.toLowerCase() === 'c' && selectedFile && !isReadOnlyList) {
       e.preventDefault();
       handleCopy(selectedFile);
-    } else if (mod && e.key.toLowerCase() === 'd' && selectedFile && !isBucketList) {
+    } else if (mod && e.key.toLowerCase() === 'd' && selectedFile && !isReadOnlyList) {
       e.preventDefault();
       handleDuplicate(selectedFile);
-    } else if (e.key === 'F2' && selectedFile && !isBucketList) {
+    } else if (e.key === 'F2' && selectedFile && !isReadOnlyList) {
       e.preventDefault();
       setRenameTarget(selectedFile);
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedFile && !isBucketList) {
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedFile && !isReadOnlyList) {
       e.preventDefault();
       setDeleteTarget(selectedFile);
     }
@@ -368,7 +379,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     e.preventDefault();
     setActivePane(isLocal ? 'local' : 'remote');
     // Nothing can be created or pasted next to the buckets themselves.
-    if (isBucketList) return;
+    if (isReadOnlyList) return;
 
     const menuWidth = 200;
     const menuHeight = isLocal ? 170 : 230;
@@ -449,10 +460,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     setContextMenu(null);
     const { currentPath: remoteCurrentPath, profiles: storeProfiles, activeProfileId: storeProfileId } = useOrbitStore.getState();
     const remoteProfile = storeProfiles.find((p) => p.id === storeProfileId);
-    if (isAllBucketsRoot(remoteProfile, remoteCurrentPath)) {
+    if (isReadOnlyListing(remoteProfile, remoteCurrentPath)) {
       setActionStatus({
         kind: 'error',
-        message: t('actions.bucketRequiredSend'),
+        message: remoteProfile?.type === 'k8s' ? t('actions.containerRequiredSend') : t('actions.bucketRequiredSend'),
       });
       return;
     }
@@ -711,6 +722,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       onSelect(file.path, false);
       dragFiles = [file];
     }
+    // Namespaces, pods and containers cannot be dragged (a download would copy a whole cluster
+    // or file system).
+    if (isK8sVirtual) return;
 
     const cleanup = () => {
       window.removeEventListener('pointermove', handlePointerMove);
@@ -789,11 +803,11 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         // user may switch profiles.
         const profileId = store.activeProfileId;
         const remoteProfile = store.profiles.find((p) => p.id === profileId);
-        // Check the store's remote state: during a local -> remote drag, this component's `isBucketList` is false.
-        if (targetPane === 'remote' && !targetFolder && isAllBucketsRoot(remoteProfile, store.currentPath)) {
+        // Check the store's remote state: during a local -> remote drag, this component's `isReadOnlyList` is false.
+        if (targetPane === 'remote' && isReadOnlyListing(remoteProfile, targetFolder || store.currentPath)) {
           setActionStatus({
             kind: 'error',
-            message: t('actions.bucketRequiredDrop'),
+            message: remoteProfile?.type === 'k8s' ? t('actions.containerRequiredDrop') : t('actions.bucketRequiredDrop'),
           });
           return;
         }
@@ -892,7 +906,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               {t('status.items', { count: files.length })}
               {searchQuery.trim() ? ` ${t('status.filtered')}` : ''}
             </span>
-            {!isLocal && isSftp && (
+            {!isLocal && (isSftp || canUseKubectl(currentPath)) && (
               <button
                 type="button"
                 onKeyDown={(e) => e.stopPropagation()}
@@ -1130,13 +1144,15 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <p className="text-xs">
                   {searchQuery.trim()
                     ? t('empty.noMatch', { query: searchQuery })
-                    : isBucketList
+                    : isK8sVirtual
+                      ? t('empty.noK8sEntries')
+                      : isReadOnlyList
                       ? t('empty.noBuckets')
                       : t('empty.emptyFolder')}
                 </p>
                 {!searchQuery.trim() && (
                   <div className="flex items-center gap-2">
-                    {!isBucketList && (
+                    {!isReadOnlyList && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1149,7 +1165,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                       <span>{t('empty.createFolder')}</span>
                     </button>
                     )}
-                    {!isLocal && !isBucketList && (
+                    {!isLocal && !isReadOnlyList && (
                       <button
                         type="button"
                         onClick={handleUploadDialog}
@@ -1338,7 +1354,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
-              {isDualPane && !isLocal && (
+              {isDualPane && !isLocal && !isK8sVirtual && (
                 <button
                   type="button"
                   onClick={() => handleDownloadToLocal(contextMenu.file!)}
@@ -1350,7 +1366,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               )}
 
               {/* Download (Remote only; folders need the native directory picker) */}
-              {!isLocal && (!contextMenu.file.is_dir || isTauri()) && (
+              {!isLocal && !isK8sVirtual && (!contextMenu.file.is_dir || isTauri()) && (
                 <button
                   type="button"
                   onClick={() => handleDownload(contextMenu.file!)}
@@ -1377,8 +1393,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
-              {/* Open a terminal here (remote SFTP folder) */}
-              {!isLocal && contextMenu.file.is_dir && isSftp && (
+              {/* Open a terminal here (remote SFTP folder, Kubernetes pod / container / folder) */}
+              {!isLocal && contextMenu.file.is_dir && (isSftp || canUseKubectl(contextMenu.file.path)) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1395,7 +1411,38 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
-              {!isBucketList && (
+              {/* Kubernetes pod or container: follow its logs, forward a port */}
+              {isK8sVirtual && canUseKubectl(contextMenu.file.path) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = contextMenu.file?.path;
+                      setContextMenu(null);
+                      if (target) openK8sTerminal(target, { kind: 'logs' });
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <ScrollText className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>{t('k8s.menu.logs')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = contextMenu.file?.path;
+                      setContextMenu(null);
+                      const pod = target && activeProfile ? k8sPodPath(activeProfile, target) : null;
+                      if (pod) setPortForwardPod(pod);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>{t('k8s.menu.portForward')}</span>
+                  </button>
+                </>
+              )}
+
+              {!isReadOnlyList && (
                 <>
               {/* Rename */}
               <button
@@ -1445,7 +1492,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               )}
 
               {/* Paste into this folder */}
-              {contextMenu.file.is_dir && pasteAvailable && (
+              {contextMenu.file.is_dir && pasteAvailable && (isLocal || !isReadOnlyListing(activeProfile, contextMenu.file.path)) && (
                 <button
                   type="button"
                   onClick={() => handlePaste(contextMenu.file!.path)}
@@ -1456,8 +1503,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
-              {/* Recursive folder size */}
-              {contextMenu.file.is_dir && (
+              {/* Recursive folder size (not for Kubernetes namespaces and pods) */}
+              {contextMenu.file.is_dir && (isLocal || !isK8sVirtualListing(activeProfile, contextMenu.file.path)) && (
                 <button
                   type="button"
                   onClick={() => handleComputeSize(contextMenu.file!)}
@@ -1469,7 +1516,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               )}
 
               {/* Permissions (Local & SFTP) */}
-              {(isLocal || isSftp) && (
+              {(isLocal || isSftp || (isK8s && !isReadOnlyList)) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1486,7 +1533,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
-              {!isBucketList && (
+              {!isReadOnlyList && (
                 <>
               <div className="my-1 border-t border-border-subtle" />
 
@@ -1537,7 +1584,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           ) : (
             <>
               {/* Context menu on empty area */}
-              {!isLocal && !isBucketList && (
+              {!isLocal && !isReadOnlyList && (
                 <button
                   type="button"
                   onClick={handleUploadDialog}
@@ -1548,8 +1595,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
-              {/* Open a terminal here (current remote SFTP directory) */}
-              {!isLocal && isSftp && (
+              {/* Open a terminal here (current remote SFTP directory, Kubernetes pod or container) */}
+              {!isLocal && (isSftp || canUseKubectl(currentPath)) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1563,7 +1610,36 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </button>
               )}
 
-              {!isBucketList && (
+              {/* Inside a Kubernetes pod or container: its logs and port forwarding */}
+              {canUseKubectl(currentPath) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenu(null);
+                      openK8sTerminal(currentPath, { kind: 'logs' });
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <ScrollText className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>{t('k8s.menu.logs')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenu(null);
+                      const pod = activeProfile ? k8sPodPath(activeProfile, currentPath) : null;
+                      if (pod) setPortForwardPod(pod);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>{t('k8s.menu.portForward')}</span>
+                  </button>
+                </>
+              )}
+
+              {!isReadOnlyList && (
                 <>
               <button
                 type="button"
@@ -1590,7 +1666,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 </>
               )}
 
-              {pasteAvailable && !isBucketList && (
+              {pasteAvailable && !isReadOnlyList && (
                 <button
                   type="button"
                   onClick={() => handlePaste()}
@@ -1785,6 +1861,18 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       )}
 
       {/* MODAL 2: Rename */}
+      {portForwardPod && (
+        <K8sPortForwardModal
+          podName={portForwardPod.split('/').filter(Boolean).pop() ?? portForwardPod}
+          onCancel={() => setPortForwardPod(null)}
+          onSubmit={(localPort, remotePort) => {
+            const pod = portForwardPod;
+            setPortForwardPod(null);
+            openK8sTerminal(pod, { kind: 'portForward', localPort, remotePort });
+          }}
+        />
+      )}
+
       {renameTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
           <div

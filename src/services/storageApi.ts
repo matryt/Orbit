@@ -3,7 +3,7 @@ import i18n from '../i18n';
 import { errorMessage } from '../i18n/errors';
 import { rawErrorMessage } from '../lib/backendError';
 import { localLogLine } from '../lib/connectionLog';
-import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HistoryEntry, HistorySettings, HostKeyDecision, NetworkSettings, NetworkSettingsState, UpdateInstallEvent, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
+import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HistoryEntry, HistorySettings, HostKeyDecision, NetworkSettings, NetworkSettingsState, UpdateInstallEvent, HostKeyPromptRequest, K8sConnectParams, K8sTerminalAction, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
 
@@ -56,7 +56,7 @@ export { isCancelledError, isPermissionDeniedError } from '../lib/backendError';
 /** Replaces the raw message of a connection test with its translation. */
 function withTranslatedMessage(
   res: ConnectionTestResult,
-  successKey: 'connection:test.sftp_success' | 'connection:test.s3_success'
+  successKey: 'connection:test.sftp_success' | 'connection:test.s3_success' | 'connection:test.k8s_success'
 ): ConnectionTestResult {
   if (res.success) return { ...res, message: i18n.t(successKey) };
   return res.error ? { ...res, message: errorMessage(res.error, res.message) } : res;
@@ -173,6 +173,45 @@ export const storageApi = {
     }
     // Errors keep their structure (type / code) for isCancelledError and errorMessage.
     return await invoke<SftpSessionInfo>('connect_s3', { config: params });
+  },
+
+  async testK8sConnection(params: K8sConnectParams): Promise<ConnectionTestResult> {
+    if (!isTauri()) {
+      return {
+        success: true,
+        message: i18n.t('connection:test.k8s_success'),
+        logs: [
+          localLogLine('info', 'k8s.kubectl_found', { path: '/usr/local/bin/kubectl' }),
+          localLogLine('ok', 'k8s.namespaces_listed', { count: '3' }),
+        ],
+      };
+    }
+    try {
+      return withTranslatedMessage(
+        await invoke<ConnectionTestResult>('test_k8s_connection', { config: params }),
+        'connection:test.k8s_success'
+      );
+    } catch (err: unknown) {
+      return failedTest(err);
+    }
+  },
+
+  async connectK8s(params: K8sConnectParams): Promise<SftpSessionInfo> {
+    if (!isTauri()) {
+      console.log('[Mock] Connecting Kubernetes:', params);
+      return { profile_id: params.profile_id, is_elevated: false, sudo_capability: 'none' };
+    }
+    // Errors keep their structure (type / code) for isCancelledError and errorMessage.
+    return await invoke<SftpSessionInfo>('connect_k8s', { config: params });
+  },
+
+  /** Opens a kubectl shell, log stream or port forward in an external terminal. */
+  async k8sOpenTerminal(profileId: string, remotePath: string, action: K8sTerminalAction): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] k8sOpenTerminal', profileId, remotePath, action);
+      return;
+    }
+    await invoke('k8s_open_terminal', { profileId, remotePath, action });
   },
 
   async getSessionInfo(profileId?: string): Promise<SftpSessionInfo | null> {

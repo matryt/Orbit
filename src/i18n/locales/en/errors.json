@@ -137,7 +137,8 @@
     "partial_file_failed": "Cannot create the temporary file \"{{path}}\": {{detail}}",
     "finalize_failed": "Cannot finalize the download to \"{{path}}\": {{detail}}",
     "not_found": "Transfer not found (it may have already finished).",
-    "too_many_entries": "The folder contains more than {{max}} items: transfer refused."
+    "too_many_entries": "The folder contains more than {{max}} items: transfer refused.",
+    "local_read_failed": "Cannot read the local file \"{{path}}\": {{detail}}"
   },
   "keyring": {
     "unavailable": "Could not access the system keychain: {{detail}}",
@@ -174,5 +175,41 @@
     "bypass_too_long": "Too many entries in the direct connections list.",
     "keychain_task_failed": "Cannot access the keychain for the proxy password: {{detail}}",
     "proxy_invalid": "Invalid proxy configuration: {{detail}}"
+  },
+  "k8s": {
+    "already_exists": "The destination already exists.",
+    "bad_output": "Unexpected kubectl output: {{detail}}",
+    "command_failed": "kubectl failed: {{detail}}",
+    "container_not_found": "This container does not exist (anymore): {{detail}}",
+    "container_not_running": "This container is not running: its files cannot be reached ({{detail}}).",
+    "context_not_found": "This context does not exist in the kubeconfig: {{detail}}",
+    "copy_into_itself": "A folder cannot be copied into itself.",
+    "cross_container": "Both paths must be in the same container.",
+    "forbidden": "Your Kubernetes account is not allowed to do this: {{detail}}",
+    "invalid_account": "Invalid owner or group: \"{{name}}\".",
+    "invalid_namespace": "Invalid namespace: \"{{namespace}}\" (lowercase letters, digits, \"-\" and \".\").",
+    "invalid_path": "Invalid Kubernetes path: \"{{path}}\".",
+    "invalid_port": "Ports must be between 1 and 65535.",
+    "kubectl_not_found": "kubectl was not found. Install it, or set its path in the connection settings.",
+    "kubectl_path_invalid": "kubectl was not found at \"{{path}}\".",
+    "missing_tools": "This container lacks the basic commands Orbit needs (stat, cat, head...): {{detail}}",
+    "namespaces_forbidden": "Your account cannot list the namespaces of this cluster: set a namespace in the connection settings.",
+    "no_shell": "This container has no shell (sh), as with \"distroless\" images: its files cannot be browsed.",
+    "not_a_k8s_profile": "This action is only available for Kubernetes connections.",
+    "not_found": "This Kubernetes resource does not exist (anymore): {{detail}}",
+    "path_not_found": "This path does not exist in the container.",
+    "permission_denied": "Permission denied in the container: {{detail}}",
+    "pod_required": "Open a pod or a container first.",
+    "read_only": "This location is on a read-only file system: {{detail}}",
+    "spawn_failed": "Cannot run kubectl: {{detail}}",
+    "terminal_failed": "Cannot open the terminal: {{detail}}",
+    "timeout": "kubectl did not answer in time.",
+    "unauthorized": "The cluster rejected the credentials of the kubeconfig (expired session?): {{detail}}",
+    "unreachable": "The Kubernetes API server cannot be reached: {{detail}}",
+    "virtual_level": "\"{{path}}\" is a namespace, a pod or a container: Orbit cannot create, rename or delete it.",
+    "teleport_login_required": "Your Teleport session has expired or is missing: run `tsh login` in a terminal (then `tsh kube login <cluster>` if needed), and reconnect. tsh said: {{detail}}",
+    "teleport_unreachable": "The Teleport proxy cannot be reached (network, VPN?): {{detail}}",
+    "no_current_context": "The kubeconfig has no current context: set a context in the connection.",
+    "newline_name": "This folder holds a file name with a line break, which Orbit cannot handle (rename it from the container shell): {{detail}}"
   }
 }

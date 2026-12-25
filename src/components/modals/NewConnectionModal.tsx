@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { StorageType, ConnectionProfile, SshAuthType } from '../../types';
@@ -32,10 +32,14 @@ import {
   Globe,
   Network,
   GitBranch,
+  Boxes,
 } from 'lucide-react';
 import { errorMessage } from '../../i18n/errors';
 import { formatLogLine } from '../../i18n/connectionLog';
 import { ConnectionLogLine, LogLevel, localLogLine } from '../../lib/connectionLog';
+
+/** Valid Kubernetes namespace name (DNS-1123 label, as checked by the backend). */
+const K8S_NAME = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
 
 /** Text style of each connection log level. */
 const LOG_LEVEL_CLASSES: Record<LogLevel, string> = {
@@ -73,6 +77,18 @@ export const NewConnectionModal: React.FC = () => {
   const [region, setRegion] = useState('eu-west-3');
   const [accessKey, setAccessKey] = useState('');
   const [secretKey, setSecretKey] = useState('');
+
+  // Kubernetes Fields
+  const [kubeContext, setKubeContext] = useState('');
+  const [namespace, setNamespace] = useState('');
+  const [kubeconfigPath, setKubeconfigPath] = useState('');
+  const [kubectlPath, setKubectlPath] = useState('');
+  // Bumped whenever a setting changes: a test answering after that is about settings no longer
+  // shown, and its result is discarded.
+  const testGeneration = useRef(0);
+  // A Kubernetes test is running: invalidating it also ends its loading state, and only the
+  // current test may end it when it completes.
+  const k8sTestPending = useRef(false);
 
   // SFTP state
   const [host, setHost] = useState('');
@@ -185,7 +201,7 @@ export const NewConnectionModal: React.FC = () => {
     let cancelled = false;
     const target = editingProfile ?? duplicatingProfile;
 
-    setTestResult(null);
+    invalidateTest();
     setIsTesting(false);
     setShowLogs(false);
 
@@ -205,6 +221,10 @@ export const NewConnectionModal: React.FC = () => {
       setAllBuckets(Boolean(target.allBuckets));
       setRegion(target.region || 'eu-west-3');
       setAccessKey(target.accessKey || '');
+      setKubeContext(target.kubeContext || '');
+      setNamespace(target.namespace || '');
+      setKubeconfigPath(target.kubeconfigPath || '');
+      setKubectlPath(target.kubectlPath || '');
       setHost(target.host || '');
       setPort(target.port || 22);
       setUsername(target.username || '');
@@ -296,6 +316,10 @@ export const NewConnectionModal: React.FC = () => {
       setRegion('eu-west-3');
       setAccessKey('');
       setSecretKey('');
+      setKubeContext('');
+      setNamespace('');
+      setKubeconfigPath('');
+      setKubectlPath('');
       setHost('');
       setPort(22);
       setUsername('');
@@ -339,7 +363,7 @@ export const NewConnectionModal: React.FC = () => {
 
   const handleClose = () => {
     setIsTesting(false);
-    setTestResult(null);
+    invalidateTest();
     setShowLogs(false);
     setEditingProfile(null);
     setDuplicatingProfile(null);
@@ -369,7 +393,7 @@ export const NewConnectionModal: React.FC = () => {
       });
       if (selected && typeof selected === 'string') {
         setKeyPath(selected);
-        setTestResult(null);
+        invalidateTest();
       }
     } catch (err) {
       console.warn('Dialog not available in browser mode:', err);
@@ -385,7 +409,7 @@ export const NewConnectionModal: React.FC = () => {
       });
       if (selected && typeof selected === 'string') {
         setAgentKeyPath(selected);
-        setTestResult(null);
+        invalidateTest();
       }
     } catch (err) {
       console.warn('Dialog not available in browser mode:', err);
@@ -401,7 +425,28 @@ export const NewConnectionModal: React.FC = () => {
       });
       if (selected && typeof selected === 'string') {
         setBastionKeyPath(selected);
-        setTestResult(null);
+        invalidateTest();
+      }
+    } catch (err) {
+      console.warn('Dialog not available in browser mode:', err);
+    }
+  };
+
+  function invalidateTest() {
+    testGeneration.current += 1;
+    setTestResult(null);
+    if (k8sTestPending.current) {
+      k8sTestPending.current = false;
+      setIsTesting(false);
+    }
+  }
+
+  const handleBrowseK8sFile = async (setter: (value: string) => void, title: string) => {
+    try {
+      const selected = await openFileDialog({ multiple: false, directory: false, title });
+      if (selected && typeof selected === 'string') {
+        setter(selected);
+        invalidateTest();
       }
     } catch (err) {
       console.warn('Dialog not available in browser mode:', err);
@@ -409,8 +454,38 @@ export const NewConnectionModal: React.FC = () => {
   };
 
   const handleTestConnection = async () => {
-    setTestResult(null);
+    invalidateTest();
     setShowLogs(false);
+
+    if (type === 'k8s') {
+      const generation = testGeneration.current;
+      const current = () => generation === testGeneration.current;
+      k8sTestPending.current = true;
+      setIsTesting(true);
+      try {
+        const res = await storageApi.testK8sConnection({
+          profile_id: editingProfile?.id || `test-${Date.now()}`,
+          ...k8sFields(),
+        });
+        if (!current()) return;
+        setTestResult({ type: res.success ? 'success' : 'error', message: res.message, logs: res.logs });
+        if (!res.success) setShowLogs(true);
+      } catch (err: any) {
+        if (!current()) return;
+        setTestResult({
+          type: 'error',
+          message: errorMessage(err),
+          logs: [localLogLine('error', 'unexpected_error', { detail: errorMessage(err) })],
+        });
+        setShowLogs(true);
+      } finally {
+        if (current()) {
+          k8sTestPending.current = false;
+          setIsTesting(false);
+        }
+      }
+      return;
+    }
 
     if (type === 's3') {
       if (!allBuckets && !bucket.trim()) {
@@ -605,6 +680,14 @@ export const NewConnectionModal: React.FC = () => {
     setTimeout(() => setCopiedLogs(false), 2000);
   };
 
+  /** Kubernetes settings of the form, blank fields left out. */
+  const k8sFields = () => ({
+    kubeContext: kubeContext.trim() || undefined,
+    namespace: namespace.trim() || undefined,
+    kubeconfigPath: kubeconfigPath.trim() || undefined,
+    kubectlPath: kubectlPath.trim() || undefined,
+  });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -650,8 +733,15 @@ export const NewConnectionModal: React.FC = () => {
       }
     }
 
+    if (type === 'k8s' && namespace.trim() && !K8S_NAME.test(namespace.trim())) {
+      setTestResult({ type: 'error', message: t('k8s.invalidNamespace') });
+      return;
+    }
+
     const secret =
-      type === 's3'
+      type === 'k8s'
+        ? ''
+        : type === 's3'
         ? secretKey.trim()
         : authType === 'key'
           ? passphrase.trim()
@@ -727,8 +817,30 @@ export const NewConnectionModal: React.FC = () => {
         name: name.trim(),
         folder: folderUntouched ? liveFolder : resolvedFolder,
         type,
-        ...(type === 's3'
+        ...(type === 'k8s'
           ? {
+            ...k8sFields(),
+            endpoint: undefined,
+            bucket: undefined,
+            allBuckets: undefined,
+            region: undefined,
+            accessKey: undefined,
+            host: undefined,
+            port: undefined,
+            username: undefined,
+            authType: undefined,
+            keyPath: undefined,
+            agentSocket: undefined,
+            useSudo: undefined,
+            bastion: undefined,
+            proxy: undefined,
+          }
+          : type === 's3'
+          ? {
+            kubeContext: undefined,
+            namespace: undefined,
+            kubeconfigPath: undefined,
+            kubectlPath: undefined,
             endpoint: endpoint.trim() || undefined,
             bucket: allBuckets ? undefined : bucket.trim() || undefined,
             allBuckets: allBuckets || undefined,
@@ -758,10 +870,15 @@ export const NewConnectionModal: React.FC = () => {
             allBuckets: undefined,
             region: undefined,
             accessKey: undefined,
+            kubeContext: undefined,
+            namespace: undefined,
+            kubeconfigPath: undefined,
+            kubectlPath: undefined,
           }),
       };
-      // Switching to agent auth drops any password/passphrase left in the OS keyring.
-      const secretUpdate = type === 'sftp' && authType === 'agent' ? '' : secret || undefined;
+      // Switching to agent auth (or to Kubernetes, which keeps no secret) drops any
+      // password/passphrase left in the OS keyring.
+      const secretUpdate = (type === 'sftp' && authType === 'agent') || type === 'k8s' ? '' : secret || undefined;
       try {
         await updateProfile(updatedProfile, secretUpdate, bastionSecretToSave, proxySecretToSave);
         handleClose();
@@ -779,7 +896,9 @@ export const NewConnectionModal: React.FC = () => {
         type,
         status: 'idle',
         isFavorite: duplicatingProfile ? duplicatingProfile.isFavorite : true,
-        ...(type === 's3'
+        ...(type === 'k8s'
+          ? k8sFields()
+          : type === 's3'
           ? {
             endpoint: endpoint.trim() || undefined,
             bucket: allBuckets ? undefined : bucket.trim() || undefined,
@@ -881,12 +1000,12 @@ export const NewConnectionModal: React.FC = () => {
 
           {/* Protocol Switcher */}
           <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
-          <div className="grid grid-cols-2 gap-2 p-1 bg-surface-muted rounded-lg border border-border-subtle">
+          <div className="grid grid-cols-3 gap-2 p-1 bg-surface-muted rounded-lg border border-border-subtle">
             <button
               type="button"
               onClick={() => {
                 setType('sftp');
-                setTestResult(null);
+                invalidateTest();
               }}
               className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${type === 'sftp'
                   ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30 shadow-sm'
@@ -900,7 +1019,7 @@ export const NewConnectionModal: React.FC = () => {
               type="button"
               onClick={() => {
                 setType('s3');
-                setTestResult(null);
+                invalidateTest();
               }}
               className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${type === 's3'
                   ? 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/35 dark:border-amber-500/30 shadow-sm'
@@ -909,6 +1028,20 @@ export const NewConnectionModal: React.FC = () => {
             >
               <Cloud className={`w-4 h-4 ${type === 's3' ? 'text-amber-600 dark:text-amber-400' : 'text-fg-muted'}`} />
               <span>Amazon S3 / R2 / MinIO</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setType('k8s');
+                invalidateTest();
+              }}
+              className={`flex items-center justify-center gap-2 py-1.5 rounded-md text-xs font-medium transition-all ${type === 'k8s'
+                  ? 'bg-violet-500/15 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300 border border-violet-500/35 dark:border-violet-500/30 shadow-sm'
+                  : 'text-fg-muted hover:text-fg hover:bg-fill-subtle border border-transparent'
+                }`}
+            >
+              <Boxes className={`w-4 h-4 ${type === 'k8s' ? 'text-violet-600 dark:text-violet-400' : 'text-fg-muted'}`} />
+              <span>Kubernetes</span>
             </button>
           </div>
 
@@ -965,7 +1098,122 @@ export const NewConnectionModal: React.FC = () => {
             </datalist>
           </div>
 
-          {type === 's3' ? (
+          {type === 'k8s' ? (
+            <>
+            <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
+              <p className="text-[11px] text-fg-subtle rounded-md border border-border-subtle bg-surface-muted/50 px-3 py-2">
+                {t('k8s.intro')}
+              </p>
+              <div>
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+                  {t('k8s.contextLabel')}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={kubeContext}
+                    onChange={(e) => {
+                      setKubeContext(e.target.value);
+                      invalidateTest();
+                    }}
+                    placeholder={t('k8s.contextPlaceholder')}
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-fg-subtle">{t('k8s.contextHint')}</p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+                  {t('k8s.namespaceLabel')}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={namespace}
+                    onChange={(e) => {
+                      setNamespace(e.target.value);
+                      invalidateTest();
+                    }}
+                    placeholder={t('k8s.namespacePlaceholder')}
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-fg-subtle">{t('k8s.namespaceHint')}</p>
+              </div>
+            </fieldset>
+            {/* Local executables and credentials: never taken from a shared file, so they stay
+                editable (as a local customisation) on shared profiles. */}
+            <div className="space-y-4 min-w-0">
+              {isShared && (
+                <p className="text-[11px] text-fg-subtle">{t('k8s.localPathsHint')}</p>
+              )}
+              <div>
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+                  {t('k8s.kubeconfigLabel')}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={kubeconfigPath}
+                    onChange={(e) => {
+                      setKubeconfigPath(e.target.value);
+                      invalidateTest();
+                    }}
+                    placeholder="~/.kube/config"
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleBrowseK8sFile(setKubeconfigPath, t('k8s.kubeconfigDialogTitle'))}
+                    title={t('k8s.browse')}
+                    className="px-2.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-light text-fg-muted hover:text-fg transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-fg-subtle">{t('k8s.kubeconfigHint')}</p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+                  {t('k8s.kubectlLabel')}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={kubectlPath}
+                    onChange={(e) => {
+                      setKubectlPath(e.target.value);
+                      invalidateTest();
+                    }}
+                    placeholder={t('k8s.kubectlPlaceholder')}
+                    className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleBrowseK8sFile(setKubectlPath, t('k8s.kubectlDialogTitle'))}
+                    title={t('k8s.browse')}
+                    className="px-2.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-light text-fg-muted hover:text-fg transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-fg-subtle">{t('k8s.kubectlHint')}</p>
+              </div>
+            </div>
+            </>
+          ) : type === 's3' ? (
             <>
               <fieldset disabled={isShared} className="space-y-4 min-w-0 disabled:opacity-60">
               <div>
@@ -1009,7 +1257,7 @@ export const NewConnectionModal: React.FC = () => {
                   aria-labelledby="all-buckets-label"
                   onClick={() => {
                     setAllBuckets((v) => !v);
-                    setTestResult(null);
+                    invalidateTest();
                   }}
                   className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${allBuckets ? 'bg-indigo-600' : 'bg-zinc-300 dark:bg-zinc-700'}`}
                 >
@@ -1108,7 +1356,7 @@ export const NewConnectionModal: React.FC = () => {
                     value={host}
                     onChange={(e) => {
                       setHost(e.target.value);
-                      setTestResult(null);
+                      invalidateTest();
                     }}
                     placeholder={t('sftp.hostPlaceholder')}
                     className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
@@ -1126,7 +1374,7 @@ export const NewConnectionModal: React.FC = () => {
                     value={port}
                     onChange={(e) => {
                       setPort(parsePortInput(e.target.value));
-                      setTestResult(null);
+                      invalidateTest();
                     }}
                     onKeyDown={(e) => {
                       if (['e', 'E', '+', '-', '.'].includes(e.key)) {
@@ -1152,7 +1400,7 @@ export const NewConnectionModal: React.FC = () => {
                   value={username}
                   onChange={(e) => {
                     setUsername(e.target.value);
-                    setTestResult(null);
+                    invalidateTest();
                   }}
                   placeholder="root / ubuntu / deploy"
                   className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
@@ -1169,7 +1417,7 @@ export const NewConnectionModal: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setAuthType('key');
-                      setTestResult(null);
+                      invalidateTest();
                     }}
                     className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${authType === 'key'
                         ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30'
@@ -1183,7 +1431,7 @@ export const NewConnectionModal: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setAuthType('password');
-                      setTestResult(null);
+                      invalidateTest();
                     }}
                     className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${authType === 'password'
                         ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30'
@@ -1197,7 +1445,7 @@ export const NewConnectionModal: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setAuthType('agent');
-                      setTestResult(null);
+                      invalidateTest();
                     }}
                     className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-all ${authType === 'agent'
                         ? 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/35 dark:border-sky-500/30'
@@ -1231,7 +1479,7 @@ export const NewConnectionModal: React.FC = () => {
                         value={agentKeyPath}
                         onChange={(e) => {
                           setAgentKeyPath(e.target.value);
-                          setTestResult(null);
+                          invalidateTest();
                         }}
                         placeholder={t('sftp.agentKeyPlaceholder')}
                         className="flex-1 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
@@ -1264,7 +1512,7 @@ export const NewConnectionModal: React.FC = () => {
                       value={agentSocket}
                       onChange={(e) => {
                         setAgentSocket(e.target.value);
-                        setTestResult(null);
+                        invalidateTest();
                       }}
                       placeholder={t('sftp.agentSocketPlaceholder')}
                       className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
@@ -1285,7 +1533,7 @@ export const NewConnectionModal: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setKeyPath('~/.ssh/id_ed25519');
-                            setTestResult(null);
+                            invalidateTest();
                           }}
                           className="hover:text-sky-600 dark:hover:text-sky-400 underline font-mono"
                         >
@@ -1296,7 +1544,7 @@ export const NewConnectionModal: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setKeyPath('~/.ssh/id_rsa');
-                            setTestResult(null);
+                            invalidateTest();
                           }}
                           className="hover:text-sky-600 dark:hover:text-sky-400 underline font-mono"
                         >
@@ -1315,7 +1563,7 @@ export const NewConnectionModal: React.FC = () => {
                         value={keyPath}
                         onChange={(e) => {
                           setKeyPath(e.target.value);
-                          setTestResult(null);
+                          invalidateTest();
                         }}
                         placeholder={t('sftp.keyPathPlaceholder')}
                         className="flex-1 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
@@ -1350,7 +1598,7 @@ export const NewConnectionModal: React.FC = () => {
                       value={passphrase}
                       onChange={(e) => {
                         setPassphrase(e.target.value);
-                        setTestResult(null);
+                        invalidateTest();
                       }}
                       placeholder={canReuseMainSecret ? STORED_SECRET_PLACEHOLDER : t('sftp.passphrasePlaceholder')}
                       className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
@@ -1378,7 +1626,7 @@ export const NewConnectionModal: React.FC = () => {
                       value={password}
                       onChange={(e) => {
                         setPassword(e.target.value);
-                        setTestResult(null);
+                        invalidateTest();
                       }}
                       placeholder={canReuseMainSecret ? STORED_SECRET_PLACEHOLDER : '••••••••••••••••••••••••••••••'}
                       className="w-full bg-surface-muted border border-border-light rounded-md pl-3 pr-9 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-sky-500/50 font-mono"
@@ -1403,7 +1651,7 @@ export const NewConnectionModal: React.FC = () => {
                     checked={useSudo}
                     onChange={(e) => {
                       setUseSudo(e.target.checked);
-                      setTestResult(null);
+                      invalidateTest();
                     }}
                     className="w-4 h-4 mt-0.5 rounded border-border-light bg-surface-muted text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
                   />
@@ -1453,7 +1701,7 @@ export const NewConnectionModal: React.FC = () => {
                             if (checked && !bastionProfileId && otherSftpProfiles.length > 0) {
                               setBastionProfileId(otherSftpProfiles[0].id);
                             }
-                            setTestResult(null);
+                            invalidateTest();
                           }}
                           className="w-4 h-4 rounded border-border-light bg-surface-muted text-sky-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
                         />
@@ -1477,7 +1725,7 @@ export const NewConnectionModal: React.FC = () => {
                                     if (!bastionProfileId && otherSftpProfiles[0]) {
                                       setBastionProfileId(otherSftpProfiles[0].id);
                                     }
-                                    setTestResult(null);
+                                    invalidateTest();
                                   }}
                                   className="text-sky-500 focus:ring-0 cursor-pointer"
                                 />
@@ -1490,7 +1738,7 @@ export const NewConnectionModal: React.FC = () => {
                                   checked={bastionMode === 'custom'}
                                   onChange={() => {
                                     setBastionMode('custom');
-                                    setTestResult(null);
+                                    invalidateTest();
                                   }}
                                   className="text-sky-500 focus:ring-0 cursor-pointer"
                                 />
@@ -1508,7 +1756,7 @@ export const NewConnectionModal: React.FC = () => {
                                 value={bastionProfileId || otherSftpProfiles[0]?.id || ''}
                                 onChange={(e) => {
                                   setBastionProfileId(e.target.value);
-                                  setTestResult(null);
+                                  invalidateTest();
                                 }}
                                 className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1.5 text-xs text-fg focus:outline-none focus:border-sky-500/50"
                               >
@@ -1536,7 +1784,7 @@ export const NewConnectionModal: React.FC = () => {
                                     value={bastionHost}
                                     onChange={(e) => {
                                       setBastionHost(e.target.value);
-                                      setTestResult(null);
+                                      invalidateTest();
                                     }}
                                     placeholder={t('bastion.hostPlaceholder')}
                                     className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
@@ -1554,7 +1802,7 @@ export const NewConnectionModal: React.FC = () => {
                                     value={bastionPort}
                                     onChange={(e) => {
                                       setBastionPort(parsePortInput(e.target.value));
-                                      setTestResult(null);
+                                      invalidateTest();
                                     }}
                                     onKeyDown={(e) => {
                                       if (['e', 'E', '+', '-', '.'].includes(e.key)) {
@@ -1575,7 +1823,7 @@ export const NewConnectionModal: React.FC = () => {
                                   value={bastionUsername}
                                   onChange={(e) => {
                                     setBastionUsername(e.target.value);
-                                    setTestResult(null);
+                                    invalidateTest();
                                   }}
                                   placeholder="bastion-user"
                                   className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-sky-500/50"
@@ -1683,7 +1931,7 @@ export const NewConnectionModal: React.FC = () => {
                           checked={proxyEnabled}
                           onChange={(e) => {
                             setProxyEnabled(e.target.checked);
-                            setTestResult(null);
+                            invalidateTest();
                           }}
                           className="w-4 h-4 rounded border-border-light bg-surface-muted text-emerald-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
                         />
@@ -1701,7 +1949,7 @@ export const NewConnectionModal: React.FC = () => {
                               onClick={() => {
                                 setProxyType('socks5');
                                 if (resolvePort(proxyPort, 8080) === 8080) setProxyPort(1080);
-                                setTestResult(null);
+                                invalidateTest();
                               }}
                               className={`py-1 rounded text-[11px] font-medium ${proxyType === 'socks5' ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 dark:border-emerald-500/30' : 'text-fg-muted hover:text-fg'}`}
                             >
@@ -1712,7 +1960,7 @@ export const NewConnectionModal: React.FC = () => {
                               onClick={() => {
                                 setProxyType('http');
                                 if (resolvePort(proxyPort, 1080) === 1080) setProxyPort(8080);
-                                setTestResult(null);
+                                invalidateTest();
                               }}
                               className={`py-1 rounded text-[11px] font-medium ${proxyType === 'http' ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 dark:border-emerald-500/30' : 'text-fg-muted hover:text-fg'}`}
                             >
@@ -1739,7 +1987,7 @@ export const NewConnectionModal: React.FC = () => {
                                 value={proxyHost}
                                 onChange={(e) => {
                                   setProxyHost(e.target.value);
-                                  setTestResult(null);
+                                  invalidateTest();
                                 }}
                                 placeholder={t('proxy.hostPlaceholder')}
                                 className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
@@ -1757,7 +2005,7 @@ export const NewConnectionModal: React.FC = () => {
                                 value={proxyPort}
                                 onChange={(e) => {
                                   setProxyPort(parsePortInput(e.target.value));
-                                  setTestResult(null);
+                                  invalidateTest();
                                 }}
                                 onKeyDown={(e) => {
                                   if (['e', 'E', '+', '-', '.'].includes(e.key)) {
@@ -1779,7 +2027,7 @@ export const NewConnectionModal: React.FC = () => {
                                 value={proxyUsername}
                                 onChange={(e) => {
                                   setProxyUsername(e.target.value);
-                                  setTestResult(null);
+                                  invalidateTest();
                                 }}
                                 placeholder="proxy-user"
                                 className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
@@ -1795,7 +2043,7 @@ export const NewConnectionModal: React.FC = () => {
                                   value={proxyPassword}
                                   onChange={(e) => {
                                     setProxyPassword(e.target.value);
-                                    setTestResult(null);
+                                    invalidateTest();
                                   }}
                                   placeholder={canReuseProxySecret ? STORED_SECRET_PLACEHOLDER : '••••••••'}
                                   className="w-full bg-surface-muted border border-border-light rounded-md pl-2.5 pr-8 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"
@@ -1851,7 +2099,7 @@ export const NewConnectionModal: React.FC = () => {
                         value={proxyPassword}
                         onChange={(e) => {
                           setProxyPassword(e.target.value);
-                          setTestResult(null);
+                          invalidateTest();
                         }}
                         placeholder={canReuseProxySecret ? STORED_SECRET_PLACEHOLDER : t('proxy.passwordLabel')}
                         className="w-full bg-surface-muted border border-border-light rounded-md px-2.5 py-1 text-xs text-fg font-mono placeholder-fg-subtle focus:outline-none focus:border-emerald-500/50"

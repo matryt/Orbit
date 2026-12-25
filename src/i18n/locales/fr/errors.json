@@ -137,7 +137,8 @@
     "partial_file_failed": "Impossible de créer le fichier temporaire « {{path}} » : {{detail}}",
     "finalize_failed": "Impossible de finaliser le téléchargement vers « {{path}} » : {{detail}}",
     "not_found": "Transfert introuvable (il est peut-être déjà terminé).",
-    "too_many_entries": "Le dossier contient plus de {{max}} éléments : transfert refusé."
+    "too_many_entries": "Le dossier contient plus de {{max}} éléments : transfert refusé.",
+    "local_read_failed": "Impossible de lire le fichier local « {{path}} » : {{detail}}"
   },
   "keyring": {
     "unavailable": "Impossible d'accéder au trousseau de clés du système : {{detail}}",
@@ -174,5 +175,41 @@
     "bypass_too_long": "Trop d'entrées dans la liste des connexions directes.",
     "keychain_task_failed": "Accès au trousseau impossible pour le mot de passe du proxy : {{detail}}",
     "proxy_invalid": "Configuration du proxy invalide : {{detail}}"
+  },
+  "k8s": {
+    "already_exists": "La destination existe déjà.",
+    "bad_output": "Réponse inattendue de kubectl : {{detail}}",
+    "command_failed": "Échec de kubectl : {{detail}}",
+    "container_not_found": "Ce conteneur n'existe pas (ou plus) : {{detail}}",
+    "container_not_running": "Ce conteneur n'est pas démarré : ses fichiers sont inaccessibles ({{detail}}).",
+    "context_not_found": "Ce contexte n'existe pas dans le kubeconfig : {{detail}}",
+    "copy_into_itself": "Impossible de copier un dossier dans lui-même.",
+    "cross_container": "Les deux chemins doivent se trouver dans le même conteneur.",
+    "forbidden": "Votre compte Kubernetes n'a pas le droit de faire ceci : {{detail}}",
+    "invalid_account": "Propriétaire ou groupe invalide : « {{name}} ».",
+    "invalid_namespace": "Namespace invalide : « {{namespace}} » (minuscules, chiffres, « - » et « . »).",
+    "invalid_path": "Chemin Kubernetes invalide : « {{path}} ».",
+    "invalid_port": "Les ports doivent être compris entre 1 et 65535.",
+    "kubectl_not_found": "kubectl est introuvable. Installez-le ou indiquez son chemin dans les réglages de la connexion.",
+    "kubectl_path_invalid": "kubectl est introuvable à l'emplacement « {{path}} ».",
+    "missing_tools": "Il manque à ce conteneur les commandes de base dont Orbit a besoin (stat, cat, head…) : {{detail}}",
+    "namespaces_forbidden": "Votre compte ne peut pas lister les namespaces de ce cluster : indiquez un namespace dans les réglages de la connexion.",
+    "no_shell": "Ce conteneur n'a pas de shell (sh), comme les images « distroless » : impossible de parcourir ses fichiers.",
+    "not_a_k8s_profile": "Cette action n'est disponible que pour les connexions Kubernetes.",
+    "not_found": "Cette ressource Kubernetes n'existe pas (ou plus) : {{detail}}",
+    "path_not_found": "Ce chemin n'existe pas dans le conteneur.",
+    "permission_denied": "Permission refusée dans le conteneur : {{detail}}",
+    "pod_required": "Ouvrez d'abord un pod ou un conteneur.",
+    "read_only": "Cet emplacement est sur un système de fichiers en lecture seule : {{detail}}",
+    "spawn_failed": "Impossible de lancer kubectl : {{detail}}",
+    "terminal_failed": "Impossible d'ouvrir le terminal : {{detail}}",
+    "timeout": "kubectl n'a pas répondu à temps.",
+    "unauthorized": "Le cluster a refusé les identifiants du kubeconfig (session expirée ?) : {{detail}}",
+    "unreachable": "Le serveur d'API Kubernetes est injoignable : {{detail}}",
+    "virtual_level": "« {{path}} » est un namespace, un pod ou un conteneur : Orbit ne peut ni le créer, ni le renommer, ni le supprimer.",
+    "teleport_login_required": "Votre session Teleport a expiré ou n'existe pas : lancez `tsh login` dans un terminal (puis `tsh kube login <cluster>` si besoin) et reconnectez-vous. Message de tsh : {{detail}}",
+    "teleport_unreachable": "Le proxy Teleport est injoignable (réseau, VPN ?) : {{detail}}",
+    "no_current_context": "Le kubeconfig n'a pas de contexte courant : indiquez un contexte dans la connexion.",
+    "newline_name": "Ce dossier contient un nom de fichier avec un retour à la ligne, qu'Orbit ne sait pas gérer (renommez-le depuis le shell du conteneur) : {{detail}}"
   }
 }

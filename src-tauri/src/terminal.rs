@@ -51,9 +51,22 @@ pub fn posix_quote(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', "'\\''"))
 }
 
-/// Échappe un argument pour PowerShell en l'entourant d'apostrophes simples (`' -> ''`).
+/// Échappe un argument pour PowerShell en l'entourant d'apostrophes simples.
+///
+/// PowerShell traite aussi les apostrophes typographiques `‘ ’ ‚ ‛` comme des délimiteurs de
+/// chaîne : chacune est doublée comme `'`, sinon elle fermerait la chaîne et la suite serait
+/// interprétée comme du code.
 pub fn powershell_quote(arg: &str) -> String {
-    format!("'{}'", arg.replace('\'', "''"))
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('\'');
+    for c in arg.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -255,7 +268,17 @@ pub fn build_ssh_args(
 
 /// Formate la ligne de commande avec un quoting strict POSIX pour les scripts shells / macOS.
 pub fn format_posix_command_line(args: &[String]) -> String {
-    let mut parts = vec!["ssh".to_string()];
+    format_posix_command("ssh", args)
+}
+
+/// Like [`format_posix_command_line`] for any program; a program other than a plain word
+/// (an absolute path) is quoted too.
+pub fn format_posix_command(program: &str, args: &[String]) -> String {
+    let mut parts = vec![if is_plain_word(program) {
+        program.to_string()
+    } else {
+        posix_quote(program)
+    }];
     for arg in args {
         parts.push(posix_quote(arg));
     }
@@ -264,8 +287,26 @@ pub fn format_posix_command_line(args: &[String]) -> String {
 
 /// Formate la ligne de commande pour PowerShell sous Windows (évite l'interpolation locale de $SHELL).
 pub fn format_powershell_command_line(args: &[String]) -> String {
+    format_powershell_command("ssh", args)
+}
+
+/// Like [`format_powershell_command_line`] for any program.
+pub fn format_powershell_command(program: &str, args: &[String]) -> String {
+    let program = if is_plain_word(program) {
+        program.to_string()
+    } else {
+        powershell_quote(program)
+    };
     let quoted_args: Vec<String> = args.iter().map(|a| powershell_quote(a)).collect();
-    format!("& ssh @({})", quoted_args.join(", "))
+    format!("& {program} @({})", quoted_args.join(", "))
+}
+
+/// True for a bare command name (`ssh`, `kubectl`) that needs no quoting in any shell.
+fn is_plain_word(program: &str) -> bool {
+    !program.is_empty()
+        && program
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Escapes arguments for `wt.exe`, which splits its whole command line on `;` into separate
@@ -521,7 +562,7 @@ pub fn launch_terminal(
 
     #[cfg(target_os = "macos")]
     {
-        launch_macos(&openssh_args?)
+        launch_macos(&format_posix_command_line(&openssh_args?), None)
     }
 
     #[cfg(target_os = "windows")]
@@ -531,7 +572,36 @@ pub fn launch_terminal(
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        launch_linux(&openssh_args?)
+        launch_linux("ssh", &openssh_args?, None)
+    }
+}
+
+/// Runs `program args...` in a new external terminal window (used for `kubectl`).
+///
+/// `path_env`, when given, becomes the `PATH` of the command, so the tools it starts (such
+/// as kubeconfig credential plugins) are found even when the app was launched without the
+/// user's shell `PATH`.
+pub fn launch_command(
+    program: &Path,
+    args: &[String],
+    path_env: Option<&std::ffi::OsStr>,
+) -> Result<(), String> {
+    let program = program.to_string_lossy();
+
+    #[cfg(target_os = "macos")]
+    {
+        launch_macos(&format_posix_command(&program, args), path_env)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = path_env; // Windows apps get the full user PATH.
+        launch_windows_command(&program, args)
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        launch_linux(&program, args, path_env)
     }
 }
 
@@ -539,13 +609,15 @@ pub fn launch_terminal(
 // Adaptateur macOS
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "macos")]
-fn launch_macos(ssh_args: &[String]) -> Result<(), String> {
+fn launch_macos(posix_cmd: &str, path_env: Option<&std::ffi::OsStr>) -> Result<(), String> {
     let iterm_available = PathBuf::from("/Applications/iTerm.app").exists()
         || dirs::home_dir()
             .map(|h| h.join("Applications/iTerm.app").exists())
             .unwrap_or(false);
 
-    let posix_cmd = format_posix_command_line(ssh_args);
+    let path_line = path_env
+        .map(|p| format!("PATH={}; export PATH\n", posix_quote(&p.to_string_lossy())))
+        .unwrap_or_default();
 
     // Méthode 1 (Privilégiée) : Lancement natif via script .command avec `open`
     // Cette approche évite l'erreur AppleEvents -1743 (TCC / Privacy Automation)
@@ -560,11 +632,12 @@ fn launch_macos(ssh_args: &[String]) -> Result<(), String> {
     let script_content = format!(
         "#!/bin/sh\n\
         rm -f \"$0\"\n\
+        {path_line}\
         {posix_cmd}\n\
         STATUS=$?\n\
         if [ $STATUS -ne 0 ]; then\n\
             echo \"\"\n\
-            echo \"La commande SSH s'est terminée avec le code $STATUS.\"\n\
+            echo \"La commande s'est terminée avec le code $STATUS.\"\n\
             echo \"Appuyez sur Entrée pour fermer cette fenêtre...\"\n\
             read -r _\n\
         fi\n"
@@ -627,8 +700,10 @@ fn launch_macos(ssh_args: &[String]) -> Result<(), String> {
         }
     }
 
-    // Méthode 2 : Fallback AppleScript si disponible et autorisé
-    let escaped_cmd = posix_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    // Méthode 2 : Fallback AppleScript si disponible et autorisé. Le PATH demandé est exporté
+    // comme dans le script .command (plugins d'identifiants de kubectl).
+    let fallback_cmd = format!("{}{posix_cmd}", path_line.replace('\n', " "));
+    let escaped_cmd = fallback_cmd.replace('\\', "\\\\").replace('"', "\\\"");
     let script = format!(
         "tell application \"Terminal\"\n\
             activate\n\
@@ -733,6 +808,36 @@ fn launch_windows(
     )
 }
 
+/// Opens `program args...` in Windows Terminal, or PowerShell when it is missing.
+#[cfg(target_os = "windows")]
+fn launch_windows_command(program: &str, args: &[String]) -> Result<(), String> {
+    let wt_found = find_in_path("wt").is_some()
+        || dirs::data_local_dir()
+            .map(|d| d.join("Microsoft\\WindowsApps\\wt.exe").exists())
+            .unwrap_or(false);
+    if wt_found {
+        let mut cmd = Command::new("wt.exe");
+        cmd.args(["-d", "."])
+            .arg(program.replace(';', "\\;"))
+            .args(escape_wt_args(args));
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    let ps_cmd = format_powershell_command(program, args);
+    if Command::new("powershell.exe")
+        .args(["-NoExit", "-Command", &ps_cmd])
+        .spawn()
+        .is_ok()
+    {
+        return Ok(());
+    }
+    Err(
+        "Impossible de lancer un terminal sous Windows (Windows Terminal ou PowerShell requis)."
+            .to_string(),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Adaptateur Linux & Unix
 // ---------------------------------------------------------------------------
@@ -827,18 +932,30 @@ pub fn split_command_line(line: &str) -> Option<Vec<String>> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn spawn_linux_terminal(bin: &str, extra: &[&str], ssh_args: &[String]) -> bool {
-    Command::new(bin)
-        .args(extra)
+fn spawn_linux_terminal(
+    bin: &str,
+    extra: &[&str],
+    program: &str,
+    args: &[String],
+    path_env: Option<&std::ffi::OsStr>,
+) -> bool {
+    let mut cmd = Command::new(bin);
+    cmd.args(extra)
         .args(linux_terminal_exec_args(bin))
-        .arg("ssh")
-        .args(ssh_args)
-        .spawn()
-        .is_ok()
+        .arg(program)
+        .args(args);
+    if let Some(path) = path_env {
+        cmd.env("PATH", path);
+    }
+    cmd.spawn().is_ok()
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
+fn launch_linux(
+    program: &str,
+    args: &[String],
+    path_env: Option<&std::ffi::OsStr>,
+) -> Result<(), String> {
     // 1. Variable $TERMINAL si définie. Elle peut contenir des options, éventuellement entre
     //    guillemets (`alacritty -o 'font.size=12'`) ; une valeur mal formée est ignorée.
     if let Some(words) = std::env::var("TERMINAL")
@@ -847,7 +964,7 @@ fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
     {
         if let Some((bin, rest)) = words.split_first() {
             let extra: Vec<&str> = rest.iter().map(String::as_str).collect();
-            if spawn_linux_terminal(bin, &extra, ssh_args) {
+            if spawn_linux_terminal(bin, &extra, program, args, path_env) {
                 return Ok(());
             }
         }
@@ -855,7 +972,8 @@ fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
 
     // 2. Détection séquentielle des émulateurs courants
     for term in LINUX_TERMINALS {
-        if find_in_path(term).is_some() && spawn_linux_terminal(term, &[], ssh_args) {
+        if find_in_path(term).is_some() && spawn_linux_terminal(term, &[], program, args, path_env)
+        {
             return Ok(());
         }
     }
@@ -937,6 +1055,10 @@ mod tests {
             use_sudo: false,
             bastion: None,
             proxy: None,
+            kube_context: None,
+            namespace: None,
+            kubeconfig_path: None,
+            kubectl_path: None,
             folder: None,
             shared_source: None,
             overridden_fields: Vec::new(),
@@ -1188,6 +1310,11 @@ Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
     fn test_powershell_quote() {
         assert_eq!(powershell_quote("normal"), "'normal'");
         assert_eq!(powershell_quote("has 'quote'"), "'has ''quote'''");
+        // Typographic apostrophes close a PowerShell string too.
+        assert_eq!(
+            powershell_quote("ctx\u{2019}; calc; \u{2018}x\u{201A}\u{201B}"),
+            "'ctx\u{2019}\u{2019}; calc; \u{2018}\u{2018}x\u{201A}\u{201A}\u{201B}\u{201B}'"
+        );
     }
 
     #[test]
