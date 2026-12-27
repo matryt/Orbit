@@ -22,7 +22,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 * **Fenêtre Réglages** :
   - Le thème, le réseau, l'historique et les mises à jour sont réunis dans une seule fenêtre, ouverte par l'engrenage en bas de la barre latérale ou par `Cmd/Ctrl + ,`.
   - Le numéro de version ouvre la section « Mises à jour », et l'engrenage de l'onglet Historique ouvre la section « Historique ».
-  - Choix de l'éditeur utilisé par « Modifier localement » (section « Général ») : éditeur du système, un des éditeurs détectés sur l'ordinateur (VS Code, Zed, Sublime Text, Notepad++, Kate...) ou une autre application. Si l'éditeur choisi a été désinstallé, un message l'indique au lieu d'ouvrir le fichier avec un autre programme.
+  - Choix de l'éditeur utilisé par « Modifier localement » (section « Général ») : éditeur du système, un des éditeurs détectés sur l'ordinateur (VS Code, Zed, Sublime Text, Notepad++, Kate...) ou une autre application. Si l'éditeur choisi a été désinstallé ou si le réglage est illisible, un message l'indique au lieu d'ouvrir le fichier avec un autre programme.
 
 * **Proxy global (réglages « Réseau »)** :
   - Section « Réseau » des Réglages pour définir un proxy HTTP ou SOCKS5 applicable à toute l'application ; le mot de passe est conservé dans le trousseau du système (`network.json` ne contient aucun secret).

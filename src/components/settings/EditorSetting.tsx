@@ -8,6 +8,9 @@ import { editorName, editorOptions } from '../../lib/editorOptions';
 import { IS_MAC, IS_WINDOWS } from '../../lib/platform';
 import type { EditorSettingsState } from '../../types';
 
+/** Select value while the saved choice is unknown, so that every real option can be picked. */
+const UNKNOWN = '?';
+
 /** Editor used by "Edit locally"; applies immediately, to the next file opened. */
 export const EditorSetting: React.FC = () => {
   const { t } = useTranslation();
@@ -69,12 +72,17 @@ export const EditorSetting: React.FC = () => {
       <div className="flex items-center gap-2">
         <select
           id={id}
-          value={state?.path ?? ''}
+          value={state?.unreadable ? UNKNOWN : (state?.path ?? '')}
           disabled={disabled}
           aria-describedby={`${id}-hint`}
           onChange={(e) => void choose(e.target.value || null)}
           className="w-56 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-fg focus:outline-none focus:border-indigo-500/50 disabled:opacity-50"
         >
+          {state?.unreadable && (
+            <option value={UNKNOWN} disabled>
+              {t('editor.unknown')}
+            </option>
+          )}
           <option value="">{t('editor.system')}</option>
           {state &&
             editorOptions(state).map(({ name, path }) => (
@@ -103,6 +111,9 @@ export const EditorSetting: React.FC = () => {
         <p className="text-amber-600 dark:text-amber-400">
           {t('editor.missing', { name: editorName(state.path) })}
         </p>
+      )}
+      {state?.unreadable && (
+        <p className="text-amber-600 dark:text-amber-400">{t('editor.unreadable')}</p>
       )}
       {error && (
         <p role="alert" className="text-red-600 dark:text-red-400">

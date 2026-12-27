@@ -289,6 +289,8 @@ export interface EditorSettingsState {
   path: string | null;
   /** The chosen editor is no longer installed at `path`. */
   missing: boolean;
+  /** The saved choice could not be read: `path` is unknown. */
+  unreadable: boolean;
   detected: DetectedEditor[];
 }
 

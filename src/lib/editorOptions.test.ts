@@ -15,12 +15,12 @@ describe('editorName', () => {
 
 describe('editorOptions', () => {
   it('lists the detected editors only when the choice is one of them or the system one', () => {
-    assert.deepEqual(editorOptions({ path: null, missing: false, detected }), detected);
-    assert.deepEqual(editorOptions({ path: detected[0].path, missing: false, detected }), detected);
+    assert.deepEqual(editorOptions({ path: null, missing: false, unreadable: false, detected }), detected);
+    assert.deepEqual(editorOptions({ path: detected[0].path, missing: false, unreadable: false, detected }), detected);
   });
 
   it('adds an editor picked manually', () => {
-    assert.deepEqual(editorOptions({ path: '/opt/My.app', missing: true, detected }), [
+    assert.deepEqual(editorOptions({ path: '/opt/My.app', missing: true, unreadable: false, detected }), [
       ...detected,
       { name: 'My', path: '/opt/My.app' },
     ]);

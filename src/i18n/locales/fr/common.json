@@ -18,6 +18,8 @@
     "browseTitle": "Choisir un éditeur de texte",
     "applications": "Applications",
     "hint": "S'applique au prochain fichier ouvert. Choisissez un éditeur de texte graphique : un terminal ou un interpréteur pourrait exécuter les fichiers distants.",
+    "unknown": "Choisir un éditeur...",
+    "unreadable": "Le choix enregistré est illisible. Choisissez de nouveau un éditeur.",
     "missing": "« {{name}} » est introuvable. Choisissez un autre éditeur."
   },
   "updates": {

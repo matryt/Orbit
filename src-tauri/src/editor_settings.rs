@@ -34,6 +34,8 @@ pub struct EditorSettingsState {
     pub path: Option<String>,
     /// The chosen editor is no longer installed at `path`.
     pub missing: bool,
+    /// The saved choice could not be read: `path` is unknown, not "system editor".
+    pub unreadable: bool,
     /// Known editors found on this computer.
     pub detected: Vec<DetectedEditor>,
 }
@@ -168,11 +170,19 @@ fn settings_file(app: &AppHandle) -> Result<PathBuf, AppError> {
     ConfigService::config_file(app, SETTINGS_FILE)
 }
 
-/// Saved settings; a missing or unreadable file means the system editor.
-fn load(app: &AppHandle) -> EditorSettings {
-    settings_file(app)
-        .and_then(|path| read_json_or_default(&path))
-        .unwrap_or_default()
+/// Saved settings; a missing file means the system editor, an unreadable one is an error so
+/// that a lost choice is not mistaken for the default.
+fn read_settings(path: &Path) -> Result<EditorSettings, AppError> {
+    read_json_or_default(path).map_err(|e| {
+        AppError::Config(coded(
+            "local_edit.editor_unreadable",
+            format!("Cannot read the chosen editor: {e}"),
+        ))
+    })
+}
+
+fn load(app: &AppHandle) -> Result<EditorSettings, AppError> {
+    read_settings(&settings_file(app)?)
 }
 
 fn state_of(settings: EditorSettings) -> EditorSettingsState {
@@ -181,13 +191,26 @@ fn state_of(settings: EditorSettings) -> EditorSettingsState {
             .path
             .as_deref()
             .is_some_and(|p| !is_editor_program(Path::new(p))),
+        unreadable: false,
         path: settings.path,
         detected: detect_from(candidates()),
     }
 }
 
 pub fn state(app: &AppHandle) -> EditorSettingsState {
-    state_of(load(app))
+    state_from(load(app))
+}
+
+/// An unreadable file is reported in the state, not as an error: the dialog must stay usable
+/// to choose an editor again, which replaces the file.
+fn state_from(loaded: Result<EditorSettings, AppError>) -> EditorSettingsState {
+    match loaded {
+        Ok(settings) => state_of(settings),
+        Err(_) => EditorSettingsState {
+            unreadable: true,
+            ..state_of(EditorSettings::default())
+        },
+    }
 }
 
 /// Saves the chosen editor; `None` goes back to the system one.
@@ -208,10 +231,10 @@ pub fn save(app: &AppHandle, path: Option<String>) -> Result<EditorSettingsState
     Ok(state_of(settings))
 }
 
-/// The editor to use, `None` for the system one. Fails when the chosen editor is gone rather
-/// than silently opening the file with another program.
+/// The editor to use, `None` for the system one. Fails when the choice cannot be read or
+/// the chosen editor is gone, rather than silently opening the file with another program.
 pub fn chosen_editor(app: &AppHandle) -> Result<Option<PathBuf>, AppError> {
-    check_editor(load(app))
+    check_editor(load(app)?)
 }
 
 fn check_editor(settings: EditorSettings) -> Result<Option<PathBuf>, AppError> {
@@ -269,6 +292,24 @@ mod tests {
         let settings: EditorSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings, EditorSettings::default());
         assert_eq!(check_editor(settings).unwrap(), None);
+    }
+
+    #[test]
+    fn unreadable_file_is_not_the_system_editor() {
+        let dir = temp_dir();
+        let file = dir.join(SETTINGS_FILE);
+        let loaded = read_settings(&file);
+        assert_eq!(loaded.as_ref().unwrap(), &EditorSettings::default());
+        assert!(!state_from(loaded).unreadable);
+
+        std::fs::write(&file, b"{\"path\": \"/Appl").unwrap();
+        let loaded = read_settings(&file);
+        assert_eq!(
+            loaded.as_ref().unwrap_err().code(),
+            Some("local_edit.editor_unreadable")
+        );
+        assert!(state_from(loaded).unreadable);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

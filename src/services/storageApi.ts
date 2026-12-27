@@ -78,6 +78,7 @@ const mockNetwork: { settings: NetworkSettings; hasPassword: boolean } = {
 const mockEditor: EditorSettingsState = {
   path: null,
   missing: false,
+  unreadable: false,
   detected: [{ name: 'Visual Studio Code', path: '/Applications/Visual Studio Code.app' }],
 };
 
