@@ -1,4 +1,4 @@
-use crate::error::{AppError, coded};
+use crate::error::{AppError, coded, internal};
 use keyring::Entry;
 
 const SERVICE_NAME: &str = "com.orbit.app";
@@ -24,9 +24,9 @@ pub fn validate_secret_id(secret_id: &str) -> Result<(), AppError> {
     if valid {
         Ok(())
     } else {
-        Err(AppError::Keyring(
-            format!("Identifiant de secret invalide : {secret_id:?}").into(),
-        ))
+        Err(AppError::Keyring(internal(format!(
+            "Invalid secret id: {secret_id:?}"
+        ))))
     }
 }
 

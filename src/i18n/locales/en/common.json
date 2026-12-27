@@ -97,7 +97,13 @@
     "deleteTitle": "Delete the connection?",
     "deleteBody": "Are you sure you want to delete this profile? Its credentials stored in the system keychain will be erased too.",
     "deleteOrphanBody": "This profile no longer exists in its shared source. Your local customizations and its credentials stored in the system keychain will be erased.",
-    "currentContext": "Current context"
+    "currentContext": "Current context",
+    "notMoved": "Profiles not found: {{names}}. Reload the connections (a shared source may be unreadable).",
+    "missingSecret": {
+      "main": "The secret of the original connection was not found in the keychain.",
+      "bastion": "The bastion secret of the original connection was not found in the keychain.",
+      "proxy": "The proxy secret of the original connection was not found in the keychain."
+    }
   },
   "folders": {
     "options": "Folder options",

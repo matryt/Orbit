@@ -25,14 +25,13 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use serde::ser::SerializeMap;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::editor_settings;
-use crate::error::{AppError, ErrorDetail, coded};
+use crate::error::{AppError, ErrorDetail, coded, internal};
 use crate::models::{RemoteFingerprint, TransferProgress};
 use crate::provider::StorageProvider;
 use crate::session::SessionManager;
@@ -73,52 +72,9 @@ pub struct LocalEditInfo {
     pub file_name: String,
     pub status: LocalEditStatus,
     /// Note about the current status (conflict cause, upload error...).
-    pub message: Option<StatusMessage>,
+    pub message: Option<ErrorDetail>,
     /// RFC 3339 timestamp of the last successful upload.
     pub last_synced_at: Option<String>,
-}
-
-/// Status note of a session, translated by the frontend like a backend error.
-///
-/// Serialized as `{ message, code?, params? }`: `code` is a key of the `errors` namespace,
-/// `message` the raw (technical) fallback shown when there is no code.
-#[derive(Debug, Clone)]
-pub struct StatusMessage(ErrorDetail);
-
-impl From<ErrorDetail> for StatusMessage {
-    fn from(detail: ErrorDetail) -> Self {
-        Self(detail)
-    }
-}
-
-impl From<&AppError> for StatusMessage {
-    fn from(err: &AppError) -> Self {
-        match err.code() {
-            Some(_) => Self(err.detail().clone()),
-            // Uncoded: keep the variant prefix of `Display` for context.
-            None => Self(err.to_string().into()),
-        }
-    }
-}
-
-impl StatusMessage {
-    pub fn code(&self) -> Option<&'static str> {
-        self.0.code
-    }
-}
-
-impl Serialize for StatusMessage {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("message", &self.0.message)?;
-        if let Some(code) = self.0.code {
-            map.serialize_entry("code", code)?;
-            if !self.0.params.is_empty() {
-                map.serialize_entry("params", &self.0.params)?;
-            }
-        }
-        map.end()
-    }
 }
 
 fn too_large() -> AppError {
@@ -396,7 +352,7 @@ pub fn root_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
     let cache = app
         .path()
         .app_cache_dir()
-        .map_err(|e| AppError::Io(format!("Cache directory not found: {e}").into()))?;
+        .map_err(|e| AppError::Io(internal(format!("Cache directory not found: {e}"))))?;
     Ok(cache.join("local-edit"))
 }
 
@@ -437,7 +393,7 @@ async fn prepare_session(
     download?;
 
     let content = read_regular_file(&editor_path)?
-        .ok_or_else(|| AppError::Io("Downloaded file is missing".into()))?;
+        .ok_or_else(|| AppError::Io(internal("Downloaded file is missing")))?;
     if looks_binary(&content) {
         return Err(AppError::InvalidPath(coded(
             "local_edit.binary_file",
@@ -531,7 +487,7 @@ impl Worker {
         snapshot_info(&self.info).status
     }
 
-    fn set_status(&self, status: LocalEditStatus, message: Option<StatusMessage>, synced: bool) {
+    fn set_status(&self, status: LocalEditStatus, message: Option<ErrorDetail>, synced: bool) {
         let snapshot = {
             let mut info = self.info.lock().unwrap_or_else(|p| p.into_inner());
             info.status = status;
@@ -558,13 +514,10 @@ impl Worker {
             Ok(p) if p.is_elevated() => {
                 self.set_status(
                     LocalEditStatus::Error,
-                    Some(
-                        coded(
-                            "local_edit.elevated_upload_blocked",
-                            "Session switched to sudo mode: upload blocked",
-                        )
-                        .into(),
-                    ),
+                    Some(coded(
+                        "local_edit.elevated_upload_blocked",
+                        "Session switched to sudo mode: upload blocked",
+                    )),
                     false,
                 );
                 None
@@ -573,13 +526,10 @@ impl Worker {
             Err(_) => {
                 self.set_status(
                     LocalEditStatus::Error,
-                    Some(
-                        coded(
-                            "local_edit.disconnected",
-                            "Session disconnected: reconnect, then retry",
-                        )
-                        .into(),
-                    ),
+                    Some(coded(
+                        "local_edit.disconnected",
+                        "Session disconnected: reconnect, then retry",
+                    )),
                     false,
                 );
                 None
@@ -634,7 +584,7 @@ impl Worker {
                         "The file was modified on the server since it was opened",
                     )
                 };
-                self.set_status(LocalEditStatus::Conflict, Some(message.into()), false);
+                self.set_status(LocalEditStatus::Conflict, Some(message), false);
                 return;
             }
         }
@@ -707,7 +657,7 @@ impl Worker {
             end_transfer(&self.app, &transfer_id).await;
             let content = download.and_then(|()| {
                 read_regular_file(&snap_path)?
-                    .ok_or_else(|| AppError::Io("Downloaded file is missing".into()))
+                    .ok_or_else(|| AppError::Io(internal("Downloaded file is missing")))
             });
             let _ = std::fs::remove_file(&snap_path);
             let content = content?;
@@ -732,13 +682,10 @@ impl Worker {
                     self.baseline = Some(fingerprint);
                     self.set_status(
                         LocalEditStatus::Synced,
-                        Some(
-                            coded(
-                                "local_edit.reloaded",
-                                "Server version reloaded: reopen the file in the editor",
-                            )
-                            .into(),
-                        ),
+                        Some(coded(
+                            "local_edit.reloaded",
+                            "Server version reloaded: reopen the file in the editor",
+                        )),
                         true,
                     );
                 }
@@ -966,7 +913,7 @@ pub fn sanitize_local_file_name(name: &str) -> String {
         out.pop();
     }
     if out.is_empty() || out == "." || out == ".." {
-        out = "fichier".into();
+        out = "file".into();
     }
 
     let stem = out
@@ -1007,9 +954,10 @@ pub fn looks_binary(content: &[u8]) -> bool {
 fn create_private_dir(path: &Path) -> Result<(), AppError> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
-            return Err(AppError::InvalidPath(
-                format!("Unexpected path in the edit directory: {}", path.display()).into(),
-            ));
+            return Err(AppError::InvalidPath(internal(format!(
+                "Unexpected path in the edit directory: {}",
+                path.display()
+            ))));
         }
         Ok(_) => {}
         Err(_) => std::fs::create_dir_all(path)?,
@@ -1041,9 +989,10 @@ fn write_private_file(path: &Path, content: &[u8]) -> Result<(), AppError> {
     })();
     if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
-        return Err(AppError::Io(
-            format!("Cannot write {}: {e}", path.display()).into(),
-        ));
+        return Err(AppError::Io(internal(format!(
+            "Cannot write {}: {e}",
+            path.display()
+        ))));
     }
     Ok(())
 }
@@ -1063,9 +1012,10 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
     {
         if let Ok(meta) = std::fs::symlink_metadata(path) {
             if meta.file_type().is_symlink() {
-                return Err(AppError::InvalidPath(
-                    format!("Symbolic link refused: {}", path.display()).into(),
-                ));
+                return Err(AppError::InvalidPath(internal(format!(
+                    "Symbolic link refused: {}",
+                    path.display()
+                ))));
             }
         }
     }
@@ -1073,17 +1023,19 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
-            return Err(AppError::Io(
-                format!("Cannot read {}: {e}", path.display()).into(),
-            ));
+            return Err(AppError::Io(internal(format!(
+                "Cannot read {}: {e}",
+                path.display()
+            ))));
         }
     };
     // Checked on the open handle, so it describes exactly what is being read.
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Err(AppError::InvalidPath(
-            format!("Not a regular file: {}", path.display()).into(),
-        ));
+        return Err(AppError::InvalidPath(internal(format!(
+            "Not a regular file: {}",
+            path.display()
+        ))));
     }
     if meta.len() > MAX_EDIT_SIZE {
         return Err(too_large());
@@ -1103,29 +1055,15 @@ mod tests {
 
     #[test]
     fn status_message_serializes_like_a_backend_error() {
-        let coded_msg: StatusMessage = coded("local_edit.too_large", "too large")
-            .with("max", 20)
-            .into();
-        assert_eq!(coded_msg.code(), Some("local_edit.too_large"));
+        let status = ErrorDetail::from(&too_large());
         assert_eq!(
-            serde_json::to_value(&coded_msg).unwrap(),
+            serde_json::to_value(&status).unwrap(),
             serde_json::json!({
-                "message": "too large",
+                "message": status.message,
                 "code": "local_edit.too_large",
                 "params": { "max": "20" },
             })
         );
-
-        // Uncoded errors keep their variant prefix as raw text.
-        let uncoded = StatusMessage::from(&AppError::Sftp("broken pipe".into()));
-        assert_eq!(uncoded.code(), None);
-        assert_eq!(
-            serde_json::to_value(&uncoded).unwrap(),
-            serde_json::json!({ "message": "SFTP error: broken pipe" })
-        );
-
-        let from_coded_error = StatusMessage::from(&too_large());
-        assert_eq!(from_coded_error.code(), Some("local_edit.too_large"));
     }
 
     fn temp_dir() -> PathBuf {
@@ -1150,8 +1088,8 @@ mod tests {
 
     #[test]
     fn sanitize_handles_degenerate_names() {
-        assert_eq!(sanitize_local_file_name(""), "fichier");
-        assert_eq!(sanitize_local_file_name(".."), "fichier");
+        assert_eq!(sanitize_local_file_name(""), "file");
+        assert_eq!(sanitize_local_file_name(".."), "file");
         assert_eq!(sanitize_local_file_name("trailing. . "), "trailing");
     }
 

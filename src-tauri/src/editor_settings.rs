@@ -306,7 +306,7 @@ mod tests {
         let loaded = read_settings(&file);
         assert_eq!(
             loaded.as_ref().unwrap_err().code(),
-            Some("local_edit.editor_unreadable")
+            "local_edit.editor_unreadable"
         );
         assert!(state_from(loaded).unreadable);
         let _ = std::fs::remove_dir_all(dir);

@@ -155,6 +155,7 @@ pub type Logs = Vec<LogLine>;
 mod tests {
     use super::*;
     use crate::error::coded;
+    use crate::error::internal;
     use serde_json::json;
 
     #[test]
@@ -206,7 +207,7 @@ mod tests {
             "[12:00:00.000] [target] tcp.connecting {addr=h:22}"
         );
 
-        let mut line = LogLine::error(&AppError::Io("boom".into()));
+        let mut line = LogLine::error(&AppError::Io(internal("boom")));
         line.time = "12:00:00.000".into();
         assert_eq!(line.to_string(), "[12:00:00.000] I/O error: boom");
     }

@@ -648,7 +648,7 @@ mod tests {
             ..Default::default()
         };
         let err = locate_kubectl(&settings).unwrap_err();
-        assert_eq!(err.code(), Some("k8s.kubectl_path_invalid"));
+        assert_eq!(err.code(), "k8s.kubectl_path_invalid");
     }
 
     #[test]
@@ -726,7 +726,7 @@ mod tests {
         for (stderr, code, expected) in cases {
             assert_eq!(
                 classify_error(stderr, *code).code(),
-                Some(*expected),
+                *expected,
                 "stderr: {stderr}"
             );
         }
@@ -738,16 +738,16 @@ mod tests {
             command terminated with exit code 1";
         assert_eq!(
             classify_error(missing, Some(1)).code(),
-            Some("k8s.path_not_found")
+            "k8s.path_not_found"
         );
         let denied = "rm: cannot remove '/srv/forbidden/context does not exist': Permission denied";
         assert_eq!(
             classify_error(denied, Some(1)).code(),
-            Some("k8s.permission_denied")
+            "k8s.permission_denied"
         );
         // kubectl's own lines may name a pod, not a remote path.
         let pod = "Error from server (NotFound): pods \"forbidden-api\" not found";
-        assert_eq!(classify_error(pod, Some(1)).code(), Some("k8s.not_found"));
+        assert_eq!(classify_error(pod, Some(1)).code(), "k8s.not_found");
     }
 
     #[test]
@@ -776,7 +776,7 @@ mod tests {
             "/srv/data: entry name contains a line break\ncommand terminated with exit code 1",
             Some(1),
         );
-        assert_eq!(err.code(), Some("k8s.newline_name"));
+        assert_eq!(err.code(), "k8s.newline_name");
     }
 
     #[test]
@@ -800,7 +800,7 @@ mod tests {
         let expired = "ERROR: Your credentials have expired, please login using `tsh login`\n\
             Unable to connect to the server: getting credentials: exec: executable /usr/local/bin/tsh failed with exit code 1\n";
         let err = classify_error(expired, Some(1));
-        assert_eq!(err.code(), Some("k8s.teleport_login_required"));
+        assert_eq!(err.code(), "k8s.teleport_login_required");
         assert_eq!(err.kind(), "Auth");
         assert_eq!(
             err.detail().params.get("detail").map(String::as_str),
@@ -810,14 +810,14 @@ mod tests {
         let windows = "Unable to connect to the server: getting credentials: exec: executable C:\\Program Files\\Teleport\\tsh.exe failed with exit code 1";
         assert_eq!(
             classify_error(windows, Some(1)).code(),
-            Some("k8s.teleport_login_required")
+            "k8s.teleport_login_required"
         );
 
         let offline = "ERROR: dial tcp: lookup teleport.example.com: no such host\n\
             Unable to connect to the server: getting credentials: exec: executable tsh failed with exit code 1";
         assert_eq!(
             classify_error(offline, Some(1)).code(),
-            Some("k8s.teleport_unreachable")
+            "k8s.teleport_unreachable"
         );
     }
 
@@ -825,10 +825,7 @@ mod tests {
     fn classify_other_credential_plugins_as_unauthorized() {
         // Before the network checks, although kubectl says "Unable to connect to the server".
         let aws = "Unable to connect to the server: getting credentials: exec: executable aws failed with exit code 255";
-        assert_eq!(
-            classify_error(aws, Some(1)).code(),
-            Some("k8s.unauthorized")
-        );
+        assert_eq!(classify_error(aws, Some(1)).code(), "k8s.unauthorized");
     }
 
     #[test]

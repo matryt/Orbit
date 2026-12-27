@@ -8,7 +8,8 @@
     "known_hosts_write_failed": "Impossible d'enregistrer la clé d'hôte du {{role}} dans ~/.ssh/known_hosts : {{detail}}",
     "bastion_tunnel_refused": "Le bastion a refusé d'ouvrir le tunnel vers {{target}} : {{detail}}",
     "bastion_tunnel_timeout": "Délai dépassé (15 s) lors de l'ouverture du tunnel bastion vers {{target}}.",
-    "channel_open_failed": "Impossible d'ouvrir le canal SSH : {{detail}}"
+    "channel_open_failed": "Impossible d'ouvrir le canal SSH : {{detail}}",
+    "host_key_revoked": "la clé de {{host}} est révoquée dans known_hosts (@revoked)."
   },
   "auth": {
     "agent_public_key_unreadable": "Impossible de lire la clé publique {{path}} pour cibler l'identité de l'agent SSH.",
@@ -74,7 +75,11 @@
     "username_control_char": "Nom d'utilisateur invalide : caractère de contrôle interdit.",
     "username_leading_dash": "Nom d'utilisateur invalide : il ne peut pas commencer par « - ».",
     "shared_source_unreadable": "La source partagée « {{source}} » est illisible ({{detail}}) : modification impossible pour le moment.",
-    "shared_profile_gone": "Le profil « {{name}} » n'existe plus dans sa source partagée et ne peut plus être modifié."
+    "shared_profile_gone": "Le profil « {{name}} » n'existe plus dans sa source partagée et ne peut plus être modifié.",
+    "bastion_profile_not_found": "Le profil utilisé comme bastion est introuvable.",
+    "profile_not_found": "Ce profil est introuvable.",
+    "read_failed": "Impossible de lire « {{path}} » : {{detail}}",
+    "write_failed": "Impossible d'enregistrer « {{path}} » : {{detail}}"
   },
   "sftp": {
     "sudo_exec_refused": "Le serveur SSH a refusé de lancer sftp-server avec sudo : {{detail}}",
@@ -95,7 +100,10 @@
     "source_not_found": "Élément source introuvable : « {{path}} ».",
     "invalid_destination": "Destination invalide : « {{path}} ».",
     "copy_into_itself": "Impossible de copier un dossier dans lui-même.",
-    "symlink_unreadable": "Lien symbolique illisible « {{path}} » : {{detail}}"
+    "symlink_unreadable": "Lien symbolique illisible « {{path}} » : {{detail}}",
+    "invalid_name": "Nom invalide : « {{name}} ».",
+    "move_into_itself": "Impossible de déplacer un dossier dans lui-même.",
+    "unsafe_path": "Chemin refusé, car il contient « .. » ou un caractère interdit : « {{path}} »."
   },
   "permissions": {
     "chown_denied": "Permission refusée pour changer le propriétaire de « {{path}} » (droits administrateur / sudo requis).",
@@ -141,7 +149,8 @@
     "finalize_failed": "Impossible de finaliser le téléchargement vers « {{path}} » : {{detail}}",
     "not_found": "Transfert introuvable (il est peut-être déjà terminé).",
     "too_many_entries": "Le dossier contient plus de {{max}} éléments : transfert refusé.",
-    "local_read_failed": "Impossible de lire le fichier local « {{path}} » : {{detail}}"
+    "local_read_failed": "Impossible de lire le fichier local « {{path}} » : {{detail}}",
+    "stream_failed": "Transfert interrompu : {{detail}}"
   },
   "keyring": {
     "unavailable": "Impossible d'accéder au trousseau de clés du système : {{detail}}",
@@ -154,14 +163,33 @@
     "endpoint_metadata_host": "L'endpoint S3 cible un service de métadonnées d'instance ({{host}}) : refusé.",
     "bucket_required": "Indiquez un bucket, ou activez l'option « Tous les buckets ».",
     "bucket_access_failed": "Impossible d'accéder au bucket « {{bucket}} » : {{detail}}",
-    "list_buckets_failed": "Impossible de lister les buckets (droit s3:ListAllMyBuckets requis) : {{detail}}"
+    "list_buckets_failed": "Impossible de lister les buckets (droit s3:ListAllMyBuckets requis) : {{detail}}",
+    "root_action": "Ouvrez d'abord un bucket : cette action n'est pas possible à la racine de la connexion.",
+    "bucket_root_action": "Cette action n'est pas possible sur la racine d'un bucket.",
+    "bucket_creation_unsupported": "La création de buckets n'est pas prise en charge : créez-le depuis la console de votre fournisseur.",
+    "list_failed": "Impossible de lister « {{path}} » : {{detail}}",
+    "metadata_failed": "Impossible de lire les métadonnées de « {{path}} » : {{detail}}",
+    "copy_failed": "Impossible de copier « {{path}} » : {{detail}}",
+    "create_failed": "Impossible de créer « {{path}} » : {{detail}}",
+    "delete_failed": "Impossible de supprimer « {{path}} » : {{detail}}",
+    "rename_cleanup_failed": "« {{path}} » a été copié, mais l'original n'a pas pu être supprimé : {{detail}}",
+    "preview_failed": "Impossible d'afficher l'aperçu de « {{path}} » : {{detail}}",
+    "download_failed": "Échec du téléchargement de « {{path}} » : {{detail}}",
+    "upload_failed": "Échec de l'envoi vers « {{path}} » : {{detail}}",
+    "share_link_failed": "Impossible de créer le lien de partage de « {{path}} » : {{detail}}",
+    "permissions_unsupported": "Le stockage S3 n'a ni permissions ni propriétaires POSIX."
   },
   "remote": {
     "not_found": "Fichier distant introuvable : « {{path}} ».",
-    "is_directory": "« {{path}} » est un dossier."
+    "is_directory": "« {{path}} » est un dossier.",
+    "not_a_regular_file": "« {{path}} » n'est pas un fichier ordinaire.",
+    "user_not_found": "Utilisateur distant « {{name}} » introuvable.",
+    "group_not_found": "Groupe distant « {{name}} » introuvable."
   },
   "share": {
-    "s3_only": "Les liens de partage ne sont disponibles que pour les connexions S3."
+    "s3_only": "Les liens de partage ne sont disponibles que pour les connexions S3.",
+    "folder": "« {{path}} » est un dossier : seuls les fichiers peuvent être partagés.",
+    "invalid_duration": "La durée de validité doit être comprise entre 1 seconde et 7 jours."
   },
   "update": {
     "network_error": "Impossible de vérifier les mises à jour (erreur réseau) : {{detail}}",
@@ -205,7 +233,6 @@
     "pod_required": "Ouvrez d'abord un pod ou un conteneur.",
     "read_only": "Cet emplacement est sur un système de fichiers en lecture seule : {{detail}}",
     "spawn_failed": "Impossible de lancer kubectl : {{detail}}",
-    "terminal_failed": "Impossible d'ouvrir le terminal : {{detail}}",
     "timeout": "kubectl n'a pas répondu à temps.",
     "unauthorized": "Le cluster a refusé les identifiants du kubeconfig (session expirée ?) : {{detail}}",
     "unreachable": "Le serveur d'API Kubernetes est injoignable : {{detail}}",
@@ -214,5 +241,52 @@
     "teleport_unreachable": "Le proxy Teleport est injoignable (réseau, VPN ?) : {{detail}}",
     "no_current_context": "Le kubeconfig n'a pas de contexte courant : indiquez un contexte dans la connexion.",
     "newline_name": "Ce dossier contient un nom de fichier avec un retour à la ligne, qu'Orbit ne sait pas gérer (renommez-le depuis le shell du conteneur) : {{detail}}"
+  },
+  "internal": {
+    "unexpected": "Erreur inattendue : {{detail}}"
+  },
+  "io": {
+    "failed": "Erreur d'accès aux fichiers : {{detail}}"
+  },
+  "host_cert": {
+    "invalid_signature": "signature du certificat d'hôte invalide ({{detail}}).",
+    "user_certificate": "le serveur présente un certificat utilisateur au lieu d'un certificat d'hôte.",
+    "expired": "certificat d'hôte expiré ou pas encore valide.",
+    "wrong_host": "le certificat d'hôte n'est pas valable pour {{host}} (noms autorisés : {{names}}).",
+    "revoked": "l'autorité de certification ou la clé de ce certificat est révoquée (@revoked)."
+  },
+  "ssh_config": {
+    "not_found": "Fichier de configuration SSH introuvable : « {{path}} ».",
+    "read_failed": "Impossible de lire « {{path}} » : {{detail}}",
+    "host_skipped": "Hôte « {{name}} » ignoré, adresse « {{host}} » refusée. {{detail}}",
+    "user_skipped": "Hôte « {{name}} » ignoré. {{detail}}",
+    "extra_keys": "Hôte « {{name}} » : plusieurs lignes IdentityFile, seule « {{key}} » est conservée.",
+    "multiple_jumps": "ProxyJump « {{jump}} » a plusieurs sauts : seul le premier est importé pour « {{name}} ».",
+    "bastion_skipped": "Bastion « {{jump}} » ignoré pour « {{name}} ». {{detail}}"
+  },
+  "shared": {
+    "invalid_json": "JSON invalide : {{detail}}",
+    "file_unreadable": "Lecture du fichier impossible : {{detail}}",
+    "file_ignored": "{{file}} a été ignoré. {{detail}}",
+    "source_unreadable": "Source partagée « {{source}} » illisible. {{detail}}",
+    "missing_id": "Profil « {{name}} » de « {{source}} » ignoré : champ « id » manquant.",
+    "duplicate_id": "Profil « {{name}} » de « {{source}} » ignoré : son id est déjà utilisé.",
+    "unresolved_variable": "Profil « {{name}} » : variable « {{variable}} » non résolue.",
+    "override_shadowed": "Personnalisation de « {{name}} » ignorée : un profil local porte le même id."
+  },
+  "terminal": {
+    "destination_invalid": "Connexion refusée ({{role}}). {{detail}}",
+    "bastion_unsafe": "L'utilisateur ou l'hôte du bastion ({{target}}) contient des caractères refusés avec une clé de bastion : seuls les lettres, les chiffres et . _ - + @ : [ ] sont acceptés.",
+    "sftp_only": "L'ouverture dans un terminal n'est disponible que pour les profils SFTP.",
+    "ppk_passphrase_required": "La clé PuTTY (.ppk) est protégée par une passphrase : enregistrez-la dans le profil pour ouvrir un terminal.",
+    "ppk_unreadable": "Impossible de lire la clé PuTTY (.ppk) : {{detail}}",
+    "ppk_conversion_failed": "Impossible de convertir la clé PuTTY (.ppk) au format OpenSSH : {{detail}}",
+    "keys_folder_unsafe": "Le dossier des clés converties n'est pas sûr (ce n'est pas un dossier, ou il appartient à un autre utilisateur) : « {{path}} ».",
+    "no_cache_folder": "Aucun dossier de cache disponible pour convertir la clé PuTTY (.ppk).",
+    "script_failed": "Impossible de préparer l'ouverture du terminal : {{detail}}",
+    "launch_failed_macos": "Impossible d'ouvrir le terminal de macOS.",
+    "launch_failed_putty": "Impossible d'ouvrir un terminal : Windows Terminal, PuTTY ou PowerShell est requis.",
+    "launch_failed_windows": "Impossible d'ouvrir un terminal : Windows Terminal ou PowerShell est requis.",
+    "none_found": "Aucun émulateur de terminal pris en charge n'a été trouvé ({{terminals}}). Définissez la variable $TERMINAL."
   }
 }

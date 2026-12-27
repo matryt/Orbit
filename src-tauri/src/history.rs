@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::config_service::{ConfigService, read_json_or_default, write_json};
-use crate::error::AppError;
+use crate::error::{AppError, internal};
 
 pub const MIN_ENTRIES: u32 = 10;
 pub const MAX_ENTRIES: u32 = 1000;
@@ -219,9 +219,10 @@ fn remove_file(path: &Path) -> Result<(), AppError> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(AppError::Io(
-            format!("Cannot delete {}: {e}", path.display()).into(),
-        )),
+        Err(e) => Err(AppError::Io(internal(format!(
+            "Cannot delete {}: {e}",
+            path.display()
+        )))),
     }
 }
 
@@ -304,12 +305,12 @@ impl HistoryManager {
     }
 
     fn files(app: &AppHandle) -> Result<HistoryFiles, AppError> {
-        let data_dir = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| AppError::Io(format!("Cannot resolve the data directory: {e}").into()))?;
-        fs::create_dir_all(&data_dir)
-            .map_err(|e| AppError::Io(format!("Cannot create the data directory: {e}").into()))?;
+        let data_dir = app.path().app_data_dir().map_err(|e| {
+            AppError::Io(internal(format!("Cannot resolve the data directory: {e}")))
+        })?;
+        fs::create_dir_all(&data_dir).map_err(|e| {
+            AppError::Io(internal(format!("Cannot create the data directory: {e}")))
+        })?;
         Ok(HistoryFiles {
             settings: ConfigService::config_file(app, SETTINGS_FILE)?,
             history: data_dir.join(HISTORY_FILE),

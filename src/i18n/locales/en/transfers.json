@@ -44,7 +44,9 @@
     "cancel": "Stop folder transfer",
     "fileDirCollision": "“{{name}}” is both a file and a folder",
     "fileDirCollisionMore_one": "“{{name}}” is both a file and a folder (and {{count}} other)",
-    "fileDirCollisionMore_other": "“{{name}}” is both a file and a folder (and {{count}} others)"
+    "fileDirCollisionMore_other": "“{{name}}” is both a file and a folder (and {{count}} others)",
+    "failed": "The folder transfer failed.",
+    "invalidName": "Invalid folder name: \"{{name}}\""
   },
   "conflict": {
     "title": "File already exists",
@@ -102,5 +104,6 @@
       "overwrite": "Overwrite",
       "overwriteTitle": "Replace the server version with yours"
     }
-  }
+  },
+  "failed": "The transfer failed."
 }

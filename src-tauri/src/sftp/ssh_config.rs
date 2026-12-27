@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::error::AppError;
+use crate::error::{AppError, coded};
 use crate::models::{BastionConfig, ConnectionProfile, SshConfigImportResult};
 use crate::sftp::agent;
 use crate::sftp::host_key::{validate_ssh_host, validate_ssh_username};
@@ -322,10 +322,15 @@ pub fn parse_ssh_config(
         let host_val = merged.hostname.unwrap_or_else(|| alias.clone());
 
         if let Err(err) = validate_ssh_host(&host_val) {
-            warnings.push(format!(
-                "Hôte '{}' ignoré car l'adresse '{}' est invalide : {}",
-                alias, host_val, err
-            ));
+            warnings.push(
+                coded(
+                    "ssh_config.host_skipped",
+                    format!("Host '{alias}' skipped, invalid address '{host_val}'"),
+                )
+                .with("name", &alias)
+                .with("host", &host_val)
+                .with_cause(err),
+            );
             continue;
         }
 
@@ -334,10 +339,14 @@ pub fn parse_ssh_config(
             .as_deref()
             .and_then(|u| validate_ssh_username(u).err())
         {
-            warnings.push(format!(
-                "Hôte '{}' ignoré car le nom d'utilisateur est invalide : {}",
-                alias, err
-            ));
+            warnings.push(
+                coded(
+                    "ssh_config.user_skipped",
+                    format!("Host '{alias}' skipped, invalid username"),
+                )
+                .with("name", &alias)
+                .with_cause(err),
+            );
             continue;
         }
         let port_val = merged.port.unwrap_or(22);
@@ -351,11 +360,15 @@ pub fn parse_ssh_config(
         };
 
         if !dropped_keys.is_empty() {
-            warnings.push(format!(
-                "Hôte '{}' : plusieurs directives IdentityFile trouvées. Orbit conserve '{}' et ignore les clés supplémentaires.",
-                alias,
-                primary_key.as_deref().unwrap_or("")
-            ));
+            warnings.push({
+                let key = primary_key.as_deref().unwrap_or("");
+                coded(
+                    "ssh_config.extra_keys",
+                    format!("Host '{alias}' has several IdentityFile lines: only '{key}' is kept"),
+                )
+                .with("name", &alias)
+                .with("key", key)
+            });
         }
 
         let key_path = primary_key.as_deref().map(|p| {
@@ -464,10 +477,7 @@ pub fn parse_ssh_config(
                 .filter(|s| !s.is_empty())
                 .collect();
             if hops.len() > 1 {
-                warnings.push(format!(
-                    "ProxyJump contient plusieurs sauts ('{}') : seul le premier saut est importé pour '{}'.",
-                    pj, profile.name
-                ));
+                warnings.push(coded("ssh_config.multiple_jumps", format!("ProxyJump '{pj}' has several hops: only the first is imported for '{}'", profile.name)).with("jump", &pj).with("name", &profile.name));
             }
 
             if let Some(&first_hop) = hops.first() {
@@ -483,10 +493,18 @@ pub fn parse_ssh_config(
 
                 if let Some(err) = jump_user_err {
                     // The profile is kept, only its bastion is dropped.
-                    warnings.push(format!(
-                        "Le bastion ProxyJump '{}' pour '{}' est ignoré : {}",
-                        first_hop, profile.name, err
-                    ));
+                    warnings.push(
+                        coded(
+                            "ssh_config.bastion_skipped",
+                            format!(
+                                "ProxyJump bastion '{first_hop}' of '{}' skipped",
+                                profile.name
+                            ),
+                        )
+                        .with("jump", first_hop)
+                        .with("name", &profile.name)
+                        .with_cause(err),
+                    );
                 } else if let Some(&b_idx) = matching_idx {
                     let b_prof = &base_profiles[b_idx];
                     profile.bastion = Some(BastionConfig {
@@ -520,10 +538,18 @@ pub fn parse_ssh_config(
                     });
                 } else {
                     if let Err(err) = validate_ssh_host(&jump_host) {
-                        warnings.push(format!(
-                            "Le bastion ProxyJump '{}' pour '{}' est invalide : {}",
-                            jump_host, profile.name, err
-                        ));
+                        warnings.push(
+                            coded(
+                                "ssh_config.bastion_skipped",
+                                format!(
+                                    "ProxyJump bastion '{jump_host}' of '{}' skipped",
+                                    profile.name
+                                ),
+                            )
+                            .with("jump", &jump_host)
+                            .with("name", &profile.name)
+                            .with_cause(err),
+                        );
                     } else {
                         profile.bastion = Some(BastionConfig {
                             enabled: true,
@@ -563,31 +589,32 @@ pub fn load_and_parse_ssh_config(
         _ => match dirs::home_dir() {
             Some(home) => home.join(".ssh").join("config"),
             None => {
-                return Err(AppError::Config(
-                    "Impossible de déterminer le répertoire personnel de l'utilisateur.".into(),
-                ));
+                return Err(AppError::Config(coded(
+                    "fs.home_not_found",
+                    "Home directory not found",
+                )));
             }
         },
     };
 
     if !resolved_path.exists() {
         return Err(AppError::Config(
-            format!(
-                "Le fichier de configuration SSH est introuvable : {}",
-                resolved_path.display()
+            coded(
+                "ssh_config.not_found",
+                format!("SSH config file not found: {}", resolved_path.display()),
             )
-            .into(),
+            .with("path", resolved_path.display()),
         ));
     }
 
     let content = std::fs::read_to_string(&resolved_path).map_err(|e| {
         AppError::Io(
-            format!(
-                "Erreur lors de la lecture de '{}' : {}",
-                resolved_path.display(),
-                e
+            coded(
+                "ssh_config.read_failed",
+                format!("Cannot read {}: {e}", resolved_path.display()),
             )
-            .into(),
+            .with("path", resolved_path.display())
+            .with("detail", e),
         )
     })?;
 
@@ -725,7 +752,11 @@ Host server-multi-key
                 .unwrap()
                 .ends_with("id_ed25519")
         );
-        assert!(res.warnings.iter().any(|w| w.contains("IdentityFile")));
+        assert!(
+            res.warnings
+                .iter()
+                .any(|w| w.message.contains("IdentityFile"))
+        );
     }
 
     #[test]
@@ -879,9 +910,9 @@ Host bad-chars
         assert_eq!(res.profiles.len(), 1);
         assert_eq!(res.profiles[0].name, "good");
         assert_eq!(res.warnings.len(), 2);
-        assert!(res.warnings[0].contains("bad-injection"));
-        assert!(res.warnings[0].contains("bad;host/injection"));
-        assert!(res.warnings[1].contains("bad[host]"));
+        assert!(res.warnings[0].message.contains("bad-injection"));
+        assert!(res.warnings[0].message.contains("bad;host/injection"));
+        assert!(res.warnings[1].message.contains("bad[host]"));
     }
 
     #[test]
