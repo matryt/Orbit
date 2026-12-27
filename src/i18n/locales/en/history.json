@@ -69,6 +69,7 @@
     "cancel": "Cancel",
     "clearConfirm": "Permanently erase the whole history?",
     "clearYes": "Erase",
-    "saveFailed": "Cannot save the settings: {{error}}"
+    "saveFailed": "Cannot save the settings: {{error}}",
+    "saved": "History settings saved."
   }
 }

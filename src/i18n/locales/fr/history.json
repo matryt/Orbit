@@ -69,6 +69,7 @@
     "cancel": "Annuler",
     "clearConfirm": "Effacer définitivement tout l'historique ?",
     "clearYes": "Effacer",
-    "saveFailed": "Impossible d'enregistrer les réglages : {{error}}"
+    "saveFailed": "Impossible d'enregistrer les réglages : {{error}}",
+    "saved": "Réglages de l'historique enregistrés."
   }
 }

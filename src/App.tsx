@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useOrbitStore } from './store/useOrbitStore';
 import { isTauri, storageApi } from './services/storageApi';
+import { topOverlay } from './lib/overlay';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { WindowsTitlebar } from './components/layout/WindowsTitlebar';
@@ -10,7 +11,7 @@ import { TransferDrawer } from './components/transfers/TransferDrawer';
 import { NewConnectionModal } from './components/modals/NewConnectionModal';
 import { ExportProfilesModal } from './components/modals/ExportProfilesModal';
 import { SharedSourcesModal } from './components/modals/SharedSourcesModal';
-import { NetworkSettingsModal } from './components/modals/NetworkSettingsModal';
+import { SettingsModal } from './components/settings/SettingsModal';
 import { ImportProfilesModal } from './components/modals/ImportProfilesModal';
 import { HostKeyVerificationModal } from './components/modals/HostKeyVerificationModal';
 import { UpdateModal } from './components/modals/UpdateModal';
@@ -34,7 +35,8 @@ export function App() {
     isNewConnectionModalOpen,
     isExportModalOpen,
     isSharedSourcesModalOpen,
-    isNetworkSettingsModalOpen,
+    settingsSection,
+    openSettings,
     isImportModalOpen,
     loadLocalEdits,
     applyLocalEditStatus,
@@ -206,6 +208,15 @@ export function App() {
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Cmd+, / Ctrl+,: settings, also from a text field but never over another dialog
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        if (!topOverlay()) openSettings();
+        return;
+      }
+      // The settings dialog handles its own keys (Space must press its buttons).
+      if (settingsSection) return;
+
       // Don't intercept shortcuts if user is typing in an input
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
@@ -237,7 +248,7 @@ export function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [toggleDualPane, toggleQuickLook, quickLookFile, setQuickLookFile]);
+  }, [toggleDualPane, toggleQuickLook, quickLookFile, setQuickLookFile, settingsSection, openSettings]);
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-fg-secondary select-none antialiased">
@@ -264,7 +275,7 @@ export function App() {
       {isNewConnectionModalOpen && <NewConnectionModal />}
       {isExportModalOpen && <ExportProfilesModal />}
       {isSharedSourcesModalOpen && <SharedSourcesModal />}
-      {isNetworkSettingsModalOpen && <NetworkSettingsModal />}
+      {settingsSection && <SettingsModal section={settingsSection} />}
       {isImportModalOpen && <ImportProfilesModal />}
       <HostKeyVerificationModal />
       <UpdateModal />

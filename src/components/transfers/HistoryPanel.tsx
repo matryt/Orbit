@@ -13,7 +13,6 @@ import {
   RotateCw,
   Server,
   Settings2,
-  Trash2,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -22,9 +21,6 @@ import { storageApi } from '../../services/storageApi';
 import { errorMessage } from '../../i18n/errors';
 import { formatBytes, formatDate, formatDateTimeFull } from '../../lib/utils';
 import {
-  HISTORY_MAX_ENTRIES,
-  HISTORY_MIN_ENTRIES,
-  clampMaxEntries,
   formatReport,
   isProblem,
   retryRequests,
@@ -186,144 +182,6 @@ const EntryRow: React.FC<{
   );
 };
 
-const SettingsView: React.FC<{ entryCount: number; onDone: () => void; onCleared: () => void }> = ({
-  entryCount,
-  onDone,
-  onCleared,
-}) => {
-  const { t } = useTranslation('history');
-  const settings = useOrbitStore((s) => s.historySettings);
-  const saveHistorySettings = useOrbitStore((s) => s.saveHistorySettings);
-  const [enabled, setEnabled] = useState(settings?.enabled === true);
-  const [maxEntries, setMaxEntries] = useState(String(settings?.maxEntries ?? 100));
-  const [step, setStep] = useState<'edit' | 'disable' | 'clear'>('edit');
-  const [error, setError] = useState<string | null>(null);
-
-  const save = async (clearExisting: boolean) => {
-    setError(null);
-    try {
-      await saveHistorySettings({ enabled, maxEntries: clampMaxEntries(Number(maxEntries)) }, clearExisting);
-      onDone();
-    } catch (err) {
-      setError(t('settings.saveFailed', { error: errorMessage(err) }));
-    }
-  };
-
-  const submit = () => {
-    // Turning the history off asks what to do with what was already recorded.
-    if (settings?.enabled === true && !enabled && entryCount > 0) setStep('disable');
-    else void save(false);
-  };
-
-  const clear = async () => {
-    setError(null);
-    try {
-      await storageApi.historyClear();
-      onCleared();
-      setStep('edit');
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  };
-
-  const button =
-    'px-2.5 py-1 rounded border border-border-subtle hover:bg-fill-subtle text-fg-muted hover:text-fg transition-colors';
-
-  return (
-    <div className="p-3 flex flex-col gap-3 text-xs">
-      {step === 'edit' && (
-        <>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span className="text-fg">{t('settings.enabled')}</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <span className="text-fg-secondary">{t('settings.maxEntries')}</span>
-            <input
-              type="number"
-              min={HISTORY_MIN_ENTRIES}
-              max={HISTORY_MAX_ENTRIES}
-              step={10}
-              value={maxEntries}
-              onChange={(e) => setMaxEntries(e.target.value)}
-              onBlur={() => setMaxEntries(String(clampMaxEntries(Number(maxEntries))))}
-              className="w-24 px-2 py-1 rounded bg-surface-inset border border-border-subtle text-fg font-mono focus:outline-none focus:border-indigo-500/60"
-            />
-            <span className="text-[11px] text-fg-muted">
-              {HISTORY_MIN_ENTRIES}–{HISTORY_MAX_ENTRIES}
-            </span>
-          </label>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={submit}
-              className="px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors"
-            >
-              {t('settings.save')}
-            </button>
-            <button type="button" onClick={onDone} className={button}>
-              {t('settings.cancel')}
-            </button>
-            <span className="flex-1" />
-            {entryCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setStep('clear')}
-                className="flex items-center gap-1 px-2.5 py-1 rounded border border-border-subtle hover:bg-red-500/15 text-fg-muted hover:text-red-600 dark:hover:text-red-400 transition-colors"
-              >
-                <Trash2 className="w-3 h-3" />
-                {t('actions.clear')}
-              </button>
-            )}
-          </div>
-        </>
-      )}
-
-      {step === 'disable' && (
-        <>
-          <span className="font-medium text-fg">{t('settings.disableTitle')}</span>
-          <span>{t('settings.disableQuestion', { count: entryCount })}</span>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => save(false)} className={button}>
-              {t('settings.keep')}
-            </button>
-            <button
-              type="button"
-              onClick={() => save(true)}
-              className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white transition-colors"
-            >
-              {t('settings.erase')}
-            </button>
-            <button type="button" onClick={() => setStep('edit')} className={button}>
-              {t('settings.cancel')}
-            </button>
-          </div>
-        </>
-      )}
-
-      {step === 'clear' && (
-        <>
-          <span>{t('settings.clearConfirm')}</span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={clear}
-              className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white transition-colors"
-            >
-              {t('settings.clearYes')}
-            </button>
-            <button type="button" onClick={() => setStep('edit')} className={button}>
-              {t('settings.cancel')}
-            </button>
-          </div>
-        </>
-      )}
-
-      {error && <span className="text-[11px] text-red-600 dark:text-red-400">{error}</span>}
-    </div>
-  );
-};
-
 /** History tab of the transfer drawer. */
 export const HistoryPanel: React.FC<{ onRetried: () => void }> = ({ onRetried }) => {
   const { t } = useTranslation('history');
@@ -331,11 +189,10 @@ export const HistoryPanel: React.FC<{ onRetried: () => void }> = ({ onRetried })
   const revision = useOrbitStore((s) => s.historyRevision);
   const enqueueTransfers = useOrbitStore((s) => s.enqueueTransfers);
   const saveHistorySettings = useOrbitStore((s) => s.saveHistorySettings);
+  const openSettings = useOrbitStore((s) => s.openSettings);
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'problems'>('all');
-  const [showSettings, setShowSettings] = useState(false);
-  const [reload, setReload] = useState(0);
   const [copied, copy] = useCopy();
 
   useEffect(() => {
@@ -351,7 +208,7 @@ export const HistoryPanel: React.FC<{ onRetried: () => void }> = ({ onRetried })
     return () => {
       cancelled = true;
     };
-  }, [revision, reload, t]);
+  }, [revision, t]);
 
   const enable = () => {
     saveHistorySettings({ enabled: true, maxEntries: settings?.maxEntries ?? 100 }).catch((err) =>
@@ -364,16 +221,6 @@ export const HistoryPanel: React.FC<{ onRetried: () => void }> = ({ onRetried })
     void enqueueTransfers(retryRequests(entry), { profileId: entry.profileId });
     onRetried();
   };
-
-  if (showSettings) {
-    return (
-      <SettingsView
-        entryCount={entries.length}
-        onDone={() => setShowSettings(false)}
-        onCleared={() => setReload((n) => n + 1)}
-      />
-    );
-  }
 
   const visible = filter === 'problems' ? entries.filter(isProblem) : entries;
   const filterButton = (value: 'all' | 'problems') =>
@@ -403,7 +250,7 @@ export const HistoryPanel: React.FC<{ onRetried: () => void }> = ({ onRetried })
         )}
         <button
           type="button"
-          onClick={() => setShowSettings(true)}
+          onClick={() => openSettings('history')}
           className="p-1 rounded hover:bg-fill-subtle text-fg-muted hover:text-fg transition-colors"
           title={t('actions.settings')}
         >

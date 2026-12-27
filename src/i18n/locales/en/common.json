@@ -60,7 +60,8 @@
     "sourcesTitle": "Shared profiles (file from a git repository...)",
     "importTitle": "Import profiles from ~/.ssh/config or JSON",
     "keychainEnabled": "OS keychain enabled",
-    "networkTitle": "Network and proxy"
+    "settingsTitle": "Settings ({{shortcut}})",
+    "versionTitle": "Version and updates"
   },
   "profiles": {
     "options": "Connection options",
@@ -106,7 +107,6 @@
     "createAndMove": "Create and move"
   },
   "network": {
-    "title": "Network",
     "intro": "Orbit's global proxy, used for updates and, if you wish, for the connections that have no proxy of their own.",
     "enable": "Use a proxy",
     "type": "Type",
@@ -127,7 +127,17 @@
     "hostRequired": "Enter the proxy host.",
     "loadFailed": "Cannot load the network settings: {{error}}",
     "saved": "Network settings saved.",
-    "save": "Save",
-    "close": "Close"
+    "save": "Save"
+  },
+  "settings": {
+    "title": "Settings",
+    "close": "Close",
+    "installedVersion": "Installed version",
+    "sections": {
+      "general": "General",
+      "network": "Network",
+      "history": "History",
+      "updates": "Updates"
+    }
   }
 }
