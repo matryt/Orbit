@@ -278,6 +278,20 @@ export interface NetworkSettingsState {
   hasPassword: boolean;
 }
 
+/** A known text editor found on this computer. */
+export interface DetectedEditor {
+  name: string;
+  path: string;
+}
+
+export interface EditorSettingsState {
+  /** Absolute path of the editor used by local edits, `null` for the system one. */
+  path: string | null;
+  /** The chosen editor is no longer installed at `path`. */
+  missing: boolean;
+  detected: DetectedEditor[];
+}
+
 /** Progress of an in-app update download. */
 export type UpdateInstallEvent =
   | { event: 'Started'; data: { contentLength: number | null } }

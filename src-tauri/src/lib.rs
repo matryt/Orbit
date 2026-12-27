@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod config_service;
 pub mod connection_log;
+pub mod editor_settings;
 pub mod error;
 pub mod history;
 pub mod k8s;
@@ -130,6 +131,8 @@ pub fn run() {
             commands::install_app_update,
             commands::network_get_settings,
             commands::network_set_settings,
+            commands::editor_get_settings,
+            commands::editor_set_settings,
             commands::open_in_external_terminal,
             commands::storage_set_permissions,
             commands::local_set_permissions,

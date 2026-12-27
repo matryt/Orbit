@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useOrbitStore } from '../../store/useOrbitStore';
 import { LOCKED_LANGUAGE, type LanguagePreference } from '../../i18n/language';
+import { EditorSetting } from './EditorSetting';
 import type { ThemePreference } from '../../lib/theme';
 
 const THEME_OPTIONS: { value: ThemePreference; Icon: React.ElementType }[] = [
@@ -13,7 +14,7 @@ const THEME_OPTIONS: { value: ThemePreference; Icon: React.ElementType }[] = [
 
 const LANGUAGE_OPTIONS: LanguagePreference[] = ['system', 'fr', 'en'];
 
-/** Theme and language; both apply immediately. */
+/** Theme, language and text editor; all apply immediately. */
 export const GeneralSection: React.FC = () => {
   const { t } = useTranslation();
   const theme = useOrbitStore((s) => s.theme);
@@ -67,6 +68,8 @@ export const GeneralSection: React.FC = () => {
           </select>
         </label>
       )}
+
+      <EditorSetting />
     </div>
   );
 };

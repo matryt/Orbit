@@ -5,6 +5,7 @@ use tauri::ipc::Channel;
 
 use crate::config_service::ConfigService;
 use crate::connection_log::LogLine;
+use crate::editor_settings::{self, EditorSettingsState};
 use crate::error::{AppError, coded};
 use crate::history::{HistoryEntry, HistoryManager, HistorySettings};
 use crate::keyring_service::KeyringService;
@@ -1203,6 +1204,20 @@ pub async fn network_set_settings(
     password: Option<String>,
 ) -> Result<NetworkSettingsState, AppError> {
     network_settings::save(&app, settings, password).await
+}
+
+#[tauri::command]
+pub async fn editor_get_settings(app: tauri::AppHandle) -> Result<EditorSettingsState, AppError> {
+    Ok(editor_settings::state(&app))
+}
+
+/// `path`: absolute path of the editor used by local edits, absent for the system one.
+#[tauri::command]
+pub async fn editor_set_settings(
+    app: tauri::AppHandle,
+    path: Option<String>,
+) -> Result<EditorSettingsState, AppError> {
+    editor_settings::save(&app, path)
 }
 
 #[tauri::command]

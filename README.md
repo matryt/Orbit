@@ -28,9 +28,9 @@
   - Single-pane remote browser by default.
   - Dual-pane (**Local | Remote**) view toggled instantly via the toolbar or `Cmd/Ctrl + B`.
   - Search filter (`Cmd/Ctrl + F`) and clickable breadcrumb navigation.
-- ✏️ **Edit Locally**: Right-click a remote file → *Modifier localement* to open it in your system text editor (TextEdit / Notepad / `$VISUAL` or GNOME Text Editor, Kate...). Every save is uploaded back atomically, with conflict detection if the server copy changed meanwhile. The local copy lives in a private (`0700`) cache folder and is deleted when you finish, disconnect or quit.
+- ✏️ **Edit Locally**: Right-click a remote file → *Modifier localement* to open it in your system text editor (TextEdit / Notepad / `$VISUAL` or GNOME Text Editor, Kate...), or in the editor chosen in the settings (VS Code, Zed, Sublime Text...). Every save is uploaded back atomically, with conflict detection if the server copy changed meanwhile. The local copy lives in a private (`0700`) cache folder and is deleted when you finish, disconnect or quit.
 - 🏷️ **File Metadata & Permissions**: View permissions, owners, and groups (`owner:group`), size, and modification timestamps.
-- ⚙️ **Settings**: Theme, global proxy, action history and updates in one window (gear at the bottom of the sidebar, or `Cmd/Ctrl + ,`).
+- ⚙️ **Settings**: Theme, text editor, global proxy, action history and updates in one window (gear at the bottom of the sidebar, or `Cmd/Ctrl + ,`).
 - 📦 **Connection Profiles Management**: Save, edit, reconnect, or export/import connection profiles as clean JSON (with secrets safely kept in the OS keychain) to easily share configurations.
 - 🗂️ **Connection Folders**: Group connections into collapsible sidebar folders (*Déplacer vers...* on a connection, or the *Dossier* field of the form). Rename a folder, remove it (its connections move back to the top level) or create a connection directly inside it. Folders are kept in exports, and shared files can set them too.
 - 🕘 **Action History (opt-in)**: Asked once at first launch. Keeps the last 10 to 1000 actions (100 by default) with their outcome: uploads, downloads, deletions, renames, copies, permission changes and local edit syncs. A folder transfer is a single entry listing the files that failed and why; actions cut short by a crash or a forced quit show up as *interrupted*. Retry failed files or copy a report for a bug from the *History* tab (clock button). Stored locally only (`history.json` in the app data folder), never with secrets.
@@ -233,7 +233,7 @@ Orbit is developed as an open-source project to solve the daily frustration of s
 - [x] **Dual-pane & OS Drag-and-Drop** with multi-selection and Escape cancel *(v0.2)*
 - [ ] Recursive directory upload and download
 - [ ] Remote file permissions editor (`chmod`)
-- [ ] "Edit in external editor" with automatic upload on save
+- [x] "Edit in external editor" with automatic upload on save
 - [ ] SSH Agent support (`ssh-agent` / Pageant)
 
 ---

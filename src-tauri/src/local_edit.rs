@@ -1,9 +1,10 @@
 //! Edit a remote file with a local text editor and upload it back on every save.
 //!
 //! Flow: the remote file is downloaded into a private working directory, opened with the
-//! system text editor, and the directory is watched. Each save produces a snapshot of the
-//! file (read once, then uploaded from that copy, never from the live working file) which is
-//! sent back to the server after checking that the remote file did not change in the meantime.
+//! chosen text editor (the system one by default), and the directory is watched. Each save
+//! produces a snapshot of the file (read once, then uploaded from that copy, never from the
+//! live working file) which is sent back to the server after checking that the remote file did
+//! not change in the meantime.
 //!
 //! Security notes:
 //! - Every directory is created `0700` and every file `0600` on Unix, under the app cache dir.
@@ -11,6 +12,8 @@
 //! - The file is always opened with a text editor (`open -t` on macOS, Notepad on Windows,
 //!   or an explicit text editor on Linux), never with the default handler of its extension,
 //!   so a remote `.sh`, `.command` or `.js` cannot be executed by opening it. Binary files are refused.
+//!   An editor chosen in the settings (see `editor_settings`) is likewise launched explicitly;
+//!   picking an actual text editor rather than an interpreter is up to the user.
 //! - The upload destination is the remote path recorded when the session was opened; it is
 //!   never derived from the local file name.
 //! - Disabled on elevated (sudo) sessions.
@@ -28,6 +31,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, mpsc};
 
+use crate::editor_settings;
 use crate::error::{AppError, ErrorDetail, coded};
 use crate::models::{RemoteFingerprint, TransferProgress};
 use crate::provider::StorageProvider;
@@ -250,13 +254,15 @@ impl LocalEditManager {
         profile_id: &str,
         remote_path: &str,
     ) -> Result<LocalEditInfo, AppError> {
+        // Checked first: no need to download the file if the chosen editor is gone.
+        let editor = editor_settings::chosen_editor(app)?;
         {
             let sessions = self.sessions.lock().await;
             if let Some(existing) = sessions.values().find(|s| {
                 let info = snapshot_info(&s.info);
                 info.profile_id == profile_id && info.remote_path == remote_path
             }) {
-                open_in_text_editor(&existing.editor_path)?;
+                open_in_text_editor(&existing.editor_path, editor.as_deref())?;
                 return Ok(snapshot_info(&existing.info));
             }
         }
@@ -355,7 +361,7 @@ impl LocalEditManager {
             },
         );
 
-        if let Err(e) = open_in_text_editor(&editor_path) {
+        if let Err(e) = open_in_text_editor(&editor_path, editor.as_deref()) {
             self.close(app, &id).await;
             return Err(e);
         }
@@ -861,24 +867,39 @@ pub fn ensure_not_elevated(provider: &dyn StorageProvider) -> Result<(), AppErro
     Ok(())
 }
 
-/// Opens `path` with a text editor, whatever its extension.
-fn open_in_text_editor(path: &Path) -> Result<(), AppError> {
+/// Command opening `path` with an editor chosen in the settings.
+fn chosen_editor_command(editor: &Path, path: &Path) -> std::process::Command {
     #[cfg(target_os = "macos")]
     let mut cmd = {
+        // Application bundles are launched through `open`, which reuses a running instance.
+        let mut c = std::process::Command::new("open");
+        c.arg("-a").arg(editor);
+        c
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = std::process::Command::new(editor);
+    cmd.arg(path);
+    cmd
+}
+
+/// Command opening `path` with the system text editor.
+fn system_editor_command(path: &Path) -> Result<std::process::Command, AppError> {
+    #[cfg(target_os = "macos")]
+    let cmd = {
         // `-t` opens with the default *text editor*, not the handler of the extension.
         let mut c = std::process::Command::new("open");
         c.arg("-t").arg(path);
         c
     };
     #[cfg(target_os = "windows")]
-    let mut cmd = {
+    let cmd = {
         // An explicit editor: the default handler of `.js`, `.vbs`, `.bat`... executes them.
         let mut c = std::process::Command::new("notepad.exe");
         c.arg(path);
         c
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let mut cmd = {
+    let cmd = {
         let editor_str = resolve_linux_editor().ok_or_else(|| {
             AppError::Io(coded(
                 "local_edit.no_editor",
@@ -895,6 +916,15 @@ fn open_in_text_editor(path: &Path) -> Result<(), AppError> {
         c
     };
 
+    Ok(cmd)
+}
+
+/// Opens `path` with `editor`, or the system text editor, whatever its extension.
+fn open_in_text_editor(path: &Path, editor: Option<&Path>) -> Result<(), AppError> {
+    let mut cmd = match editor {
+        Some(editor) => chosen_editor_command(editor, path),
+        None => system_editor_command(path)?,
+    };
     let mut child = cmd.spawn().map_err(|e| {
         AppError::Io(
             coded(
@@ -1225,6 +1255,19 @@ mod tests {
         let err = read_regular_file(&path).unwrap_err();
         assert!(matches!(err, AppError::Transfer(_)));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn chosen_editor_receives_the_file_as_a_single_argument() {
+        let cmd = chosen_editor_command(Path::new("/opt/My Editor.app"), Path::new("/tmp/a b.sh"));
+        let args: Vec<_> = cmd.get_args().collect();
+        if cfg!(target_os = "macos") {
+            assert_eq!(cmd.get_program(), "open");
+            assert_eq!(args, ["-a", "/opt/My Editor.app", "/tmp/a b.sh"]);
+        } else {
+            assert_eq!(cmd.get_program(), "/opt/My Editor.app");
+            assert_eq!(args, ["/tmp/a b.sh"]);
+        }
     }
 
     #[test]

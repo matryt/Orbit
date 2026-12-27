@@ -11,6 +11,15 @@
     "fr": "Français",
     "en": "English"
   },
+  "editor": {
+    "label": "Editor for “Edit locally”",
+    "system": "System editor",
+    "browse": "Browse...",
+    "browseTitle": "Choose a text editor",
+    "applications": "Applications",
+    "hint": "Applies to the next file opened. Choose a graphical text editor: a terminal or an interpreter could run the remote files.",
+    "missing": "“{{name}}” was not found. Choose another editor."
+  },
   "updates": {
     "check": "Check for updates"
   },

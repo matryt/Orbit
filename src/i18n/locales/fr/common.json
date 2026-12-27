@@ -11,6 +11,15 @@
     "fr": "Français",
     "en": "English"
   },
+  "editor": {
+    "label": "Éditeur pour « Modifier localement »",
+    "system": "Éditeur du système",
+    "browse": "Parcourir...",
+    "browseTitle": "Choisir un éditeur de texte",
+    "applications": "Applications",
+    "hint": "S'applique au prochain fichier ouvert. Choisissez un éditeur de texte graphique : un terminal ou un interpréteur pourrait exécuter les fichiers distants.",
+    "missing": "« {{name}} » est introuvable. Choisissez un autre éditeur."
+  },
   "updates": {
     "check": "Vérifier les mises à jour"
   },
