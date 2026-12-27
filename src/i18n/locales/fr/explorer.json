@@ -73,7 +73,7 @@
   "menu": {
     "quickLook": "Aperçu rapide",
     "editLocally": "Modifier localement",
-    "editLocallyHint": "Ouvrir dans l'éditeur de texte du système ; chaque enregistrement est renvoyé sur le serveur",
+    "editLocallyHint": "Ouvrir dans l'éditeur de texte choisi dans les Réglages ; chaque enregistrement est renvoyé sur le serveur",
     "editLocallySudo": "Désactivé en mode sudo",
     "sendToRemote": "Envoyer vers le distant",
     "downloadToLocal": "Télécharger dans le dossier local",

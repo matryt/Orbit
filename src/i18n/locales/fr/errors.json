@@ -120,7 +120,10 @@
     "remote_modified": "Le fichier a été modifié sur le serveur depuis son ouverture.",
     "reloaded": "Version du serveur rechargée : rouvrez le fichier dans l'éditeur.",
     "watch_failed": "Impossible de surveiller le fichier : {{detail}}",
-    "no_editor": "Aucun éditeur de texte détecté. Installez un éditeur (par ex. gedit, kate) ou définissez la variable d'environnement $VISUAL.",
+    "no_editor": "Aucun éditeur de texte détecté. Installez un éditeur (par ex. gedit, kate), choisissez-en un dans les Réglages ou définissez la variable d'environnement $VISUAL.",
+    "editor_invalid": "« {{path}} » n'est pas une application utilisable comme éditeur.",
+    "editor_missing": "L'éditeur choisi est introuvable ({{path}}). Choisissez-en un autre dans les Réglages.",
+    "editor_unreadable": "Le choix de l'éditeur est illisible. Choisissez-en un de nouveau dans les Réglages.",
     "editor_failed": "Impossible d'ouvrir l'éditeur : {{detail}}"
   },
   "session": {

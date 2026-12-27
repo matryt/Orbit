@@ -3,7 +3,7 @@ import i18n from '../i18n';
 import { errorMessage } from '../i18n/errors';
 import { rawErrorMessage } from '../lib/backendError';
 import { localLogLine } from '../lib/connectionLog';
-import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HistoryEntry, HistorySettings, HostKeyDecision, NetworkSettings, NetworkSettingsState, UpdateInstallEvent, HostKeyPromptRequest, K8sConnectParams, K8sTerminalAction, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
+import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, EditorSettingsState, FileEntry, HistoryEntry, HistorySettings, HostKeyDecision, NetworkSettings, NetworkSettingsState, UpdateInstallEvent, HostKeyPromptRequest, K8sConnectParams, K8sTerminalAction, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
 
@@ -73,6 +73,13 @@ const mockHistory: { settings: HistorySettings; entries: HistoryEntry[] } = {
 const mockNetwork: { settings: NetworkSettings; hasPassword: boolean } = {
   settings: { proxy: { enabled: false, proxyType: 'http' }, useForUpdates: true, useForConnections: false, bypass: [] },
   hasPassword: false,
+};
+
+const mockEditor: EditorSettingsState = {
+  path: null,
+  missing: false,
+  unreadable: false,
+  detected: [{ name: 'Visual Studio Code', path: '/Applications/Visual Studio Code.app' }],
 };
 
 function failedTest(err: unknown): ConnectionTestResult {
@@ -759,6 +766,20 @@ export const storageApi = {
       return { settings: { ...mockNetwork.settings }, hasPassword: mockNetwork.hasPassword };
     }
     return await invoke<NetworkSettingsState>('network_set_settings', { settings, password: password ?? null });
+  },
+
+  async editorGetSettings(): Promise<EditorSettingsState> {
+    if (!isTauri()) return { ...mockEditor };
+    return await invoke<EditorSettingsState>('editor_get_settings');
+  },
+
+  /** `path`: absolute path of the editor used by local edits, `null` for the system one. */
+  async editorSetSettings(path: string | null): Promise<EditorSettingsState> {
+    if (!isTauri()) {
+      mockEditor.path = path;
+      return { ...mockEditor };
+    }
+    return await invoke<EditorSettingsState>('editor_set_settings', { path });
   },
 
   async historyGetSettings(): Promise<HistorySettings> {

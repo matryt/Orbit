@@ -73,7 +73,7 @@
   "menu": {
     "quickLook": "Quick Look",
     "editLocally": "Edit locally",
-    "editLocallyHint": "Open in the system text editor; every save is uploaded back to the server",
+    "editLocallyHint": "Open in the text editor chosen in the Settings; every save is uploaded back to the server",
     "editLocallySudo": "Disabled in sudo mode",
     "sendToRemote": "Send to remote",
     "downloadToLocal": "Download to local folder",

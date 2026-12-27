@@ -120,7 +120,10 @@
     "remote_modified": "The file was modified on the server since it was opened.",
     "reloaded": "Server version reloaded: reopen the file in your editor.",
     "watch_failed": "Cannot watch the file: {{detail}}",
-    "no_editor": "No text editor found. Install an editor (e.g. gedit, kate) or set the $VISUAL environment variable.",
+    "no_editor": "No text editor found. Install an editor (e.g. gedit, kate), choose one in the Settings or set the $VISUAL environment variable.",
+    "editor_invalid": "“{{path}}” is not an application that can be used as an editor.",
+    "editor_missing": "The chosen editor was not found ({{path}}). Choose another one in the Settings.",
+    "editor_unreadable": "The chosen editor cannot be read from the settings. Choose one again in the Settings.",
     "editor_failed": "Cannot open the editor: {{detail}}"
   },
   "session": {
