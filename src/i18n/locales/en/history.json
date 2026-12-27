@@ -63,12 +63,14 @@
     "maxEntries": "Actions kept",
     "save": "Save",
     "disableTitle": "Turn off history",
+    "disableQuestionUnknown": "What should happen to the actions already recorded?",
     "disableQuestion": "What should happen to the {{count}} actions already recorded?",
     "keep": "Keep them",
     "erase": "Erase them",
     "cancel": "Cancel",
     "clearConfirm": "Permanently erase the whole history?",
     "clearYes": "Erase",
-    "saveFailed": "Cannot save the settings: {{error}}"
+    "saveFailed": "Cannot save the settings: {{error}}",
+    "saved": "History settings saved."
   }
 }

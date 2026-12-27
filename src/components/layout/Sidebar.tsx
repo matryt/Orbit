@@ -18,9 +18,6 @@ import {
   Play,
   Pencil,
   Rocket,
-  Sun,
-  Moon,
-  Monitor,
   AlertTriangle,
   GitBranch,
   RotateCcw,
@@ -31,11 +28,8 @@ import {
   FolderPlus,
   ChevronRight,
   Check,
-  Languages,
-  Globe,
+  Settings,
 } from 'lucide-react';
-import type { ThemePreference } from '../../lib/theme';
-import { LOCKED_LANGUAGE, type LanguagePreference } from '../../i18n/language';
 import { useTranslation } from 'react-i18next';
 import { isOrphanProfile, isSharedProfile, profileActions } from '../../lib/profileSharing';
 import {
@@ -52,20 +46,12 @@ import {
   validateFolderName,
 } from '../../lib/profileFolders';
 import { errorMessage } from '../../i18n/errors';
-import { IS_MAC } from '../../lib/platform';
+import { IS_MAC, MOD_KEY } from '../../lib/platform';
 
 /** Folder name prompt: create a folder for some profiles, or rename an existing one. */
 type FolderDialog =
   | { mode: 'create'; profileIds: string[] }
   | { mode: 'rename'; folder: string };
-
-const THEME_OPTIONS: { value: ThemePreference; Icon: React.ComponentType<{ className?: string }> }[] = [
-  { value: 'light', Icon: Sun },
-  { value: 'dark', Icon: Moon },
-  { value: 'system', Icon: Monitor },
-];
-
-const LANGUAGE_OPTIONS: LanguagePreference[] = ['system', 'fr', 'en'];
 
 export const Sidebar: React.FC = () => {
   const { t } = useTranslation();
@@ -76,7 +62,7 @@ export const Sidebar: React.FC = () => {
     deleteProfile,
     resetProfileOverride,
     setSharedSourcesModalOpen,
-    setNetworkSettingsModalOpen,
+    openSettings,
     disconnectProfile,
     confirmCloseLocalEdits,
     connectProfile,
@@ -86,13 +72,7 @@ export const Sidebar: React.FC = () => {
     setExportModalOpen,
     setImportModalOpen,
     isConnecting,
-    checkForUpdates,
     availableUpdate,
-    theme,
-    setTheme,
-    language,
-    resolvedLanguage,
-    setLanguage,
     moveProfilesToFolder,
     openNewConnectionInFolder,
   } = useOrbitStore();
@@ -100,7 +80,6 @@ export const Sidebar: React.FC = () => {
   const [menuOpenProfileId, setMenuOpenProfileId] = useState<string | null>(null);
   const [profileToDelete, setProfileToDelete] = useState<ConnectionProfile | null>(null);
   const menuContainerRef = useRef<HTMLDivElement>(null);
-  const languageMenuRef = useRef<HTMLDivElement>(null);
   const optionsButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const triggerButtonRef = useRef<HTMLElement | null>(null);
   const newConnectionButtonRef = useRef<HTMLButtonElement>(null);
@@ -112,7 +91,6 @@ export const Sidebar: React.FC = () => {
   const existingFolders = React.useMemo(() => listFolders(profiles), [profiles]);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => loadCollapsedFolders());
   const [menuOpenFolder, setMenuOpenFolder] = useState<string | null>(null);
-  const [isLanguageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [moveMenuProfileId, setMoveMenuProfileId] = useState<string | null>(null);
   const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null);
   const [folderDialogName, setFolderDialogName] = useState('');
@@ -263,16 +241,13 @@ export const Sidebar: React.FC = () => {
 
   // Close context menu on outside click or Escape
   useEffect(() => {
+    // Document-level listener: a `fixed` backdrop would be confined to the sidebar,
+    // whose backdrop-filter makes it the containing block of fixed descendants.
     const handleClickOutside = (e: MouseEvent) => {
       if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
         setMenuOpenProfileId(null);
         setMenuOpenFolder(null);
         setMoveMenuProfileId(null);
-      }
-      // Document-level listener: a `fixed` backdrop would be confined to the sidebar,
-      // whose backdrop-filter makes it the containing block of fixed descendants.
-      if (languageMenuRef.current && !languageMenuRef.current.contains(e.target as Node)) {
-        setLanguageMenuOpen(false);
       }
     };
 
@@ -283,7 +258,6 @@ export const Sidebar: React.FC = () => {
         setMoveMenuProfileId(null);
         setProfileToDelete(null);
         setFolderDialog(null);
-        setLanguageMenuOpen(false);
       }
     };
 
@@ -812,104 +786,26 @@ export const Sidebar: React.FC = () => {
           </div>
         </div>
 
-        <div className="relative pt-1.5 mt-0.5 border-t border-border-subtle flex items-center justify-between text-[11px] text-fg-subtle">
+        <div className="pt-1.5 mt-0.5 border-t border-border-subtle flex items-center justify-between text-[11px] text-fg-subtle">
           <button
             type="button"
-            onClick={() => checkForUpdates(true)}
+            onClick={() => openSettings('updates')}
             className="flex items-center gap-1.5 hover:text-fg-secondary transition-colors group"
-            title={t('updates.check')}
+            title={t('sidebar.versionTitle')}
           >
             <Rocket className="w-3 h-3 text-fg-subtle group-hover:text-indigo-500 dark:group-hover:text-indigo-400 transition-colors" />
             <span className="font-mono">v{availableUpdate?.current_version || APP_VERSION}</span>
           </button>
 
-          <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => setNetworkSettingsModalOpen(true)}
-            aria-label={t('sidebar.networkTitle')}
-            title={t('sidebar.networkTitle')}
+            onClick={() => openSettings()}
+            aria-label={t('settings.title')}
+            title={t('sidebar.settingsTitle', { shortcut: `${MOD_KEY},` })}
             className="p-1 rounded-md hover:bg-fill-hover hover:text-fg-secondary transition-colors"
           >
-            <Globe className="w-3 h-3" />
+            <Settings className="w-3.5 h-3.5" />
           </button>
-          {/* Hidden while the UI language is locked (partial translation). */}
-          {LOCKED_LANGUAGE === null && (
-          /* Not `relative`: the menu anchors to the footer row so it stays inside the sidebar. */
-          <div ref={languageMenuRef}>
-            <button
-              type="button"
-              onClick={() => setLanguageMenuOpen((open) => !open)}
-              aria-haspopup="menu"
-              aria-expanded={isLanguageMenuOpen}
-              aria-label={t('language.groupLabel')}
-              title={t('language.groupLabel')}
-              className="flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-fill-hover hover:text-fg-secondary transition-colors"
-            >
-              <Languages className="w-3 h-3" />
-              <span className="text-[10px] font-semibold uppercase leading-none">{resolvedLanguage}</span>
-            </button>
-            {isLanguageMenuOpen && (
-                <div
-                  role="menu"
-                  aria-label={t('language.groupLabel')}
-                  className="absolute right-0 bottom-full mb-1.5 z-20 w-44 py-1 rounded-xl bg-surface-elevated border border-border-light shadow-2xl"
-                >
-                  {LANGUAGE_OPTIONS.map((value) => {
-                    const selected = language === value;
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        onClick={() => {
-                          setLanguage(value);
-                          setLanguageMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 text-left px-3 py-1.5 text-xs hover:bg-fill-hover transition-colors ${
-                          selected ? 'text-fg' : 'text-fg-secondary'
-                        }`}
-                      >
-                        <span>{t(`language.${value}`)}</span>
-                        {selected && <Check className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />}
-                      </button>
-                    );
-                  })}
-                </div>
-            )}
-          </div>
-          )}
-
-          <div
-            role="radiogroup"
-            aria-label={t('theme.groupLabel')}
-            className="flex items-center gap-0.5 p-0.5 rounded-md bg-fill-subtle border border-border-subtle"
-          >
-            {THEME_OPTIONS.map(({ value, Icon }) => {
-              const selected = theme === value;
-              const label = t(`theme.${value}`);
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  aria-label={label}
-                  title={label}
-                  onClick={() => setTheme(value)}
-                  className={`p-1 rounded transition-all ${
-                    selected
-                      ? 'bg-surface-elevated text-fg shadow-sm'
-                      : 'text-fg-muted hover:text-fg'
-                  }`}
-                >
-                  <Icon className="w-3 h-3" />
-                </button>
-              );
-            })}
-          </div>
-          </div>
         </div>
       </div>
 

@@ -11,6 +11,7 @@ import {
   resolveTheme,
   saveThemePreference,
 } from '../lib/theme';
+import type { SettingsSection } from '../lib/settingsSections';
 import {
   LanguagePreference,
   SupportedLanguage,
@@ -129,8 +130,10 @@ interface OrbitState {
   moveProfilesToFolder: (ids: string[], folder: string | undefined) => Promise<void>;
   isSharedSourcesModalOpen: boolean;
   setSharedSourcesModalOpen: (open: boolean) => void;
-  isNetworkSettingsModalOpen: boolean;
-  setNetworkSettingsModalOpen: (open: boolean) => void;
+  /** Section shown by the settings dialog, `null` when it is closed. */
+  settingsSection: SettingsSection | null;
+  openSettings: (section?: SettingsSection) => void;
+  closeSettings: () => void;
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
   disconnectProfile: (id: string) => Promise<void>;
 
@@ -280,6 +283,8 @@ interface OrbitState {
   loadHistorySettings: () => Promise<void>;
   /** Saves the settings; `clearExisting` also deletes the recorded entries. */
   saveHistorySettings: (settings: HistorySettings, clearExisting?: boolean) => Promise<void>;
+  /** Deletes the recorded entries, keeping the settings. */
+  clearHistory: () => Promise<void>;
 
   // Local edits: remote files opened in a local editor, uploaded back on each save
   localEdits: LocalEditInfo[];
@@ -1851,8 +1856,9 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   isSharedSourcesModalOpen: false,
   setSharedSourcesModalOpen: (open) => set({ isSharedSourcesModalOpen: open }),
-  isNetworkSettingsModalOpen: false,
-  setNetworkSettingsModalOpen: (open) => set({ isNetworkSettingsModalOpen: open }),
+  settingsSection: null,
+  openSettings: (section = 'general') => set({ settingsSection: section }),
+  closeSettings: () => set({ settingsSection: null }),
   resetProfileOverride: async (id: string) => {
     await storageApi.resetProfileOverride(id);
     await get().refreshProfiles();
@@ -2014,6 +2020,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     if (generation !== historySettingsGeneration) return;
     setHistoryRecording(saved.enabled === true);
     set((state) => ({ historySettings: saved, historyRevision: state.historyRevision + 1 }));
+  },
+  clearHistory: async () => {
+    await storageApi.historyClear();
+    set((state) => ({ historyRevision: state.historyRevision + 1 }));
   },
 
   resolveLocalEdit: async (id: string, action: LocalEditAction) => {

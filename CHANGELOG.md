@@ -19,8 +19,12 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
   - Sans contexte indiqué, le contexte courant du kubeconfig est lu à la connexion et gardé pour toute la session. Le kubeconfig effectif est aussi passé explicitement, y compris aux commandes ouvertes dans le terminal. Le shell, les logs et le port-forward réutilisent la session ouverte.
   - Fichiers des conteneurs : les très grands dossiers sont listés en entier ; un dossier contenant un nom avec un retour à la ligne affiche une erreur explicite au lieu d'être listé incomplet ; un envoi écrit à travers un lien symbolique (fichier temporaire créé à côté de la cible), refuse un dossier comme destination, n'aboutit que si les droits du fichier remplacé ont pu être conservés, et son fichier temporaire est privé dès sa création.
 
+* **Fenêtre Réglages** :
+  - Le thème, le réseau, l'historique et les mises à jour sont réunis dans une seule fenêtre, ouverte par l'engrenage en bas de la barre latérale ou par `Cmd/Ctrl + ,`.
+  - Le numéro de version ouvre la section « Mises à jour », et l'engrenage de l'onglet Historique ouvre la section « Historique ».
+
 * **Proxy global (réglages « Réseau »)** :
-  - Nouvelle fenêtre « Réseau » (icône globe en bas de la barre latérale) pour définir un proxy HTTP ou SOCKS5 applicable à toute l'application ; le mot de passe est conservé dans le trousseau du système (`network.json` ne contient aucun secret).
+  - Section « Réseau » des Réglages pour définir un proxy HTTP ou SOCKS5 applicable à toute l'application ; le mot de passe est conservé dans le trousseau du système (`network.json` ne contient aucun secret).
   - La vérification des mises à jour et le téléchargement des mises à jour intégrées passent par ce proxy (le téléchargement est désormais piloté par le backend).
   - Option pour y faire passer aussi les connexions SFTP et S3 qui n'ont pas leur propre proxy, avec une liste d'hôtes joints directement (`localhost`, `.intranet.fr`, `*.lan`...). Un proxy défini dans une connexion reste prioritaire ; S3 n'accepte qu'un proxy HTTP.
 

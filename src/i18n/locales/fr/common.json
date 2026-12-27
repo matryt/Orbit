@@ -60,7 +60,8 @@
     "sourcesTitle": "Profils partagés (fichier d'un dépôt git...)",
     "importTitle": "Importer des profils depuis ~/.ssh/config ou JSON",
     "keychainEnabled": "Trousseau OS activé",
-    "networkTitle": "Réseau et proxy"
+    "settingsTitle": "Réglages ({{shortcut}})",
+    "versionTitle": "Version et mises à jour"
   },
   "profiles": {
     "options": "Options de la connexion",
@@ -106,7 +107,6 @@
     "createAndMove": "Créer et déplacer"
   },
   "network": {
-    "title": "Réseau",
     "intro": "Proxy global d'Orbit, utilisé pour les mises à jour et, si vous le souhaitez, pour les connexions qui n'ont pas leur propre proxy.",
     "enable": "Utiliser un proxy",
     "type": "Type",
@@ -127,7 +127,17 @@
     "hostRequired": "Indiquez l'hôte du proxy.",
     "loadFailed": "Impossible de charger les réglages réseau : {{error}}",
     "saved": "Réglages réseau enregistrés.",
-    "save": "Enregistrer",
-    "close": "Fermer"
+    "save": "Enregistrer"
+  },
+  "settings": {
+    "title": "Réglages",
+    "close": "Fermer",
+    "installedVersion": "Version installée",
+    "sections": {
+      "general": "Général",
+      "network": "Réseau",
+      "history": "Historique",
+      "updates": "Mises à jour"
+    }
   }
 }
