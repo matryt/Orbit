@@ -22,6 +22,7 @@ export const HistorySection: React.FC = () => {
   const [step, setStep] = useState<'edit' | 'disable' | 'clear'>('edit');
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  /** A save or a clear is running: every control is locked until it ends. */
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -69,11 +70,14 @@ export const HistorySection: React.FC = () => {
 
   const clear = async () => {
     setError(null);
+    setSaving(true);
     try {
       await clearHistory();
       setStep('edit');
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -165,7 +169,7 @@ export const HistorySection: React.FC = () => {
             >
               {t('settings.erase')}
             </button>
-            <button type="button" onClick={() => setStep('edit')} className={button}>
+            <button type="button" disabled={saving} onClick={() => setStep('edit')} className={button}>
               {t('settings.cancel')}
             </button>
           </div>
@@ -178,12 +182,13 @@ export const HistorySection: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={saving}
               onClick={clear}
               className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white transition-colors"
             >
               {t('settings.clearYes')}
             </button>
-            <button type="button" onClick={() => setStep('edit')} className={button}>
+            <button type="button" disabled={saving} onClick={() => setStep('edit')} className={button}>
               {t('settings.cancel')}
             </button>
           </div>
