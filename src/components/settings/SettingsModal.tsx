@@ -28,12 +28,30 @@ export const SettingsModal: React.FC<{ section: SettingsSection }> = ({ section 
   const [visited, setVisited] = useState<SettingsSection[]>([section]);
   if (!visited.includes(section)) setVisited([...visited, section]);
 
+  // Another dialog (update, host key...) can open on top at any time: make this one inert
+  // meanwhile, so its focused control cannot be activated from behind.
+  const [covered, setCovered] = useState(false);
+  useEffect(() => {
+    const update = () => setCovered(topOverlay() !== overlayRef.current);
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, { childList: true, subtree: true });
+    update();
+    return () => observer.disconnect();
+  }, []);
+
+  // `inert` drops the focus: take it back once uncovered.
+  const wasCovered = useRef(false);
+  useEffect(() => {
+    if (wasCovered.current && !covered) activeTabRef.current?.focus();
+    wasCovered.current = covered;
+  }, [covered]);
+
   // Focus management: focus inside on open, trap Tab, close on Escape, restore focus on close.
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     activeTabRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
-      // Another dialog (update, host key...) opened on top: the keys are for that one.
+      // The keys are for the dialog on top.
       if (topOverlay() !== overlayRef.current) return;
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -41,9 +59,10 @@ export const SettingsModal: React.FC<{ section: SettingsSection }> = ({ section 
         return;
       }
       if (e.key !== 'Tab') return;
+      // Only the checked radio of a group is a tab stop.
       const items = Array.from(
         overlayRef.current?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
+          'button:not([disabled]), input:not([disabled]):not([type="radio"]), input[type="radio"]:checked, select:not([disabled]), textarea:not([disabled])'
         ) ?? []
       ).filter((el) => el.getClientRects().length > 0);
       if (items.length === 0) return;
@@ -68,6 +87,7 @@ export const SettingsModal: React.FC<{ section: SettingsSection }> = ({ section 
   return (
     <div
       ref={overlayRef}
+      inert={covered}
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-title"

@@ -13,24 +13,32 @@ export const HistorySection: React.FC = () => {
   const saveHistorySettings = useOrbitStore((s) => s.saveHistorySettings);
   const clearHistory = useOrbitStore((s) => s.clearHistory);
   const revision = useOrbitStore((s) => s.historyRevision);
-  /** `null` until loaded: turning the history off must know whether there is something to erase. */
+  /** `null` when unknown (loading or unreadable), which must not pass for an empty history. */
   const [entryCount, setEntryCount] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(settings?.enabled === true);
   const [maxEntries, setMaxEntries] = useState(String(settings?.maxEntries ?? 100));
   const [step, setStep] = useState<'edit' | 'disable' | 'clear'>('edit');
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     storageApi
       .historyList()
-      .then((list) => !cancelled && setEntryCount(list.length))
+      .then((list) => {
+        if (cancelled) return;
+        setEntryCount(list.length);
+        setLoadError(null);
+      })
       .catch((err) => {
         if (cancelled) return;
-        setEntryCount(0);
-        setError(t('loadFailed', { error: errorMessage(err) }));
-      });
+        setEntryCount(null);
+        setLoadError(t('loadFailed', { error: errorMessage(err) }));
+      })
+      .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
@@ -39,18 +47,21 @@ export const HistorySection: React.FC = () => {
   const save = async (clearExisting: boolean) => {
     setError(null);
     setSaved(false);
+    setSaving(true);
     try {
       await saveHistorySettings({ enabled, maxEntries: clampMaxEntries(Number(maxEntries)) }, clearExisting);
       setStep('edit');
       setSaved(true);
     } catch (err) {
       setError(t('settings.saveFailed', { error: errorMessage(err) }));
+    } finally {
+      setSaving(false);
     }
   };
 
   const submit = () => {
     // Turning the history off asks what to do with what was already recorded.
-    if (settings?.enabled === true && !enabled && entryCount) {
+    if (settings?.enabled === true && !enabled && entryCount !== 0) {
       setSaved(false);
       setStep('disable');
     } else void save(false);
@@ -77,6 +88,7 @@ export const HistorySection: React.FC = () => {
             <input
               type="checkbox"
               checked={enabled}
+              disabled={saving}
               onChange={(e) => {
                 setEnabled(e.target.checked);
                 setSaved(false);
@@ -93,6 +105,7 @@ export const HistorySection: React.FC = () => {
               max={HISTORY_MAX_ENTRIES}
               step={10}
               value={maxEntries}
+              disabled={saving}
               onChange={(e) => {
                 setMaxEntries(e.target.value);
                 setSaved(false);
@@ -108,15 +121,16 @@ export const HistorySection: React.FC = () => {
             <button
               type="button"
               onClick={submit}
-              disabled={entryCount === null}
+              disabled={loading || saving}
               className="px-3 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors disabled:opacity-50"
             >
               {t('settings.save')}
             </button>
             <span className="flex-1" />
-            {entryCount !== null && entryCount > 0 && (
+            {!loading && entryCount !== 0 && (
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => {
                   setSaved(false);
                   setStep('clear');
@@ -134,13 +148,18 @@ export const HistorySection: React.FC = () => {
       {step === 'disable' && (
         <>
           <span className="font-medium text-fg">{t('settings.disableTitle')}</span>
-          <span>{t('settings.disableQuestion', { count: entryCount ?? 0 })}</span>
+          <span>
+            {entryCount === null
+              ? t('settings.disableQuestionUnknown')
+              : t('settings.disableQuestion', { count: entryCount })}
+          </span>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => save(false)} className={button}>
+            <button type="button" disabled={saving} onClick={() => save(false)} className={button}>
               {t('settings.keep')}
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={() => save(true)}
               className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white transition-colors"
             >
@@ -177,6 +196,7 @@ export const HistorySection: React.FC = () => {
           {t('settings.saved')}
         </span>
       )}
+      {loadError && <span className="text-[11px] text-red-600 dark:text-red-400">{loadError}</span>}
       {error && <span className="text-[11px] text-red-600 dark:text-red-400">{error}</span>}
     </div>
   );

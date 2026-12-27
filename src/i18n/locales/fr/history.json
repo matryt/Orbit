@@ -63,6 +63,7 @@
     "maxEntries": "Actions conservées",
     "save": "Enregistrer",
     "disableTitle": "Désactiver l'historique",
+    "disableQuestionUnknown": "Que faire des actions déjà enregistrées ?",
     "disableQuestion": "Que faire des {{count}} actions déjà enregistrées ?",
     "keep": "Les conserver",
     "erase": "Les effacer",
