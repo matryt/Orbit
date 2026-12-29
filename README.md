@@ -225,6 +225,16 @@ cargo clippy -- -D warnings
 cargo test
 ```
 
+### Integration Tests (SFTP & S3)
+
+These run against real servers in disposable containers, bound to `127.0.0.1`. A plain `cargo test` skips them.
+
+```bash
+docker compose -f src-tauri/tests/docker-compose.yml up -d --build --wait
+cargo test --manifest-path src-tauri/Cargo.toml --test integration -- --ignored
+docker compose -f src-tauri/tests/docker-compose.yml down -v
+```
+
 ### Docker (Headless CI Verification)
 
 You can also run all validation checks locally in an isolated Linux container:

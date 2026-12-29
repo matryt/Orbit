@@ -122,6 +122,53 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
+  # Tier 2: SFTP and S3 against real servers (src-tauri/tests/docker-compose.yml)
+  rust-integration:
+    name: Integration Tests (SFTP & S3)
+    needs: rust-fmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_FILE: src-tauri/tests/docker-compose.yml
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          NEEDRESTART_MODE: l
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get autopurge -y needrestart || true
+          sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libsecret-1-dev
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Start the test servers
+        run: docker compose up -d --build --wait
+
+      - name: Run Integration Tests
+        working-directory: src-tauri
+        run: cargo test --test integration -- --ignored
+
+      - name: Show the server logs
+        if: failure()
+        run: docker compose logs --no-color
+
   # Tier 3: Cross-platform compilation check (macOS & Windows)
   rust-cross-check:
     name: Rust Check (${{ matrix.os-name }})
