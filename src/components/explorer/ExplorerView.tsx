@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { PermissionsModal } from '../modals/PermissionsModal';
 import { ShareLinkModal } from '../modals/ShareLinkModal';
+import { DialogBoundary } from '../errors/CrashScreens';
 import { K8sPortForwardModal } from '../modals/K8sPortForwardModal';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { isTauri, storageApi } from '../../services/storageApi';
@@ -1862,15 +1863,17 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
       {/* MODAL 2: Rename */}
       {portForwardPod && (
-        <K8sPortForwardModal
-          podName={portForwardPod.split('/').filter(Boolean).pop() ?? portForwardPod}
-          onCancel={() => setPortForwardPod(null)}
-          onSubmit={(localPort, remotePort) => {
-            const pod = portForwardPod;
-            setPortForwardPod(null);
-            openK8sTerminal(pod, { kind: 'portForward', localPort, remotePort });
-          }}
-        />
+        <DialogBoundary area="port-forward" onClose={() => setPortForwardPod(null)}>
+          <K8sPortForwardModal
+            podName={portForwardPod.split('/').filter(Boolean).pop() ?? portForwardPod}
+            onCancel={() => setPortForwardPod(null)}
+            onSubmit={(localPort, remotePort) => {
+              const pod = portForwardPod;
+              setPortForwardPod(null);
+              openK8sTerminal(pod, { kind: 'portForward', localPort, remotePort });
+            }}
+          />
+        </DialogBoundary>
       )}
 
       {renameTarget && (
@@ -2033,21 +2036,25 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       )}
 
       {/* MODAL 4: Permissions */}
-      <PermissionsModal
-        file={permissionsTarget}
-        isOpen={Boolean(permissionsTarget)}
-        isLocal={isLocal}
-        profileId={activeProfileId}
-        directoryFiles={files}
-        onClose={() => setPermissionsTarget(null)}
-        onSave={handleSavePermissions}
-      />
-      <ShareLinkModal
-        file={shareTarget}
-        profileId={activeProfileId ?? undefined}
-        endpoint={activeProfile?.endpoint}
-        onClose={() => setShareTarget(null)}
-      />
+      <DialogBoundary area="permissions" onClose={() => setPermissionsTarget(null)}>
+        <PermissionsModal
+          file={permissionsTarget}
+          isOpen={Boolean(permissionsTarget)}
+          isLocal={isLocal}
+          profileId={activeProfileId}
+          directoryFiles={files}
+          onClose={() => setPermissionsTarget(null)}
+          onSave={handleSavePermissions}
+        />
+      </DialogBoundary>
+      <DialogBoundary area="share-link" onClose={() => setShareTarget(null)}>
+        <ShareLinkModal
+          file={shareTarget}
+          profileId={activeProfileId ?? undefined}
+          endpoint={activeProfile?.endpoint}
+          onClose={() => setShareTarget(null)}
+        />
+      </DialogBoundary>
     </div>
   );
 };
