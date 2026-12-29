@@ -1,4 +1,4 @@
-# Disposable servers for the integration tests (tests/integration.rs).
+# Disposable servers for the integration tests (tests/integration/).
 # Published on 127.0.0.1 only: the credentials below are public.
 name: orbit-integration
 

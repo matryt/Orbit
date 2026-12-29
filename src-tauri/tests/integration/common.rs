@@ -1,8 +1,11 @@
 //! Connections to the servers of `tests/docker-compose.yml`, and the scenario that every
 //! storage must pass.
 
+pub mod proxy;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use orbit_lib::error::AppError;
@@ -13,15 +16,23 @@ use orbit_lib::provider::StorageProvider;
 use orbit_lib::s3::client::S3Provider;
 use orbit_lib::sftp::client::SftpProvider;
 use orbit_lib::sftp::host_key::HostKeyPromptHandler;
-use orbit_lib::transfer::{TransferHandle, TransferManager};
+use orbit_lib::transfer::{ResumePoint, TransferHandle, TransferManager};
 use tauri::ipc::Channel;
 
+pub const SFTP_PORT: u16 = 22822;
+pub const S3_PORT: u16 = 22833;
 pub const SFTP_HOME: &str = "/home/orbit";
 pub const S3_BUCKET: &str = "orbit-tests";
 
 /// Name no other test or run uses: the servers may outlive a run.
 pub fn unique_name(prefix: &str) -> String {
     format!("{prefix}-{:016x}", fastrand::u64(..))
+}
+
+pub fn random_content(len: usize, seed: u64) -> Vec<u8> {
+    let mut content = vec![0u8; len];
+    fastrand::Rng::with_seed(seed).fill(&mut content);
+    content
 }
 
 /// Local directory deleted at the end of the test, even when it fails.
@@ -32,6 +43,13 @@ impl LocalDir {
         let path = std::env::temp_dir().join(unique_name("orbit-integration"));
         std::fs::create_dir(&path).unwrap();
         Self(path)
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        std::fs::read_dir(&self.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
     }
 
     pub fn join(&self, name: &str) -> PathBuf {
@@ -59,7 +77,7 @@ pub fn sftp_password_config(password: &str) -> SftpConnectConfig {
     SftpConnectConfig {
         profile_id: "integration-sftp".into(),
         host: "127.0.0.1".into(),
-        port: 22822,
+        port: SFTP_PORT,
         username: "orbit".into(),
         auth_type: Some("password".into()),
         password: Some(password.into()),
@@ -98,7 +116,7 @@ pub async fn sftp() -> SftpProvider {
 pub fn s3_config(secret_key: &str) -> S3ConnectConfig {
     S3ConnectConfig {
         profile_id: "integration-s3".into(),
-        endpoint: Some("http://127.0.0.1:22833".into()),
+        endpoint: Some(format!("http://127.0.0.1:{S3_PORT}")),
         bucket: S3_BUCKET.into(),
         all_buckets: false,
         region: Some("us-east-1".into()),
@@ -127,20 +145,76 @@ pub async fn s3() -> S3Provider {
     provider
 }
 
-async fn transfer_handle() -> TransferHandle {
-    let id = unique_name("transfer");
-    let control = TransferManager::new().register(&id, None).await.unwrap();
-    TransferHandle::new(id, control, Channel::new(|_| Ok(())))
+/// Kept from one attempt to the next, as the app does: it names the partial download.
+const TRANSFER_ID: &str = "integration";
+
+/// One transfer attempt. Bounded in time: a lost connection must fail, not hang.
+pub struct Attempt {
+    manager: Arc<TransferManager>,
+    handle: TransferHandle,
 }
+
+impl Attempt {
+    pub async fn new(resume_from: Option<ResumePoint>) -> Self {
+        let manager = Arc::new(TransferManager::new());
+        let control = manager.register(TRANSFER_ID, None).await.unwrap();
+        let mut handle = TransferHandle::new(TRANSFER_ID.into(), control, Channel::new(|_| Ok(())));
+        handle.set_resume_from(resume_from);
+        Self { manager, handle }
+    }
+
+    pub async fn upload(
+        &mut self,
+        storage: &dyn StorageProvider,
+        local: &Path,
+        remote: &str,
+    ) -> Result<(), AppError> {
+        let transfer = storage.upload_file(local.to_path_buf(), remote.into(), &mut self.handle);
+        tokio::time::timeout(TRANSFER_TIMEOUT, transfer)
+            .await
+            .expect("the upload hangs")
+    }
+
+    pub async fn download(
+        &mut self,
+        storage: &dyn StorageProvider,
+        remote: &str,
+        local: &Path,
+    ) -> Result<(), AppError> {
+        let transfer = storage.download_file(remote.into(), local.to_path_buf(), &mut self.handle);
+        tokio::time::timeout(TRANSFER_TIMEOUT, transfer)
+            .await
+            .expect("the download hangs")
+    }
+
+    /// Cancels the running attempt once `proxy` stalls, then lets the cleanup go through.
+    pub fn cancel_when_stalled<'a>(
+        &self,
+        proxy: &'a proxy::FaultProxy,
+    ) -> impl Future<Output = ()> + use<'a> {
+        let manager = self.manager.clone();
+        async move {
+            proxy.wait_broken().await;
+            manager.cancel(TRANSFER_ID).await.unwrap();
+            proxy.restore();
+        }
+    }
+
+    pub fn resume_point(&mut self) -> Option<ResumePoint> {
+        self.handle.take_saved_resume_point()
+    }
+}
+
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(90);
 
 pub async fn upload(
     storage: &dyn StorageProvider,
     local: &Path,
     remote: &str,
 ) -> Result<(), AppError> {
-    let mut transfer = transfer_handle().await;
-    storage
-        .upload_file(local.to_path_buf(), remote.into(), &mut transfer)
+    Attempt::new(None)
+        .await
+        .upload(storage, local, remote)
         .await
 }
 
@@ -149,13 +223,13 @@ pub async fn download(
     remote: &str,
     local: &Path,
 ) -> Result<(), AppError> {
-    let mut transfer = transfer_handle().await;
-    storage
-        .download_file(remote.into(), local.to_path_buf(), &mut transfer)
+    Attempt::new(None)
+        .await
+        .download(storage, remote, local)
         .await
 }
 
-async fn put(storage: &dyn StorageProvider, dir: &LocalDir, remote: &str, content: &[u8]) {
+pub async fn put(storage: &dyn StorageProvider, dir: &LocalDir, remote: &str, content: &[u8]) {
     let local = dir.join(&unique_name("up"));
     std::fs::write(&local, content).unwrap();
     upload(storage, &local, remote)
@@ -163,7 +237,7 @@ async fn put(storage: &dyn StorageProvider, dir: &LocalDir, remote: &str, conten
         .unwrap_or_else(|e| panic!("upload of {remote:?}: {e}"));
 }
 
-async fn get(storage: &dyn StorageProvider, dir: &LocalDir, remote: &str) -> Vec<u8> {
+pub async fn get(storage: &dyn StorageProvider, dir: &LocalDir, remote: &str) -> Vec<u8> {
     let local = dir.join(&unique_name("down"));
     download(storage, remote, &local)
         .await
@@ -172,7 +246,7 @@ async fn get(storage: &dyn StorageProvider, dir: &LocalDir, remote: &str) -> Vec
 }
 
 /// Sorted names in `path`, folders with a trailing `/`.
-async fn names(storage: &dyn StorageProvider, path: &str) -> Vec<String> {
+pub async fn names(storage: &dyn StorageProvider, path: &str) -> Vec<String> {
     let mut names: Vec<String> = storage
         .list_dir(path)
         .await
@@ -192,7 +266,7 @@ async fn names(storage: &dyn StorageProvider, path: &str) -> Vec<String> {
 
 /// Compares contents without printing them whole on failure.
 #[track_caller]
-fn assert_same_content(actual: &[u8], expected: &[u8], what: &str) {
+pub fn assert_same_content(actual: &[u8], expected: &[u8], what: &str) {
     assert_eq!(actual.len(), expected.len(), "{what}: length");
     assert!(actual == expected, "{what}: same length, different bytes");
 }
@@ -215,8 +289,7 @@ pub async fn storage_contract(storage: &dyn StorageProvider, parent: &str) {
     assert!(names(storage, &root).await.is_empty());
 
     // Round trip of a file larger than one SFTP packet
-    let mut content = vec![0u8; 700_000];
-    fastrand::Rng::with_seed(7).fill(&mut content);
+    let content = random_content(700_000, 7);
     let file = format!("{root}/data.bin");
     put(storage, &local, &file, &content).await;
     // Also checks that no temporary file is left behind.

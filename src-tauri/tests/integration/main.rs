@@ -9,6 +9,9 @@
 //! They are `#[ignore]`d so that a plain `cargo test` needs no Docker.
 
 mod common;
+mod resume;
+mod s3_objects;
+mod sudo;
 
 use common::*;
 use orbit_lib::error::AppError;
