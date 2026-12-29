@@ -293,10 +293,10 @@ impl K8sConnectConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SshConfigImportResult {
     pub profiles: Vec<ConnectionProfile>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<crate::error::ErrorDetail>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

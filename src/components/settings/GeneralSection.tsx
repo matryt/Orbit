@@ -2,7 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useOrbitStore } from '../../store/useOrbitStore';
-import { LOCKED_LANGUAGE, type LanguagePreference } from '../../i18n/language';
+import type { LanguagePreference } from '../../i18n/language';
 import { EditorSetting } from './EditorSetting';
 import { LogsSetting } from './LogsSetting';
 import type { ThemePreference } from '../../lib/theme';
@@ -52,23 +52,20 @@ export const GeneralSection: React.FC = () => {
         </div>
       </fieldset>
 
-      {/* Hidden while the UI language is locked (partial translation). */}
-      {LOCKED_LANGUAGE === null && (
-        <label className="block space-y-2">
-          <span className="block font-medium text-fg">{t('language.groupLabel')}</span>
-          <select
-            value={language}
-            onChange={(e) => setLanguage(e.target.value as LanguagePreference)}
-            className="w-56 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-fg focus:outline-none focus:border-indigo-500/50"
-          >
-            {LANGUAGE_OPTIONS.map((value) => (
-              <option key={value} value={value}>
-                {t(`language.${value}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      <label className="block space-y-2">
+        <span className="block font-medium text-fg">{t('language.groupLabel')}</span>
+        <select
+          value={language}
+          onChange={(e) => setLanguage(e.target.value as LanguagePreference)}
+          className="w-56 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-fg focus:outline-none focus:border-indigo-500/50"
+        >
+          {LANGUAGE_OPTIONS.map((value) => (
+            <option key={value} value={value}>
+              {t(`language.${value}`)}
+            </option>
+          ))}
+        </select>
+      </label>
 
       <EditorSetting />
 

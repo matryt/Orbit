@@ -147,7 +147,9 @@ export const SharedSourcesModal: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-fg-secondary break-all">{src.path}</div>
                   <div className={`text-[11px] mt-0.5 ${src.error ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>
-                    {src.error ?? t('sharedSources.profileCount', { count: src.profileCount })}
+                    {src.error
+                      ? errorMessage(src.error)
+                      : t('sharedSources.profileCount', { count: src.profileCount })}
                   </div>
                 </div>
                 <button
@@ -203,9 +205,9 @@ export const SharedSourcesModal: React.FC = () => {
 
           {status && status.warnings.length > 0 && (
             <div className="p-2.5 rounded-md bg-amber-500/10 border border-amber-500/25 space-y-1">
-              {status.warnings.map((w) => (
-                <p key={w} className="text-[11px] text-amber-700 dark:text-amber-300">
-                  {w}
+              {status.warnings.map((w, idx) => (
+                <p key={idx} className="text-[11px] text-amber-700 dark:text-amber-300">
+                  {errorMessage(w)}
                 </p>
               ))}
             </div>

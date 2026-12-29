@@ -101,7 +101,7 @@ export function toWindowsSafeName(name: string): string {
   let out = name.replace(/[<>:"/\\|?*\u0000-\u001f\u007f-\u009f]/g, '_');
   // Windows silently strips trailing dots and spaces.
   out = out.replace(/[. ]+$/, '');
-  if (out === '' || out === '.' || out === '..') out = 'fichier';
+  if (out === '' || out === '.' || out === '..') out = 'file';
   const stem = out.split('.')[0].trimEnd();
   if (WINDOWS_RESERVED_STEMS.test(stem)) out = `_${out}`;
   return out;

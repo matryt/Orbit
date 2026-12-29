@@ -4,7 +4,6 @@
  */
 import {
   type SupportedLanguage,
-  effectiveLanguagePreference,
   getSystemLocales,
   loadLanguagePreference,
   resolveLanguage,
@@ -60,5 +59,5 @@ const en: CrashTexts = {
 const TEXTS: Record<SupportedLanguage, CrashTexts> = { fr, en };
 
 export function crashTexts(): CrashTexts {
-  return TEXTS[resolveLanguage(effectiveLanguagePreference(loadLanguagePreference()), getSystemLocales())];
+  return TEXTS[resolveLanguage(loadLanguagePreference(), getSystemLocales())];
 }

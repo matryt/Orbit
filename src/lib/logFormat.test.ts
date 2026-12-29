@@ -18,6 +18,17 @@ describe('formatLogEntry', () => {
     );
   });
 
+  it('masks the parameters of the causes', () => {
+    const err = {
+      type: 'Ssh',
+      code: 'x.y',
+      message: 'Check failed: wilfrid refused',
+      params: { detail: 'wilfrid refused' },
+      cause: { code: 'a.b', message: 'wilfrid refused', params: { user: 'wilfrid' } },
+    };
+    assert.equal(formatLogEntry('x', err), 'x Ssh code=x.y Check failed: <masked> refused');
+  });
+
   it('masks the longest parameter first', () => {
     const err = { type: 'Io', message: 'no /a/bc', params: { name: 'bc', path: '/a/bc' } };
     assert.equal(formatLogEntry('x', err), 'x Io no <masked>');

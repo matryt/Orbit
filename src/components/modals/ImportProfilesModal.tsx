@@ -16,6 +16,7 @@ import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import type { ConnectionProfile } from '../../types';
 import { parseAndValidateProfilesJson, type ImportMessage } from '../../lib/profileImport';
 import { errorMessage } from '../../i18n/errors';
+import type { BackendMessage } from '../../lib/backendError';
 import { logger } from '../../lib/logger';
 
 type ImportTab = 'ssh' | 'json';
@@ -29,7 +30,7 @@ export const ImportProfilesModal: React.FC = () => {
   const [isLoadingSsh, setIsLoadingSsh] = useState<boolean>(false);
   const [sshError, setSshError] = useState<string | null>(null);
   const [detectedSshProfiles, setDetectedSshProfiles] = useState<ConnectionProfile[]>([]);
-  const [sshWarnings, setSshWarnings] = useState<string[]>([]);
+  const [sshWarnings, setSshWarnings] = useState<BackendMessage[]>([]);
   const [selectedProfileIds, setSelectedProfileIds] = useState<Set<string>>(new Set());
 
   // JSON Tab states
@@ -349,7 +350,7 @@ export const ImportProfilesModal: React.FC = () => {
                   </div>
                   <ul className="list-disc list-inside space-y-0.5 text-[11px] text-amber-700 dark:text-amber-200/80">
                     {sshWarnings.map((w, idx) => (
-                      <li key={idx}>{w}</li>
+                      <li key={idx}>{errorMessage(w)}</li>
                     ))}
                   </ul>
                 </div>

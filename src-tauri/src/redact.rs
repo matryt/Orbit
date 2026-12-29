@@ -11,7 +11,7 @@ use std::sync::{LazyLock, RwLock, TryLockError};
 
 use regex::{Captures, Regex};
 
-use crate::error::{AppError, ErrorParams};
+use crate::error::{AppError, ErrorDetail};
 use crate::models::{
     BastionConfig, ConnectionProfile, K8sConnectConfig, ProxyConfig, S3ConnectConfig,
     SftpConnectConfig,
@@ -81,7 +81,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| Patterns {
     double_quoted: pattern(r#""[^"\n]+""#),
     // The opening quote cannot follow a letter: French apostrophes are not quotes.
     single_quoted: pattern(r"(^|[^\p{L}\p{N}])'[^'\n]+'"),
-    guillemets: pattern(r"«[^»\n]+»|“[^”\n]+”"),
+    guillemets: pattern(r"\u{AB}[^\u{BB}\n]+\u{BB}|“[^”\n]+”"),
     // Up to `: `, a quote or the end of the line, because names may contain spaces.
     path: pattern(
         r#"(^|[\s"'(\[{=,;:>])(?:~?/|\\\\|[A-Za-z]:[\\/])(?:<[a-z]+>|[^\s"<>|:]|:[^\s])(?:<[a-z]+>|[^\n"<>|:]|:[^\s])*"#,
@@ -145,7 +145,7 @@ fn redact_with(text: &str, known: &Known) -> String {
     };
     apply(&p.double_quoted, "\"<masked>\"");
     apply(&p.single_quoted, "${1}'<masked>'");
-    apply(&p.guillemets, "«<masked>»");
+    apply(&p.guillemets, "\u{AB}<masked>\u{BB}");
     apply(&p.path, "${1}<path>");
     apply(&p.account, "<user>@<host>");
     apply(&p.ip, "<ip>");
@@ -293,19 +293,18 @@ pub fn remember_k8s(c: &K8sConnectConfig) {
 
 /// Log text of an error: its type and code, then its message without the parameter values.
 pub fn error_text(err: &AppError) -> String {
-    let message = mask_params(err.message(), &err.detail().params);
-    match err.code() {
-        Some(code) => format!("{} code={code} {message}", err.kind()),
-        None => format!("{} {message}", err.kind()),
-    }
+    format!("{} {}", err.kind(), detail_text(err.detail()))
 }
 
-fn mask_params(message: &str, params: &ErrorParams) -> String {
-    let sensitive = params
-        .iter()
+/// Same as [`error_text`] for a warning, which has no type.
+pub fn detail_text(detail: &ErrorDetail) -> String {
+    // The message includes the one of its cause, whose parameters are only listed there.
+    let sensitive = std::iter::successors(Some(detail), |d| d.cause.as_deref())
+        .flat_map(|d| &d.params)
         .filter(|(key, _)| !SAFE_PARAMS.contains(key))
         .map(|(_, value)| value.as_str());
-    mask_terms(message.to_string(), sensitive)
+    let message = mask_terms(detail.message.clone(), sensitive);
+    format!("code={} {message}", detail.code)
 }
 
 /// Whether the value of an error or log parameter can be written as is.
@@ -316,7 +315,7 @@ pub fn is_safe_param(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::coded;
+    use crate::error::{coded, internal};
 
     /// Asserts that nothing of `leaks` is left, and returns the text.
     fn check(text: &str, leaks: &[&str]) -> String {
@@ -448,8 +447,20 @@ mod tests {
             "Auth code=auth.password_rejected target refused <masked>: 3 left"
         );
         assert_eq!(
-            error_text(&AppError::Io("disk full".into())),
-            "Io disk full"
+            error_text(&AppError::Io(internal("disk full"))),
+            "Io code=internal.unexpected disk full"
+        );
+    }
+
+    #[test]
+    fn detail_text_masks_the_parameters_of_the_causes() {
+        let cause = coded("auth.password_rejected", "wilfrid refused").with("user", "wilfrid");
+        let detail = coded("ssh_config.host_skipped", "Host bastion1 skipped")
+            .with("name", "bastion1")
+            .with_cause(cause);
+        assert_eq!(
+            detail_text(&detail),
+            "code=ssh_config.host_skipped Host <masked> skipped: <masked> refused"
         );
     }
 }

@@ -15,7 +15,6 @@ import type { SettingsSection } from '../lib/settingsSections';
 import {
   LanguagePreference,
   SupportedLanguage,
-  effectiveLanguagePreference,
   getSystemLocales,
   loadLanguagePreference,
   resolveLanguage,
@@ -542,7 +541,7 @@ async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
       updateTransfer(set, tx.id, { status: 'cancelled', speedBps: 0, reconnecting: false });
     } else {
       logger.error(`${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
-      const errorMsg = errorMessage(err, 'Erreur lors du transfert');
+      const errorMsg = errorMessage(err, i18n.t('failed', { ns: 'transfers' }));
       updateTransfer(set, tx.id, {
         status: 'failed',
         speedBps: 0,
@@ -625,9 +624,11 @@ async function copyEntriesInto(
     const name = taken.has(entry.name) ? buildCopyName(entry.name, entry.is_dir, taken) : entry.name;
     const dstPath = joinChildPath(destDir, name);
     if (!dstPath) {
-      const msg = `Nom invalide : « ${name} »`;
-      errors.push(`${entry.name} : ${msg}`);
-      failures.push({ source: entry.path, error: { type: 'InvalidPath', message: msg } });
+      errors.push(`${entry.name}: ${i18n.t('copy.invalidName', { ns: 'explorer', name })}`);
+      failures.push({
+        source: entry.path,
+        error: { type: 'InvalidPath', message: `Invalid name: ${name}`, code: 'fs.invalid_name', params: { name } },
+      });
       continue;
     }
     taken.add(name);
@@ -639,7 +640,7 @@ async function copyEntriesInto(
       }
     } catch (err: any) {
       const msg = errorMessage(err);
-      errors.push(`${entry.name} : ${msg}`);
+      errors.push(`${entry.name}: ${msg}`);
       failures.push({ source: entry.path, destination: dstPath, error: toStoredError(err) });
     }
   }
@@ -650,7 +651,7 @@ async function copyEntriesInto(
   else await get().refreshLocal();
 
   if (errors.length > 0) {
-    throw new Error(`Copie impossible pour ${errors.length} élément(s) — ${errors.join(' ; ')}`);
+    throw new Error(i18n.t('copy.failed', { ns: 'explorer', count: errors.length, errors: errors.join('; ') }));
   }
 }
 
@@ -664,7 +665,7 @@ function historyProfile(get: StoreGet, profileId: string | null | undefined) {
 }
 
 const initialThemePreference = loadThemePreference();
-const initialLanguagePreference = effectiveLanguagePreference(loadLanguagePreference());
+const initialLanguagePreference = loadLanguagePreference();
 
 function syncNativeWindowTheme(theme: ThemePreference): void {
   if (!isTauri()) return;
@@ -768,7 +769,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       targetId: string,
       explicitSecret: string | undefined,
       sourceId: string | undefined,
-      label: string
+      kind: 'main' | 'bastion' | 'proxy'
     ) => {
       if (explicitSecret) {
         await storageApi.saveSecret(targetId, explicitSecret);
@@ -776,16 +777,16 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       } else if (sourceId) {
         const copied = await storageApi.copySecret(sourceId, targetId);
         if (!copied) {
-          throw new Error(`Le secret ${label} de la connexion source est introuvable dans le trousseau.`);
+          throw new Error(i18n.t(`profiles.missingSecret.${kind}`));
         }
         writtenSecretIds.push(targetId);
       }
     };
 
     try {
-      await writeOrCopySecret(profile.id, secret, copySecretsFrom?.main, 'principal');
-      await writeOrCopySecret(`${profile.id}:bastion`, bastionSecret, copySecretsFrom?.bastion, 'du bastion');
-      await writeOrCopySecret(`${profile.id}:proxy`, proxySecret, copySecretsFrom?.proxy, 'du proxy');
+      await writeOrCopySecret(profile.id, secret, copySecretsFrom?.main, 'main');
+      await writeOrCopySecret(`${profile.id}:bastion`, bastionSecret, copySecretsFrom?.bastion, 'bastion');
+      await writeOrCopySecret(`${profile.id}:proxy`, proxySecret, copySecretsFrom?.proxy, 'proxy');
       await storageApi.saveProfile(profile);
     } catch (err) {
       await Promise.allSettled(writtenSecretIds.map((id) => storageApi.deleteSecret(id)));
@@ -1177,7 +1178,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       if (get().activeProfileId !== initiatingProfileId) return;
       const errMsg = errorMessage(err);
       logger.error('Failed to open external terminal:', err);
-      set({ connectionError: `Erreur terminal : ${errMsg}` });
+      set({ connectionError: i18n.t('terminal.failed', { ns: 'explorer', error: errMsg }) });
     }
   },
 
@@ -1192,7 +1193,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       if (get().activeProfileId !== initiatingProfileId) return;
       const errMsg = errorMessage(err);
       logger.error('Failed to open kubectl terminal:', err);
-      set({ connectionError: i18n.t('k8s.terminalFailed', { ns: 'explorer', error: errMsg }) });
+      set({ connectionError: i18n.t('terminal.failed', { ns: 'explorer', error: errMsg }) });
     }
   },
 
@@ -1246,7 +1247,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       // Retain existing connected status on profile rather than destroying the session
       set({
         isConnecting: false,
-        connectionError: `Échec de l'élévation Sudo : ${errMsg}`,
+        connectionError: i18n.t('elevation.failed', { ns: 'explorer', error: errMsg }),
       });
     }
   },
@@ -1301,7 +1302,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   createRemoteFile: async (fileName: string) => {
     const { activeProfileId, currentPath, refreshRemote } = get();
     const newPath = buildNewFolderPath(currentPath || '/', fileName);
-    if (!newPath) throw new Error('Nom de fichier invalide');
+    if (!newPath) throw new Error(i18n.t('invalidFileName', { ns: 'explorer' }));
     await storageApi.createFile(activeProfileId, newPath);
     await refreshRemote();
   },
@@ -1435,7 +1436,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   createLocalFile: async (fileName: string) => {
     const { localPath, refreshLocal } = get();
     const newPath = buildNewFolderPath(localPath, fileName);
-    if (!newPath) throw new Error('Nom de fichier invalide');
+    if (!newPath) throw new Error(i18n.t('invalidFileName', { ns: 'explorer' }));
     await storageApi.createLocalFile(newPath);
     await refreshLocal();
   },
@@ -1671,7 +1672,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
           sourcePath,
           destPath: destRoot ?? undefined,
           ...(destRoot === null
-            ? { phase: 'failed' as const, error: `Nom de dossier invalide : « ${name} »` }
+            ? { phase: 'failed' as const, error: i18n.t('group.invalidName', { ns: 'transfers', name }) }
             : { phase: 'scanning' as const }),
         },
         ...state.transferGroups,
@@ -1753,7 +1754,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       } catch (err: any) {
         logger.error('Folder transfer failed:', err);
         if (!isCancelled()) {
-          setPhase('failed', errorMessage(err, 'Erreur lors du transfert du dossier'), toStoredError(err, 'Transfer'));
+          setPhase('failed', errorMessage(err, i18n.t('group.failed', { ns: 'transfers' })), toStoredError(err, 'Transfer'));
         }
       }
     };
@@ -1908,9 +1909,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     // became unreadable). One that is still listed was not moved: report it.
     const notMoved = get().profiles.filter((p) => toMove.includes(p.id) && !byId.has(p.id));
     if (notMoved.length > 0) {
-      throw new Error(
-        `${notMoved.map((p) => p.name).join(', ')} : profil introuvable, rechargez les connexions (source partagée illisible ?).`
-      );
+      throw new Error(i18n.t('profiles.notMoved', { names: notMoved.map((p) => p.name).join(', ') }));
     }
   },
 

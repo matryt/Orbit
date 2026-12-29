@@ -1,3 +1,4 @@
+import type { BackendMessage } from '../lib/backendError';
 export type StorageType = 's3' | 'sftp' | 'k8s';
 
 export type ProxyType = 'socks5' | 'http';
@@ -72,17 +73,17 @@ export interface ConnectionProfile {
 export interface SharedSourceStatus {
   path: string;
   profileCount: number;
-  error: string | null;
+  error: BackendMessage | null;
 }
 
 export interface SharedSourcesStatus {
   sources: SharedSourceStatus[];
-  warnings: string[];
+  warnings: BackendMessage[];
 }
 
 export interface SshConfigImportResult {
   profiles: ConnectionProfile[];
-  warnings: string[];
+  warnings: BackendMessage[];
 }
 
 export interface FileEntry {

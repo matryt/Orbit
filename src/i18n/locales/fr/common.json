@@ -103,7 +103,13 @@
     "deleteTitle": "Supprimer la connexion ?",
     "deleteBody": "Êtes-vous sûr de vouloir supprimer ce profil ? Les identifiants associés stockés dans le trousseau système seront également effacés.",
     "deleteOrphanBody": "Ce profil n'existe plus dans sa source partagée. Vos personnalisations locales et les identifiants associés stockés dans le trousseau système seront effacés.",
-    "currentContext": "Contexte courant"
+    "currentContext": "Contexte courant",
+    "notMoved": "Profils introuvables : {{names}}. Rechargez les connexions (une source partagée est peut-être illisible).",
+    "missingSecret": {
+      "main": "Le secret de la connexion d'origine est introuvable dans le trousseau.",
+      "bastion": "Le secret du bastion de la connexion d'origine est introuvable dans le trousseau.",
+      "proxy": "Le secret du proxy de la connexion d'origine est introuvable dans le trousseau."
+    }
   },
   "folders": {
     "options": "Options du dossier",

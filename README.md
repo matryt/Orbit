@@ -28,11 +28,12 @@
   - Single-pane remote browser by default.
   - Dual-pane (**Local | Remote**) view toggled instantly via the toolbar or `Cmd/Ctrl + B`.
   - Search filter (`Cmd/Ctrl + F`) and clickable breadcrumb navigation.
-- ✏️ **Edit Locally**: Right-click a remote file → *Modifier localement* to open it in your system text editor (TextEdit / Notepad / `$VISUAL` or GNOME Text Editor, Kate...), or in the editor chosen in the settings (VS Code, Zed, Sublime Text...). Every save is uploaded back atomically, with conflict detection if the server copy changed meanwhile. The local copy lives in a private (`0700`) cache folder and is deleted when you finish, disconnect or quit.
+- ✏️ **Edit Locally**: Right-click a remote file → *Edit locally* to open it in your system text editor (TextEdit / Notepad / `$VISUAL` or GNOME Text Editor, Kate...), or in the editor chosen in the settings (VS Code, Zed, Sublime Text...). Every save is uploaded back atomically, with conflict detection if the server copy changed meanwhile. The local copy lives in a private (`0700`) cache folder and is deleted when you finish, disconnect or quit.
 - 🏷️ **File Metadata & Permissions**: View permissions, owners, and groups (`owner:group`), size, and modification timestamps.
-- ⚙️ **Settings**: Theme, text editor, log files, global proxy, action history and updates in one window (gear at the bottom of the sidebar, or `Cmd/Ctrl + ,`).
+- 🌍 **English & French**: The interface follows the system language, or the one chosen in the settings.
+- ⚙️ **Settings**: Theme, language, text editor, log files, global proxy, action history and updates in one window (gear at the bottom of the sidebar, or `Cmd/Ctrl + ,`).
 - 📦 **Connection Profiles Management**: Save, edit, reconnect, or export/import connection profiles as clean JSON (with secrets safely kept in the OS keychain) to easily share configurations.
-- 🗂️ **Connection Folders**: Group connections into collapsible sidebar folders (*Déplacer vers...* on a connection, or the *Dossier* field of the form). Rename a folder, remove it (its connections move back to the top level) or create a connection directly inside it. Folders are kept in exports, and shared files can set them too.
+- 🗂️ **Connection Folders**: Group connections into collapsible sidebar folders (*Move to...* on a connection, or the *Folder* field of the form). Rename a folder, remove it (its connections move back to the top level) or create a connection directly inside it. Folders are kept in exports, and shared files can set them too.
 - 🕘 **Action History (opt-in)**: Asked once at first launch. Keeps the last 10 to 1000 actions (100 by default) with their outcome: uploads, downloads, deletions, renames, copies, permission changes and local edit syncs. A folder transfer is a single entry listing the files that failed and why; actions cut short by a crash or a forced quit show up as *interrupted*. Retry failed files or copy a report for a bug from the *History* tab (clock button). Stored locally only (`history.json` in the app data folder), never with secrets.
 - 🌐 **Shared Profiles (e.g. from a Git repository)**: Point Orbit at one or more JSON files (sidebar → *Sources*), typically inside a repository you clone and `git pull` yourself. Orbit reads them on every load and never writes to them. See [Shared profiles](#-shared-profiles) below.
 
@@ -63,7 +64,7 @@ A shared file uses the same format as the profile export (a bare array also work
 
 - `id` must be stable: local customisations and keyring secrets are attached to it.
 - `${USER}` and `${env:NAME}` are resolved on each machine; unresolved variables are reported.
-- Each user can **customise** a shared profile (*Personnaliser...*): name, username, auth method, key path, agent socket, sudo, S3 access key, folder. Only the differences are stored locally in `overrides.json` (app config directory); *Réinitialiser* drops them. Host, port, endpoint, bastion and proxy stay owned by the shared file.
+- Each user can **customise** a shared profile (*Customize...*): name, username, auth method, key path, agent socket, sudo, S3 access key, folder. Only the differences are stored locally in `overrides.json` (app config directory); *Reset* drops them. Host, port, endpoint, bastion and proxy stay owned by the shared file.
 - On an `id` collision, the local profile wins and the shared one is ignored (with a warning).
 - If a shared profile disappears (removed from the file, or the source is removed) while you had customised it, it shows up as **orphan**: it can no longer be connected to or edited, only deleted (which also clears its keyring secrets). If the source file is merely unreadable (e.g. moved), its profiles are hidden and the error is shown in *Sources* instead.
 
@@ -112,7 +113,7 @@ All three formats update from within Orbit (the `.deb` / `.rpm` update asks for 
 > [!NOTE]
 > **Saved passwords** go through the freedesktop **Secret Service**: GNOME Keyring (GNOME, Cinnamon, XFCE...), KWallet 5.97+ (KDE Plasma) or KeePassXC with Secret Service integration enabled. A minimal window manager without one of these cannot store secrets.
 >
-> **External terminal** (*Ouvrir dans un terminal*): Orbit uses `$TERMINAL` when set (options and quotes allowed, e.g. `alacritty -o 'font.size=12'`), otherwise the first of `x-terminal-emulator`, `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `kitty`, `alacritty`, `wezterm`, `ghostty`, `foot`, `xfce4-terminal`, `terminator`, `xterm`.
+> **External terminal** (*Open in terminal*): Orbit uses `$TERMINAL` when set (options and quotes allowed, e.g. `alacritty -o 'font.size=12'`), otherwise the first of `x-terminal-emulator`, `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `kitty`, `alacritty`, `wezterm`, `ghostty`, `foot`, `xfce4-terminal`, `terminator`, `xterm`.
 >
 > **Blank window with an NVIDIA GPU**: Orbit sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` automatically when the proprietary NVIDIA driver is loaded. If the window still stays blank, also try `WEBKIT_DISABLE_COMPOSITING_MODE=1`.
 

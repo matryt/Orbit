@@ -44,7 +44,9 @@
     "cancel": "Arrêter le transfert du dossier",
     "fileDirCollision": "« {{name}} » est à la fois un fichier et un dossier",
     "fileDirCollisionMore_one": "« {{name}} » est à la fois un fichier et un dossier (et {{count}} autre)",
-    "fileDirCollisionMore_other": "« {{name}} » est à la fois un fichier et un dossier (et {{count}} autres)"
+    "fileDirCollisionMore_other": "« {{name}} » est à la fois un fichier et un dossier (et {{count}} autres)",
+    "failed": "Le transfert du dossier a échoué.",
+    "invalidName": "Nom de dossier invalide : « {{name}} »"
   },
   "conflict": {
     "title": "Le fichier existe déjà",
@@ -102,5 +104,6 @@
       "overwrite": "Écraser",
       "overwriteTitle": "Remplacer la version du serveur par la vôtre"
     }
-  }
+  },
+  "failed": "Le transfert a échoué."
 }

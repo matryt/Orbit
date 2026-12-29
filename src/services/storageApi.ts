@@ -82,6 +82,11 @@ const mockEditor: EditorSettingsState = {
   detected: [{ name: 'Visual Studio Code', path: '/Applications/Visual Studio Code.app' }],
 };
 
+/** Shown by the external terminal (macOS) when its command fails, before the window closes. */
+function terminalExitHint(): string {
+  return i18n.t('terminal.exitHint', { ns: 'explorer' });
+}
+
 function failedTest(err: unknown): ConnectionTestResult {
   return {
     success: false,
@@ -97,7 +102,7 @@ export const storageApi = {
       if (!params.host) {
         return {
           success: false,
-          message: 'Veuillez renseigner une adresse d\'hôte valide.',
+          message: i18n.t('connection:logs.validation.host_required'),
           logs: [localLogLine('error', 'validation.host_required')],
         };
       }
@@ -218,7 +223,7 @@ export const storageApi = {
       console.log('[Mock] k8sOpenTerminal', profileId, remotePath, action);
       return;
     }
-    await invoke('k8s_open_terminal', { profileId, remotePath, action });
+    await invoke('k8s_open_terminal', { profileId, remotePath, action, exitHint: terminalExitHint() });
   },
 
   async getSessionInfo(profileId?: string): Promise<SftpSessionInfo | null> {
@@ -372,7 +377,7 @@ export const storageApi = {
     if (!isTauri()) {
       return (
         MOCK_PREVIEWS[path] ||
-        `// Mock aperçu pour ${path}\n// Connectez un vrai serveur SFTP pour lire le flux distant.`
+        `// Mock preview of ${path}\n// Connect to a real server to read the remote file.`
       );
     }
 
@@ -495,7 +500,7 @@ export const storageApi = {
 
   async readLocalPreview(path: string, maxBytes = 2 * 1024 * 1024): Promise<string> {
     if (!isTauri()) {
-      return `// Mock local aperçu pour ${path}`;
+      return `// Mock preview of ${path}`;
     }
     const bytes = await invoke<number[]>('local_read_preview', {
       path,
@@ -584,7 +589,7 @@ export const storageApi = {
   /** Downloads a remote file, opens it in a local text editor and uploads it back on each save. */
   async localEditOpen(profileId: string, remotePath: string): Promise<LocalEditInfo> {
     if (!isTauri()) {
-      throw new Error("L'édition locale n'est disponible que dans l'application.");
+      throw new Error('Local editing requires the desktop app');
     }
     return await invoke<LocalEditInfo>('local_edit_open', { profileId, remotePath });
   },
@@ -738,6 +743,7 @@ export const storageApi = {
     await invoke('open_in_external_terminal', {
       profileId,
       remotePath: remotePath || null,
+      exitHint: terminalExitHint(),
     });
   },
 

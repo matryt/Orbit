@@ -161,7 +161,19 @@
       "hint": "localhost:{{local}} → port {{remote}} du pod, dans une nouvelle fenêtre de terminal.",
       "invalid": "Saisissez un port entre 1 et 65535.",
       "submit": "Lancer"
-    },
-    "terminalFailed": "Erreur kubectl : {{error}}"
-  }
+    }
+  },
+  "copy": {
+    "invalidName": "nom invalide « {{name}} »",
+    "failed_one": "Impossible de copier {{count}} élément : {{errors}}",
+    "failed_other": "Impossible de copier {{count}} éléments : {{errors}}"
+  },
+  "terminal": {
+    "exitHint": "La commande s'est terminée avec une erreur. Appuyez sur Entrée pour fermer cette fenêtre.",
+    "failed": "Impossible d'ouvrir le terminal : {{error}}"
+  },
+  "elevation": {
+    "failed": "Échec du passage en mode sudo : {{error}}"
+  },
+  "invalidFileName": "Nom de fichier invalide."
 }

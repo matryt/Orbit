@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
-use crate::error::{AppError, coded};
+use crate::error::{AppError, coded, internal};
 use crate::models::ConnectionProfile;
 use crate::shared_config::{
     self, MergeOutcome, OverridesFile, SharedSourceLoad, SharedSourceStatus, SharedSourcesConfig,
@@ -21,10 +21,25 @@ fn read_env(name: &str) -> Option<String> {
 fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
     // Atomic write through a temporary file so concurrent readers never observe a truncated file
     let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, content)
-        .map_err(|e| AppError::Io(format!("Failed to write {}: {e}", tmp_path.display()).into()))?;
+    fs::write(&tmp_path, content).map_err(|e| {
+        AppError::Io(
+            coded(
+                "config.write_failed",
+                format!("Failed to write {}: {e}", tmp_path.display()),
+            )
+            .with("path", path.display())
+            .with("detail", e),
+        )
+    })?;
     fs::rename(&tmp_path, path).map_err(|e| {
-        AppError::Io(format!("Failed to atomically rename to {}: {e}", path.display()).into())
+        AppError::Io(
+            coded(
+                "config.write_failed",
+                format!("Failed to atomically rename to {}: {e}", path.display()),
+            )
+            .with("path", path.display())
+            .with("detail", e),
+        )
     })
 }
 
@@ -35,30 +50,48 @@ pub(crate) fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(
     if !path.exists() {
         return Ok(T::default());
     }
-    let content = fs::read_to_string(path)
-        .map_err(|e| AppError::Io(format!("Failed to read {}: {e}", path.display()).into()))?;
+    let content = fs::read_to_string(path).map_err(|e| {
+        AppError::Io(
+            coded(
+                "config.read_failed",
+                format!("Failed to read {}: {e}", path.display()),
+            )
+            .with("path", path.display())
+            .with("detail", e),
+        )
+    })?;
     if content.trim().is_empty() {
         return Ok(T::default());
     }
-    serde_json::from_str(&content)
-        .map_err(|e| AppError::Io(format!("Failed to parse {}: {e}", path.display()).into()))
+    serde_json::from_str(&content).map_err(|e| {
+        AppError::Io(
+            coded(
+                "config.read_failed",
+                format!("Failed to parse {}: {e}", path.display()),
+            )
+            .with("path", path.display())
+            .with("detail", e),
+        )
+    })
 }
 
 pub(crate) fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), AppError> {
     let json = serde_json::to_string_pretty(value)
-        .map_err(|e| AppError::Io(format!("JSON serialization failed: {e}").into()))?;
+        .map_err(|e| AppError::Io(internal(format!("JSON serialization failed: {e}"))))?;
     write_atomic(path, &json)
 }
 
 impl ConfigService {
     pub(crate) fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, AppError> {
         let config_dir = app.path().app_config_dir().map_err(|e| {
-            AppError::Io(format!("Cannot resolve the config directory: {e}").into())
+            AppError::Io(internal(format!(
+                "Cannot resolve the config directory: {e}"
+            )))
         })?;
 
         if !config_dir.exists() {
             fs::create_dir_all(&config_dir).map_err(|e| {
-                AppError::Io(format!("Cannot create the config directory: {e}").into())
+                AppError::Io(internal(format!("Cannot create the config directory: {e}")))
             })?;
         }
 
@@ -151,7 +184,13 @@ impl ConfigService {
             .map(|path| {
                 let resolved = crate::sftp::agent::expand_home(&path, home.as_deref());
                 let result = fs::read_to_string(&resolved)
-                    .map_err(|e| format!("lecture impossible ({e})"))
+                    .map_err(|e| {
+                        coded(
+                            "shared.file_unreadable",
+                            format!("Cannot read the file: {e}"),
+                        )
+                        .with("detail", e)
+                    })
                     .and_then(|c| shared_config::parse_shared_file(&c));
                 SharedSourceLoad { path, result }
             })
@@ -164,11 +203,19 @@ impl ConfigService {
         // profiles" and report it. Writes stay strict so a corrupt file is not overwritten.
         let mut config_warnings = Vec::new();
         let sources = Self::read_shared_sources(app).unwrap_or_else(|e| {
-            config_warnings.push(format!("shared_sources.json ignoré: {e}"));
+            config_warnings.push(
+                coded("shared.file_ignored", "shared_sources.json ignored")
+                    .with("file", "shared_sources.json")
+                    .with_cause(e),
+            );
             Vec::new()
         });
         let overrides = Self::load_overrides(app).unwrap_or_else(|e| {
-            config_warnings.push(format!("overrides.json ignoré: {e}"));
+            config_warnings.push(
+                coded("shared.file_ignored", "overrides.json ignored")
+                    .with("file", "overrides.json")
+                    .with_cause(e),
+            );
             OverridesFile::new()
         });
         let mut outcome = shared_config::merge_profiles(local, &sources, &overrides, &read_env);
@@ -185,7 +232,7 @@ impl ConfigService {
             .iter()
             .for_each(crate::redact::remember_profile);
         for w in &outcome.warnings {
-            log::warn!("Shared configuration: {w}");
+            log::warn!("Shared configuration: {}", crate::redact::detail_text(w));
         }
         Ok(outcome.profiles)
     }
@@ -443,6 +490,6 @@ mod tests {
                 .is_none()
         );
         let err = ConfigService::find_usable_profile(&profiles, "o").unwrap_err();
-        assert_eq!(err.code(), Some("config.profile_orphan_source"));
+        assert_eq!(err.code(), "config.profile_orphan_source");
     }
 }

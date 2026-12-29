@@ -6,7 +6,7 @@ use tauri::ipc::Channel;
 use crate::config_service::ConfigService;
 use crate::connection_log::LogLine;
 use crate::editor_settings::{self, EditorSettingsState};
-use crate::error::{AppError, coded};
+use crate::error::{AppError, ErrorDetail, coded, internal};
 use crate::history::{HistoryEntry, HistoryManager, HistorySettings};
 use crate::keyring_service::KeyringService;
 use crate::local_edit::{LocalEditAction, LocalEditInfo, LocalEditManager};
@@ -32,7 +32,7 @@ fn log_connection_failure(err: &AppError) {
 fn connection_cancelled() -> AppError {
     AppError::Cancelled(coded(
         "connection.cancelled",
-        "Connexion annulée : le profil a été déconnecté pendant l'établissement.",
+        "Connection cancelled: the profile was disconnected while connecting",
     ))
 }
 
@@ -95,7 +95,10 @@ async fn resolve_sftp_credentials(
                 let profiles = ConfigService::load_profiles(app)?;
                 let b_prof =
                     ConfigService::find_usable_profile(&profiles, b_pid)?.ok_or_else(|| {
-                        AppError::Config(format!("Profil de bastion '{b_pid}' introuvable").into())
+                        AppError::Config(coded(
+                            "config.bastion_profile_not_found",
+                            format!("Bastion profile '{b_pid}' not found"),
+                        ))
                     })?;
 
                 if bastion.host.is_none() {
@@ -490,6 +493,7 @@ pub async fn k8s_open_terminal(
     profile_id: String,
     remote_path: String,
     action: crate::k8s::terminal::TerminalAction,
+    exit_hint: String,
     state: State<'_, SessionManager>,
 ) -> Result<(), AppError> {
     let provider = state.get_provider(Some(&profile_id)).await?;
@@ -507,8 +511,13 @@ pub async fn k8s_open_terminal(
         &remote_path,
         &action,
     )?);
-    crate::terminal::launch_command(kubectl.program(), &args, Some(kubectl.path_env()))
-        .map_err(|e| AppError::Io(coded("k8s.terminal_failed", e.clone()).with("detail", e)))
+    crate::terminal::launch_command(
+        kubectl.program(),
+        &args,
+        Some(kubectl.path_env()),
+        &exit_hint,
+    )
+    .map_err(AppError::Io)
 }
 
 #[tauri::command]
@@ -975,7 +984,7 @@ pub async fn local_is_dir(path: String) -> Result<bool, AppError> {
 pub async fn local_walk(path: String) -> Result<LocalWalkResult, AppError> {
     tokio::task::spawn_blocking(move || crate::walk::walk_local(std::path::Path::new(&path)))
         .await
-        .map_err(|e| AppError::Io(format!("Local walk task failed: {e}").into()))?
+        .map_err(|e| AppError::Io(internal(format!("Local walk task failed: {e}"))))?
 }
 
 #[tauri::command]
@@ -1013,7 +1022,7 @@ pub async fn save_secret(profile_id: String, secret: String) -> Result<(), AppEr
 pub async fn has_secret(profile_id: String) -> Result<bool, AppError> {
     tokio::task::spawn_blocking(move || KeyringService::get_secret(&profile_id))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
         .map(|secret| secret.is_some())
 }
 
@@ -1030,7 +1039,7 @@ pub async fn copy_secret(from_profile_id: String, to_profile_id: String) -> Resu
         KeyringService::copy_secret(&from_profile_id, &to_profile_id)
     })
     .await
-    .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+    .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[tauri::command]
@@ -1135,56 +1144,56 @@ pub async fn local_list_dir(path: Option<String>) -> Result<LocalDirResult, AppE
         })
     })
     .await
-    .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+    .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[tauri::command]
 pub async fn local_read_preview(path: String, max_bytes: usize) -> Result<Vec<u8>, AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::read_local_preview(&path, max_bytes))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[tauri::command]
 pub async fn local_create_dir(path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::create_local_directory(&path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[tauri::command]
 pub async fn local_delete(path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::delete_local_item(&path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[tauri::command]
 pub async fn local_create_file(path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::create_local_file(&path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[tauri::command]
 pub async fn local_copy(src_path: String, dst_path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::copy_local_item(&src_path, &dst_path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[tauri::command]
 pub async fn local_dir_size(path: String) -> Result<DirSize, AppError> {
     tokio::task::spawn_blocking(move || crate::walk::dir_size_local(std::path::Path::new(&path)))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[tauri::command]
 pub async fn local_rename(old_path: String, new_path: String) -> Result<(), AppError> {
     tokio::task::spawn_blocking(move || crate::local_fs::rename_local_item(&old_path, &new_path))
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[tauri::command]
@@ -1247,10 +1256,15 @@ pub async fn open_in_external_terminal(
     app: tauri::AppHandle,
     profile_id: String,
     remote_path: Option<String>,
+    exit_hint: String,
 ) -> Result<(), AppError> {
     let profiles = ConfigService::load_profiles(&app)?;
-    let profile = ConfigService::find_usable_profile(&profiles, &profile_id)?
-        .ok_or_else(|| AppError::Config(format!("Profil introuvable: {profile_id}").into()))?;
+    let profile = ConfigService::find_usable_profile(&profiles, &profile_id)?.ok_or_else(|| {
+        AppError::Config(coded(
+            "config.profile_not_found",
+            format!("Profile not found: {profile_id}"),
+        ))
+    })?;
     let profile = &profile;
     // The external terminal resolves bastions itself: refuse orphan ones here.
     if let Some(b_pid) = profile
@@ -1263,19 +1277,22 @@ pub async fn open_in_external_terminal(
     }
 
     if profile.storage_type != "sftp" {
-        return Err(AppError::Config(
-            "L'ouverture dans un terminal externe n'est disponible que pour les profils SFTP."
-                .to_string()
-                .into(),
-        ));
+        return Err(AppError::Config(coded(
+            "terminal.sftp_only",
+            "Only SFTP profiles can be opened in a terminal",
+        )));
     }
 
-    let passphrase_for = |secret_id: &str| {
-        KeyringService::get_secret(secret_id)
-            .map_err(|e| format!("Impossible de lire la passphrase dans le trousseau : {e}"))
-    };
-    crate::terminal::launch_terminal(profile, &profiles, remote_path.as_deref(), &passphrase_for)
-        .map_err(|e| AppError::Io(e.into()))
+    let passphrase_for =
+        |secret_id: &str| KeyringService::get_secret(secret_id).map_err(ErrorDetail::from);
+    crate::terminal::launch_terminal(
+        profile,
+        &profiles,
+        remote_path.as_deref(),
+        &passphrase_for,
+        &exit_hint,
+    )
+    .map_err(AppError::Io)
 }
 
 #[tauri::command]
@@ -1312,7 +1329,7 @@ pub async fn local_set_permissions(
         )
     })
     .await
-    .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?
+    .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
 }
 
 #[derive(serde::Serialize)]
@@ -1335,7 +1352,7 @@ pub async fn storage_list_identities(
 pub async fn local_list_identities() -> Result<SystemIdentities, AppError> {
     let (users, groups) = tokio::task::spawn_blocking(crate::local_fs::list_local_identities)
         .await
-        .map_err(|e| AppError::Io(format!("Task execution failed: {e}").into()))?;
+        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?;
     Ok(SystemIdentities { users, groups })
 }
 
@@ -1401,11 +1418,13 @@ mod retry_tests {
 
     #[test]
     fn only_remote_errors_are_retried() {
-        assert!(is_network_error(&AppError::Sftp("x".into())));
-        assert!(is_network_error(&AppError::S3("x".into())));
-        assert!(!is_network_error(&AppError::Io("disk full".into())));
-        assert!(!is_network_error(&AppError::PermissionDenied("x".into())));
-        assert!(!is_network_error(&AppError::Cancelled("x".into())));
+        assert!(is_network_error(&AppError::Sftp(internal("x"))));
+        assert!(is_network_error(&AppError::S3(internal("x"))));
+        assert!(!is_network_error(&AppError::Io(internal("disk full"))));
+        assert!(!is_network_error(&AppError::PermissionDenied(internal(
+            "x"
+        ))));
+        assert!(!is_network_error(&AppError::Cancelled(internal("x"))));
     }
 }
 

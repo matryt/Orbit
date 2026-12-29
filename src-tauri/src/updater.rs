@@ -1,4 +1,4 @@
-use crate::error::{AppError, coded};
+use crate::error::{AppError, coded, internal};
 use crate::models::ProxyConfig;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -258,7 +258,7 @@ pub async fn check_for_updates(proxy: Option<ProxyConfig>) -> Result<UpdateCheck
     }
     let client = builder
         .build()
-        .map_err(|e| AppError::Io(format!("Failed to build HTTP client: {e}").into()))?;
+        .map_err(|e| AppError::Io(internal(format!("Failed to build HTTP client: {e}"))))?;
 
     let url = "https://api.github.com/repos/matryt/Orbit/releases/latest";
     let resp = client

@@ -215,7 +215,7 @@ mod tests {
     fn actions_need_a_pod() {
         let loc = parse("/prod", None).unwrap();
         let err = action_args(&loc, "/prod", &TerminalAction::Logs).unwrap_err();
-        assert_eq!(err.code(), Some("k8s.pod_required"));
+        assert_eq!(err.code(), "k8s.pod_required");
     }
 
     #[test]

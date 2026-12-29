@@ -630,7 +630,7 @@ mod tests {
             let err = socks5_handshake(&mut client, None, None, "10.0.0.1", 22)
                 .await
                 .unwrap_err();
-            assert_eq!(err.code(), Some("proxy.socks5_connection_refused"));
+            assert_eq!(err.code(), "proxy.socks5_connection_refused");
             assert!(err.to_string().contains("10.0.0.1:22"));
         });
 
@@ -698,7 +698,7 @@ mod tests {
             let err = http_connect_handshake(&mut client, None, None, "target.lan", 22)
                 .await
                 .unwrap_err();
-            assert_eq!(err.code(), Some("proxy.http_auth_required"));
+            assert_eq!(err.code(), "proxy.http_auth_required");
             assert!(err.to_string().contains("407"));
         });
 

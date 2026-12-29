@@ -49,12 +49,13 @@ enum SharedProfilesFile {
 }
 
 /// Parses the content of a shared profiles file.
-pub fn parse_shared_file(content: &str) -> Result<Vec<ConnectionProfile>, String> {
+pub fn parse_shared_file(content: &str) -> Result<Vec<ConnectionProfile>, ErrorDetail> {
     if content.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let parsed: SharedProfilesFile =
-        serde_json::from_str(content).map_err(|e| format!("JSON invalide: {e}"))?;
+    let parsed: SharedProfilesFile = serde_json::from_str(content).map_err(|e| {
+        coded("shared.invalid_json", format!("Invalid JSON: {e}")).with("detail", e)
+    })?;
     Ok(match parsed {
         SharedProfilesFile::Wrapped { profiles, .. } | SharedProfilesFile::Bare(profiles) => {
             profiles
@@ -106,7 +107,7 @@ pub type OverridesFile = BTreeMap<String, ProfileOverride>;
 #[derive(Debug, Clone)]
 pub struct SharedSourceLoad {
     pub path: String,
-    pub result: Result<Vec<ConnectionProfile>, String>,
+    pub result: Result<Vec<ConnectionProfile>, ErrorDetail>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -114,19 +115,19 @@ pub struct SharedSourceStatus {
     pub path: String,
     #[serde(rename = "profileCount")]
     pub profile_count: usize,
-    pub error: Option<String>,
+    pub error: Option<ErrorDetail>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SharedSourcesStatus {
     pub sources: Vec<SharedSourceStatus>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ErrorDetail>,
 }
 
 #[derive(Debug, Default)]
 pub struct MergeOutcome {
     pub profiles: Vec<ConnectionProfile>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ErrorDetail>,
 }
 
 fn opt_str(v: &Option<String>) -> String {
@@ -423,33 +424,58 @@ pub fn merge_profiles(
         let list = match &src.result {
             Ok(list) => list,
             Err(e) => {
-                warnings.push(format!("Source partagée '{}' illisible: {e}", src.path));
+                warnings.push(
+                    coded(
+                        "shared.source_unreadable",
+                        format!("Shared source '{}' is unreadable", src.path),
+                    )
+                    .with("source", &src.path)
+                    .with_cause(e.clone()),
+                );
                 failed_sources.insert(src.path.clone());
                 continue;
             }
         };
         for p in list {
             if p.id.trim().is_empty() {
-                warnings.push(format!(
-                    "Profil '{}' de '{}' ignoré: champ 'id' manquant",
-                    p.name, src.path
-                ));
+                warnings.push(
+                    coded(
+                        "shared.missing_id",
+                        format!(
+                            "Profile '{}' of '{}' ignored: no 'id' field",
+                            p.name, src.path
+                        ),
+                    )
+                    .with("name", &p.name)
+                    .with("source", &src.path),
+                );
                 continue;
             }
             if !seen.insert(p.id.clone()) {
-                warnings.push(format!(
-                    "Profil '{}' de '{}' ignoré: l'id est déjà utilisé",
-                    p.id, src.path
-                ));
+                warnings.push(
+                    coded(
+                        "shared.duplicate_id",
+                        format!(
+                            "Profile '{}' of '{}' ignored: its id is already used",
+                            p.id, src.path
+                        ),
+                    )
+                    .with("name", &p.id)
+                    .with("source", &src.path),
+                );
                 continue;
             }
             let mut p = p.clone();
             sanitize_shared(&mut p);
             for var in expand_profile(&mut p, env) {
-                warnings.push(format!(
-                    "Profil '{}': variable '${{{var}}}' non résolue",
-                    p.id
-                ));
+                warnings.push(
+                    coded(
+                        "shared.unresolved_variable",
+                        format!("Profile '{}': variable '${{{var}}}' is not resolved", p.id),
+                    )
+                    .with("name", &p.id)
+                    .with("variable", format!("${{{var}}}")),
+                );
             }
             p.shared_source = Some(src.path.clone());
             if let Some(ov) = overrides.get(&p.id) {
@@ -463,9 +489,13 @@ pub fn merge_profiles(
         if seen.contains(id) {
             if local_ids.contains(id) {
                 // The shared profile is shadowed by a local one: the override is inert.
-                warnings.push(format!(
-                    "Personnalisation de '{id}' ignorée: un profil local porte le même id"
-                ));
+                warnings.push(
+                    coded(
+                        "shared.override_shadowed",
+                        format!("Customisation of '{id}' ignored: a local profile has the same id"),
+                    )
+                    .with("name", id),
+                );
             }
             continue;
         }
@@ -755,7 +785,7 @@ mod tests {
         );
         let sources = [SharedSourceLoad {
             path: "broken".into(),
-            result: Err("introuvable".into()),
+            result: Err(coded("shared.file_unreadable", "not found")),
         }];
         let out = merge_profiles(vec![], &sources, &overrides, &env);
         assert!(out.profiles.is_empty());
@@ -1047,7 +1077,7 @@ mod tests {
         let ok = [source("s", vec![])];
         let broken = [SharedSourceLoad {
             path: "s".into(),
-            result: Err("introuvable".into()),
+            result: Err(coded("shared.file_unreadable", "not found")),
         }];
         let none = OverridesFile::new();
 
@@ -1058,11 +1088,11 @@ mod tests {
         let mut stale = profile("web");
         stale.shared_source = Some("s".into());
         let err = stale_shared_save_error(&stale, &none, &ok).unwrap();
-        assert_eq!(err.code, Some("config.shared_profile_gone"));
+        assert_eq!(err.code, "config.shared_profile_gone");
 
         // Same but the source is unreadable: report the read error, not an orphan.
         let err = stale_shared_save_error(&stale, &none, &broken).unwrap();
-        assert_eq!(err.code, Some("config.shared_source_unreadable"));
+        assert_eq!(err.code, "config.shared_source_unreadable");
 
         // No metadata but an existing override (orphan): refused too.
         let mut overrides = OverridesFile::new();

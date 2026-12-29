@@ -161,7 +161,19 @@
       "hint": "localhost:{{local}} → pod port {{remote}}, in a new terminal window.",
       "invalid": "Enter a port between 1 and 65535.",
       "submit": "Start"
-    },
-    "terminalFailed": "kubectl error: {{error}}"
-  }
+    }
+  },
+  "copy": {
+    "invalidName": "invalid name \"{{name}}\"",
+    "failed_one": "Cannot copy {{count}} item: {{errors}}",
+    "failed_other": "Cannot copy {{count}} items: {{errors}}"
+  },
+  "terminal": {
+    "exitHint": "The command ended with an error. Press Enter to close this window.",
+    "failed": "Could not open the terminal: {{error}}"
+  },
+  "elevation": {
+    "failed": "Could not switch to sudo mode: {{error}}"
+  },
+  "invalidFileName": "Invalid file name."
 }

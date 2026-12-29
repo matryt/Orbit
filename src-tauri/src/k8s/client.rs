@@ -316,7 +316,9 @@ pub struct K8sProvider {
 
 /// A standard stream of `kubectl`, always present since it is spawned with pipes.
 fn piped<T>(stream: Option<T>) -> Result<T, AppError> {
-    stream.ok_or_else(|| AppError::Kubernetes("kubectl was started without pipes".into()))
+    stream.ok_or_else(|| {
+        AppError::Kubernetes(crate::error::internal("kubectl was started without pipes"))
+    })
 }
 
 impl K8sProvider {
@@ -421,10 +423,10 @@ impl K8sProvider {
             Err(e) => {
                 logs.push(LogLine::error(&e));
                 match e.code() {
-                    Some("k8s.namespaces_forbidden") => {
+                    "k8s.namespaces_forbidden" => {
                         logs.push(LogLine::hint("k8s.set_namespace_hint"));
                     }
-                    Some("k8s.teleport_login_required") => {
+                    "k8s.teleport_login_required" => {
                         logs.push(LogLine::hint("k8s.teleport_login_hint"));
                     }
                     _ => {}
@@ -534,7 +536,9 @@ impl K8sProvider {
                     .await?;
                 Ok(parse_containers(&object, path))
             }
-            Location::File { .. } => Err(AppError::Kubernetes("Not a virtual folder".into())),
+            Location::File { .. } => Err(AppError::Kubernetes(crate::error::internal(
+                "Not a virtual folder",
+            ))),
         }
     }
 

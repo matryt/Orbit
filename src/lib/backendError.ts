@@ -1,18 +1,24 @@
 /**
- * Errors returned by Tauri commands (`AppError` serialized as `{ type, message, code?, params? }`).
+ * Errors returned by Tauri commands (`AppError` serialized as `{ type, message, code, params?, cause? }`).
  *
  * Kept free of i18next imports so it can be unit-tested with node:test; the translated
  * entry point is `errorMessage` in `src/i18n/errors.ts`.
  */
 
-export interface BackendError {
-  /** `AppError` variant, e.g. 'PermissionDenied', 'Cancelled', 'Sftp'. */
-  type: string;
-  /** Raw technical message, shown when there is no code or no translation. */
+/** Coded message of the backend (`ErrorDetail`): a warning, a status note or an error's content. */
+export interface BackendMessage {
+  /** Technical text in English, shown when the code has no translation. */
   message: string;
   /** Translation key under the `errors` namespace, e.g. 'auth.password_rejected'. */
   code?: string;
   params?: Record<string, string>;
+  /** Underlying error: its translation replaces the `detail` parameter. */
+  cause?: BackendMessage;
+}
+
+export interface BackendError extends BackendMessage {
+  /** `AppError` variant, e.g. 'PermissionDenied', 'Cancelled', 'Sftp'. */
+  type: string;
 }
 
 /** Codes that mean the user (or a disconnect) stopped the operation: no error to show. */
@@ -61,8 +67,11 @@ export type ErrorTranslator = (code: string, params: Record<string, string>) => 
 export function describeError(err: unknown, translate?: ErrorTranslator, fallback = ''): string {
   const code = errorCode(err);
   if (code && translate) {
-    const params = (err as { params?: Record<string, string> }).params ?? {};
-    const translated = translate(code, params);
+    const { params, cause } = err as Partial<BackendMessage>;
+    const translated = translate(code, {
+      ...params,
+      ...(cause ? { detail: describeError(cause, translate) } : {}),
+    });
     if (translated) return translated;
   }
   return rawErrorMessage(err) || fallback;

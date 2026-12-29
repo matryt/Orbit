@@ -9,6 +9,10 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### 🚀 Nouveautés
 
+* **Interface en anglais** :
+  - Orbit est entièrement disponible en français et en anglais, y compris les erreurs SFTP, S3 et terminal, les avertissements des sources partagées et de l'import `~/.ssh/config`.
+  - La langue suit celle du système (anglais si elle n'est ni l'une ni l'autre) et se choisit dans les Réglages, section « Général ».
+
 * **Connexions Kubernetes (via `kubectl`)** :
   - Nouveau type de connexion « Kubernetes » qui s'appuie sur le `kubectl` et le kubeconfig de l'utilisateur (contexte, namespace, fichier kubeconfig et chemin de `kubectl` facultatifs) : les plugins d'authentification (EKS, GKE, OIDC...) fonctionnent comme dans un terminal.
   - Le cluster se parcourt comme des dossiers : namespaces, pods, conteneurs, puis le système de fichiers de chaque conteneur. Aperçu, envoi, téléchargement, édition locale, création, renommage, copie, suppression et permissions fonctionnent dans les conteneurs (shell `sh` requis : GNU coreutils et BusyBox sont pris en charge, pas les images « distroless »).
