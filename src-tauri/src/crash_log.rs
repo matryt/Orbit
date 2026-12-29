@@ -6,8 +6,8 @@ use std::io::{self, Write};
 use std::panic::{self, PanicHookInfo};
 use std::path::Path;
 
-use crate::logging::{log_dir, truncate};
-use crate::redact::{redact, warm_up};
+use crate::logging::{create_private_dir, log_dir, truncate};
+use crate::redact::{redact_without_waiting, warm_up};
 
 const FILE_NAME: &str = "crash.log";
 const PREVIOUS_FILE_NAME: &str = "crash.old.log";
@@ -43,7 +43,7 @@ fn describe(info: &PanicHookInfo) -> String {
 }
 
 fn entry(message: &str, location: &str, thread: &str) -> String {
-    let mut message = redact(message);
+    let mut message = redact_without_waiting(message);
     truncate(&mut message, MAX_MESSAGE_BYTES);
     format!(
         "=== {}\nOrbit {} on {} ({})\nThread: {thread}\nLocation: {location}\n{message}\n\n",
@@ -64,13 +64,20 @@ fn short_path(file: &str) -> String {
 }
 
 fn append(dir: &Path, entry: &str) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
+    create_private_dir(dir)?;
     let path = dir.join(FILE_NAME);
     let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     if size > 0 && size + entry.len() as u64 > MAX_FILE_BYTES {
         fs::rename(&path, dir.join(PREVIOUS_FILE_NAME))?;
     }
-    let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path)?;
     file.write_all(entry.as_bytes())?;
     file.sync_all()
 }
@@ -109,6 +116,22 @@ mod tests {
         files.sort();
         assert_eq!(files, [FILE_NAME, PREVIOUS_FILE_NAME]);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn only_the_owner_can_read_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_dir("mode");
+        let dir = root.join("logs");
+        // Also tightens a directory that already exists.
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        append(&dir, "entry").unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join(FILE_NAME)), 0o600);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -137,7 +137,7 @@ Orbit writes its errors to log files on your computer. **Nothing is ever sent au
 
 | System | Folder |
 | --- | --- |
-| macOS | `~/Library/Logs/com.orbit.app` |
+| macOS | `~/Library/Logs/Orbit` |
 | Windows | `%LOCALAPPDATA%\com.orbit.app\logs` |
 | Linux | `~/.local/share/com.orbit.app/logs` (or under `$XDG_DATA_HOME` when set) |
 

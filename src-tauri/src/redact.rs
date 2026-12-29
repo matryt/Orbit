@@ -7,7 +7,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
-use std::sync::{LazyLock, RwLock};
+use std::sync::{LazyLock, RwLock, TryLockError};
 
 use regex::{Captures, Regex};
 
@@ -102,8 +102,26 @@ pub fn warm_up() {
     LazyLock::force(&KNOWN);
 }
 
-/// Text safe to write to disk. Never blocks: it runs in the panic hook.
+/// Text safe to write to disk.
 pub fn redact(text: &str) -> String {
+    redact_with(text, &KNOWN.read().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Same as [`redact`] for the panic hook, which must not wait for a lock that the panicking
+/// thread may hold: when the registered words cannot be read, the whole text is masked.
+pub fn redact_without_waiting(text: &str) -> String {
+    redact_unless_busy(text, &KNOWN)
+}
+
+fn redact_unless_busy(text: &str, known: &RwLock<Known>) -> String {
+    match known.try_read() {
+        Ok(known) => redact_with(text, &known),
+        Err(TryLockError::Poisoned(e)) => redact_with(text, &e.into_inner()),
+        Err(TryLockError::WouldBlock) => MASK.to_string(),
+    }
+}
+
+fn redact_with(text: &str, known: &Known) -> String {
     let p = &*PATTERNS;
     let mut out = p.private_key.replace_all(text, "<key>").into_owned();
     let mut apply = |re: &Regex, by: &str| {
@@ -117,10 +135,8 @@ pub fn redact(text: &str) -> String {
     apply(&p.token, "<secret>");
 
     // Before the other patterns: a known name with spaces would only be masked in part.
-    if let Ok(known) = KNOWN.try_read() {
-        let terms = known.identifiers.iter().chain(&known.paths);
-        out = mask_terms(out, terms.map(String::as_str));
-    }
+    let terms = known.identifiers.iter().chain(&known.paths);
+    out = mask_terms(out, terms.map(String::as_str));
 
     let mut apply = |re: &Regex, by: &str| {
         if let Cow::Owned(replaced) = re.replace_all(&out, by) {
@@ -392,6 +408,18 @@ mod tests {
             redact("user zorglub, zorglubs, x"),
             "user <masked>, zorglubs, x"
         );
+    }
+
+    #[test]
+    fn masks_everything_when_the_registry_is_busy() {
+        let known = RwLock::new(Known::default());
+        known.write().unwrap().identifiers.insert("zorglub".into());
+        assert_eq!(
+            redact_unless_busy("zorglub unavailable", &known),
+            "<masked> unavailable"
+        );
+        let _writing = known.write().unwrap();
+        assert_eq!(redact_unless_busy("zorglub unavailable", &known), MASK);
     }
 
     #[test]

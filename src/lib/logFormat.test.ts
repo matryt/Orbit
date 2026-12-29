@@ -46,6 +46,21 @@ describe('formatLogEntry', () => {
     );
   });
 
+  it('keeps components without a position, but no such line of an error', () => {
+    const stack = '\n    at Sidebar (<anonymous>)\nSuspense@unknown:0:0\n    at App (tauri://localhost/App.js:1:2)';
+    assert.equal(
+      formatLogEntry('Crash', 'boom', stack),
+      'Crash boom\nComponents:\nSidebar\nSuspense\nApp (App.js:1:2)'
+    );
+    assert.deepEqual(stackFrames(stack), ['App (App.js:1:2)']);
+  });
+
+  it('skips very long lines, which would block the interface', () => {
+    const start = performance.now();
+    assert.deepEqual(stackFrames(`${'a'.repeat(200_000)}\nf@app.js:1:1`), ['f (app.js:1:1)']);
+    assert.ok(performance.now() - start < 1000);
+  });
+
   it('limits the number of frames', () => {
     assert.equal(stackFrames('f@app.js:1:1\n'.repeat(100)).length, 15);
   });

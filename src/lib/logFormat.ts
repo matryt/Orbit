@@ -14,6 +14,7 @@ const SAFE_PARAMS = new Set([
 ]);
 
 const MAX_FRAMES = 15;
+const MAX_LINE_LENGTH = 1000;
 
 /** Source position at the end of a stack line, without the directory nor the query of the URL. */
 const POSITION = /([\w.-]+\.(?:[mc]?js|[jt]sx?))(?:\?[^:\s]*)?:(\d+:\d+)\)?$/;
@@ -26,15 +27,22 @@ function maskParams(message: string, params: Record<string, string> = {}): strin
     .reduce((text, value) => text.split(value).join('<masked>'), message);
 }
 
-/** `function (file:line:column)` for each frame of a V8 or WebKit stack; other lines are dropped. */
-export function stackFrames(stack: string): string[] {
+/**
+ * `function (file:line:column)` for each frame of a V8 or WebKit stack; other lines are dropped.
+ * `keepNames` keeps the frames without a position as a bare name, which React emits for some
+ * components. Not for error stacks: a line of the message could pass for one.
+ */
+export function stackFrames(stack: string, keepNames = false): string[] {
   const frames: string[] = [];
-  for (const line of stack.split('\n')) {
-    const position = POSITION.exec(line.trim());
-    if (!position) continue;
-    const caller = /^(?:at\s+)?(?:async\s+)?([\w$.<>]+)(?:@|\s+\()/.exec(line.trim())?.[1];
-    const name = caller?.split('.').pop() || 'anonymous';
-    frames.push(`${name} (${position[1]}:${position[2]})`);
+  for (const rawLine of stack.split('\n')) {
+    // Matching takes quadratic time on a long word: such a line is not a frame anyway.
+    if (rawLine.length > MAX_LINE_LENGTH) continue;
+    const line = rawLine.trim();
+    const position = POSITION.exec(line);
+    const caller = /^(?:at\s+)?(?:async\s+)?([\w$.<>]+)(?:@|\s+\()/.exec(line)?.[1];
+    const name = caller?.split('.').pop();
+    if (position) frames.push(`${name || 'anonymous'} (${position[1]}:${position[2]})`);
+    else if (keepNames && name) frames.push(name);
     if (frames.length === MAX_FRAMES) break;
   }
   return frames;
@@ -55,7 +63,7 @@ function describe(err: unknown): string {
 export function formatLogEntry(message: string, err?: unknown, componentStack?: string | null): string {
   try {
     const text = err === undefined ? message : `${message} ${describe(err)}`;
-    const components = componentStack ? stackFrames(componentStack) : [];
+    const components = componentStack ? stackFrames(componentStack, true) : [];
     return components.length > 0 ? `${text}\nComponents:\n${components.join('\n')}` : text;
   } catch {
     return message;
