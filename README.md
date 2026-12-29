@@ -30,7 +30,7 @@
   - Search filter (`Cmd/Ctrl + F`) and clickable breadcrumb navigation.
 - ✏️ **Edit Locally**: Right-click a remote file → *Modifier localement* to open it in your system text editor (TextEdit / Notepad / `$VISUAL` or GNOME Text Editor, Kate...), or in the editor chosen in the settings (VS Code, Zed, Sublime Text...). Every save is uploaded back atomically, with conflict detection if the server copy changed meanwhile. The local copy lives in a private (`0700`) cache folder and is deleted when you finish, disconnect or quit.
 - 🏷️ **File Metadata & Permissions**: View permissions, owners, and groups (`owner:group`), size, and modification timestamps.
-- ⚙️ **Settings**: Theme, text editor, global proxy, action history and updates in one window (gear at the bottom of the sidebar, or `Cmd/Ctrl + ,`).
+- ⚙️ **Settings**: Theme, text editor, log files, global proxy, action history and updates in one window (gear at the bottom of the sidebar, or `Cmd/Ctrl + ,`).
 - 📦 **Connection Profiles Management**: Save, edit, reconnect, or export/import connection profiles as clean JSON (with secrets safely kept in the OS keychain) to easily share configurations.
 - 🗂️ **Connection Folders**: Group connections into collapsible sidebar folders (*Déplacer vers...* on a connection, or the *Dossier* field of the form). Rename a folder, remove it (its connections move back to the top level) or create a connection directly inside it. Folders are kept in exports, and shared files can set them too.
 - 🕘 **Action History (opt-in)**: Asked once at first launch. Keeps the last 10 to 1000 actions (100 by default) with their outcome: uploads, downloads, deletions, renames, copies, permission changes and local edit syncs. A folder transfer is a single entry listing the files that failed and why; actions cut short by a crash or a forced quit show up as *interrupted*. Retry failed files or copy a report for a bug from the *History* tab (clock button). Stored locally only (`history.json` in the app data folder), never with secrets.
@@ -128,6 +128,23 @@ Orbit releases include cryptographic SHA-256 checksums and GitHub Artifact Attes
   ```bash
   gh attestation verify Orbit_* --owner matryt
   ```
+
+---
+
+## 🐞 Logs & Bug Reports
+
+Orbit writes its errors to log files on your computer. **Nothing is ever sent automatically.** Open their folder from *Settings → General → Open the log folder*, or directly if Orbit does not start:
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Logs/Orbit` |
+| Windows | `%LOCALAPPDATA%\com.orbit.app\logs` |
+| Linux | `~/.local/share/com.orbit.app/logs` (or under `$XDG_DATA_HOME` when set) |
+
+- `orbit.log`: errors and connection steps. Older files are kept as `orbit_<date>.log`, up to 5 files of 2 MB.
+- `crash.log`: only exists if the Rust backend crashed. Once full (256 KB), it is renamed to `crash.old.log`.
+
+Passwords, keys, URLs, servers, users, buckets and paths are masked before being written. Masking cannot catch everything, so read the files before attaching them to a [bug report](https://github.com/matryt/Orbit/issues/new/choose).
 
 ---
 

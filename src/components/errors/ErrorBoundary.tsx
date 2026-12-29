@@ -1,4 +1,5 @@
 import React from 'react';
+import { writeLog } from '../../lib/logger';
 
 export interface CrashInfo {
   /** Part of the UI that crashed, used in the copied details. */
@@ -31,7 +32,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     return { crash: { error } };
   }
 
-  componentDidCatch(_error: unknown, info: React.ErrorInfo): void {
+  componentDidCatch(error: unknown, info: React.ErrorInfo): void {
+    writeLog('error', `Interface crash in ${this.props.area}:`, error, info.componentStack);
     this.setState({ componentStack: info.componentStack ?? null });
   }
 

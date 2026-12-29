@@ -25,6 +25,7 @@ import { pendingConflict } from './lib/localEdits';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { LocalEditInfo } from './types';
+import { logger } from './lib/logger';
 
 /** Dismisses the conflict whose dialog crashed; it stays reachable from the local edits menu. */
 function dismissCurrentLocalEditConflict() {
@@ -95,7 +96,7 @@ export function App() {
     const unlisteners: Array<() => void> = [];
     const track = (p: Promise<() => void>) =>
       p.then((un) => (disposed ? un() : unlisteners.push(un))).catch((err) =>
-        console.error('Failed to listen to local edit events:', err)
+        logger.error('Failed to listen to local edit events:', err)
       );
     track(listen<LocalEditInfo>('local-edit://status', (e) => applyLocalEditStatus(e.payload)));
     track(listen<string>('local-edit://closed', (e) => applyLocalEditClosed(e.payload)));
@@ -116,7 +117,7 @@ export function App() {
         if (!(await confirmCloseLocalEdits())) event.preventDefault();
       })
       .then((un) => (disposed ? un() : (unlisten = un)))
-      .catch((err) => console.error('Failed to register close handler:', err));
+      .catch((err) => logger.error('Failed to register close handler:', err));
     return () => {
       disposed = true;
       unlisten?.();
@@ -216,7 +217,7 @@ export function App() {
           unlisten = unlistenFn;
         }
       } catch (err) {
-        console.error('Failed to register global Tauri drag-drop listener:', err);
+        logger.error('Failed to register global Tauri drag-drop listener:', err);
       }
     })();
 

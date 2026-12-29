@@ -54,6 +54,7 @@ import { isK8sPodOrBelow, isK8sVirtualListing, isReadOnlyListing, k8sPodPath } f
 import { errorMessage } from '../../i18n/errors';
 import { MOD_KEY } from '../../lib/platform';
 import { Trans, useTranslation } from 'react-i18next';
+import { logger } from '../../lib/logger';
 
 interface ExplorerViewProps {
   files: FileEntry[];
@@ -402,7 +403,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           await enqueueFolder({ direction: 'download', sourcePath: file.path, destDir, name: file.name });
         }
       } catch (err: any) {
-        console.error('Folder download prompt failed:', err);
+        logger.error('Folder download prompt failed:', err);
       }
       return;
     }
@@ -423,7 +424,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         );
       }
     } catch (err: any) {
-      console.error('Download prompt failed:', err);
+      logger.error('Download prompt failed:', err);
     }
   };
 
@@ -452,7 +453,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         }
       }
     } catch (err: any) {
-      console.error('Upload prompt failed:', err);
+      logger.error('Upload prompt failed:', err);
     }
   };
 

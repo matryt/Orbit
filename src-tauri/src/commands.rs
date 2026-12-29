@@ -16,12 +16,17 @@ use crate::models::{
 };
 use crate::network_settings::{self, NetworkSettings, NetworkSettingsState, ProxyUsage};
 use crate::provider::StorageProvider;
+use crate::redact;
 use crate::s3::client::S3Provider;
 use crate::session::{Reconnector, SessionManager};
 use crate::sftp::client::SftpProvider;
 use crate::sftp::host_key::{HostKeyPromptManager, TauriHostKeyPromptHandler};
 use crate::transfer::{ResumePoint, TransferHandle, TransferManager};
 use crate::walk::{LocalWalkResult, WalkEntry};
+
+fn log_connection_failure(err: &AppError) {
+    log::error!("Connection failed: {}", redact::error_text(err));
+}
 
 /// The profile was disconnected while its connection was being established.
 fn connection_cancelled() -> AppError {
@@ -200,6 +205,7 @@ pub async fn test_sftp_connection(
     host_key_mgr: State<'_, Arc<HostKeyPromptManager>>,
     mut config: SftpConnectConfig,
 ) -> Result<ConnectionTestResult, AppError> {
+    redact::remember_sftp(&config);
     let prompt_handler: Arc<dyn crate::sftp::host_key::HostKeyPromptHandler + Send + Sync> =
         Arc::new(TauriHostKeyPromptHandler::new(
             app.clone(),
@@ -276,6 +282,7 @@ pub async fn connect_sftp(
     mut config: SftpConnectConfig,
     state: State<'_, SessionManager>,
 ) -> Result<crate::models::SftpSessionInfo, AppError> {
+    redact::remember_sftp(&config);
     let profile_id = config.profile_id.clone();
     // Démarre le suivi et le canal d'annulation AVANT toute opération (y compris le trousseau)
     let (generation, mut cancel_rx) = state.start_connecting(&profile_id).await;
@@ -298,7 +305,7 @@ pub async fn connect_sftp(
             Err(connection_cancelled())
         }
         res = connect_task => {
-            let provider = res?;
+            let provider = res.inspect_err(log_connection_failure)?;
             let is_elevated = provider.is_elevated();
             let sudo_capability = provider.sudo_capability();
             if !state
@@ -335,6 +342,7 @@ pub async fn test_s3_connection(
     app: tauri::AppHandle,
     mut config: S3ConnectConfig,
 ) -> Result<ConnectionTestResult, AppError> {
+    redact::remember_s3(&config);
     ConfigService::ensure_not_orphan(&app, &config.profile_id)?;
     if config.secret_key.is_none() || config.secret_key.as_deref() == Some("") {
         let pid = config.profile_id.clone();
@@ -368,6 +376,7 @@ pub async fn connect_s3(
     mut config: S3ConnectConfig,
     state: State<'_, SessionManager>,
 ) -> Result<crate::models::SftpSessionInfo, AppError> {
+    redact::remember_s3(&config);
     let profile_id = config.profile_id.clone();
     let (generation, mut cancel_rx) = state.start_connecting(&profile_id).await;
 
@@ -393,7 +402,7 @@ pub async fn connect_s3(
             Err(connection_cancelled())
         }
         res = connect_task => {
-            let provider = res?;
+            let provider = res.inspect_err(log_connection_failure)?;
             if !state
                 .complete_connecting(&profile_id, generation, Arc::new(provider), None)
                 .await
@@ -414,6 +423,7 @@ pub async fn test_k8s_connection(
     app: tauri::AppHandle,
     config: K8sConnectConfig,
 ) -> Result<ConnectionTestResult, AppError> {
+    redact::remember_k8s(&config);
     ConfigService::ensure_not_orphan(&app, &config.profile_id)?;
     match crate::k8s::client::K8sProvider::test_connection(&config).await {
         Ok(logs) => Ok(ConnectionTestResult {
@@ -437,6 +447,7 @@ pub async fn connect_k8s(
     config: K8sConnectConfig,
     state: State<'_, SessionManager>,
 ) -> Result<crate::models::SftpSessionInfo, AppError> {
+    redact::remember_k8s(&config);
     let profile_id = config.profile_id.clone();
     let (generation, mut cancel_rx) = state.start_connecting(&profile_id).await;
 
@@ -453,7 +464,7 @@ pub async fn connect_k8s(
             Err(connection_cancelled())
         }
         res = connect_task => {
-            let provider = res?;
+            let provider = res.inspect_err(log_connection_failure)?;
             // No long-lived session: nothing to rebuild when the network drops.
             if !state
                 .complete_connecting(&profile_id, generation, Arc::new(provider), None)
@@ -754,6 +765,10 @@ async fn run_transfer(
     let mut handle = TransferHandle::new(transfer_id.clone(), control, progress_tx);
     handle.set_resume_from(transfers.take_resume_point(&transfer_id).await);
 
+    let (TransferJob::Upload { local, remote } | TransferJob::Download { remote, local }) = &job;
+    redact::remember_path(remote);
+    redact::remember_path(&local.to_string_lossy());
+
     let pid = profile_id.as_deref();
     let mut failures = 0u32;
     // Provider whose connection is known to be dead: rebuilt before the next attempt.
@@ -824,7 +839,10 @@ async fn run_transfer(
         } else {
             failures + 1
         };
-        eprintln!("[Orbit] Transfer {transfer_id} interrupted ({err}), retrying");
+        log::warn!(
+            "Transfer {transfer_id} interrupted, retrying: {}",
+            redact::error_text(&err)
+        );
         handle.set_resume_from(point);
         handle.emit_reconnecting();
         // `failures` already counts this attempt: the first retry without progress waits as
@@ -838,7 +856,11 @@ async fn run_transfer(
     };
 
     transfers.unregister(&transfer_id).await;
-    let provider = result?;
+    let provider = result.inspect_err(|err| {
+        if !matches!(err, AppError::Cancelled(_)) {
+            log::error!("Transfer {transfer_id} failed: {}", redact::error_text(err));
+        }
+    })?;
     release_orphans(transfers, pid, &provider).await;
     Ok(())
 }
@@ -1428,4 +1450,16 @@ pub async fn history_clear(
     history: State<'_, HistoryManager>,
 ) -> Result<(), AppError> {
     history.clear(&app)
+}
+
+/// Shows the directory of the log files in the file manager.
+#[tauri::command]
+pub async fn open_logs_dir(app: tauri::AppHandle) -> Result<(), AppError> {
+    crate::logging::open_dir(&app)
+}
+
+/// False when other accounts of the computer may read the log files.
+#[tauri::command]
+pub async fn logs_dir_is_private() -> bool {
+    crate::logging::is_dir_private()
 }

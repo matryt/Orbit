@@ -1,0 +1,62 @@
+name: Bug report
+description: Something does not work as expected / Quelque chose ne fonctionne pas
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You can write in English or French. / Vous pouvez écrire en français ou en anglais.
+
+        **This issue is public.** Never include a password, a private key or a presigned URL. Report security vulnerabilities [privately](https://github.com/matryt/Orbit/security/policy).
+  - type: textarea
+    id: description
+    attributes:
+      label: What happens?
+      description: What you did, what you expected and what happened instead.
+      placeholder: |
+        1. Connect to an S3 bucket
+        2. Upload a folder
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Orbit version
+      description: Shown at the bottom of the sidebar and in Settings > Updates.
+      placeholder: 0.7.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      description: On Linux, also the distribution and the package used (.deb, .rpm, AppImage).
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection type
+      multiple: true
+      options:
+        - SFTP
+        - S3
+        - Kubernetes
+        - Not related to a connection
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Settings > General > "Open the log folder". Attach `orbit.log`, and `crash.log` if Orbit closed by itself. If Orbit does not start, the README lists the [location of these files](https://github.com/matryt/Orbit#-logs--bug-reports).
+
+        Servers, users and paths are masked automatically, but this cannot catch everything: **read the files before attaching them**.
