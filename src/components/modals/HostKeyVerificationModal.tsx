@@ -95,14 +95,11 @@ export const HostKeyVerificationModal: React.FC = () => {
     setSubmitError(null);
 
     try {
-      const delivered = await storageApi.respondHostKeyPrompt(currentPrompt.request_id, decision);
-      if (delivered) {
-        // Only remove the request whose decision was delivered
-        setPrompts((prev) => prev.filter((p) => p.request_id !== currentPrompt.request_id));
-        setCopied(false);
-      } else {
-        setSubmitError(t('hostKey.submitExpired'));
-      }
+      // An undelivered decision means the request is already over (answered elsewhere or
+      // expired): remove it too, or it would block the queue. The connection reports its failure.
+      await storageApi.respondHostKeyPrompt(currentPrompt.request_id, decision);
+      setPrompts((prev) => prev.filter((p) => p.request_id !== currentPrompt.request_id));
+      setCopied(false);
     } catch (err: any) {
       console.error('Failed to respond to host key prompt:', err);
       setSubmitError(errorMessage(err, t('hostKey.submitFailed')));

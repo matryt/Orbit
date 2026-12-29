@@ -14,6 +14,7 @@ const fr = {
   rootTitle: "Orbit a rencontré une erreur",
   rootBody:
     "L'interface ne peut plus s'afficher. Réessayez, ou rechargez l'interface si l'erreur revient.",
+  rootLoadBody: "L'interface n'a pas pu être chargée. Rechargez-la pour réessayer.",
   rootWarning:
     "Recharger fait perdre le suivi des transferts en cours. Fermer Orbit supprime aussi les copies locales modifiées qui n'ont pas encore été envoyées.",
   areaTitle: "Cette partie d'Orbit a rencontré une erreur",
@@ -37,6 +38,7 @@ export type CrashTexts = typeof fr;
 const en: CrashTexts = {
   rootTitle: 'Orbit ran into an error',
   rootBody: 'The interface can no longer be displayed. Try again, or reload it if the error comes back.',
+  rootLoadBody: 'The interface could not be loaded. Reload it to try again.',
   rootWarning:
     'Reloading loses track of the running transfers. Closing Orbit also deletes edited local copies that have not been uploaded yet.',
   areaTitle: 'This part of Orbit ran into an error',

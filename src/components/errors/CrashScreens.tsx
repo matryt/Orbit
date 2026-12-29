@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { crashTexts } from '../../i18n/crashTexts';
 import { formatErrorReport } from '../../lib/errorReport';
+import { topOverlay } from '../../lib/overlay';
 import { ErrorBoundary, type CrashInfo } from './ErrorBoundary';
 
 // These screens must not use the store or i18next: either may be what crashed.
@@ -48,8 +49,11 @@ const CrashReport: React.FC<{ crash: CrashInfo }> = ({ crash }) => {
   );
 };
 
-/** Replaces the whole window when the application itself cannot render. */
-export const RootCrashScreen: React.FC<{ crash: CrashInfo }> = ({ crash }) => {
+/**
+ * Replaces the whole window when the application itself cannot render. `canRetry` is false when
+ * its modules failed to load: the failure is cached, only a reload can recover.
+ */
+export const RootCrashScreen: React.FC<{ crash: CrashInfo; canRetry: boolean }> = ({ crash, canRetry }) => {
   const texts = crashTexts();
   const inTauri = '__TAURI_INTERNALS__' in window;
 
@@ -60,13 +64,19 @@ export const RootCrashScreen: React.FC<{ crash: CrashInfo }> = ({ crash }) => {
       <div className="flex-1 min-h-0 overflow-y-auto flex p-6">
         <div role="alert" className="m-auto w-full max-w-md flex flex-col gap-4 text-xs leading-relaxed">
           <h1 className="text-base font-semibold text-fg">{texts.rootTitle}</h1>
-          <p>{texts.rootBody}</p>
+          <p>{canRetry ? texts.rootBody : texts.rootLoadBody}</p>
           <p className="text-fg-muted">{texts.rootWarning}</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={crash.reset} className={PRIMARY_BUTTON}>
-              {texts.retry}
-            </button>
-            <button type="button" onClick={() => window.location.reload()} className={BUTTON}>
+            {canRetry && (
+              <button type="button" onClick={crash.reset} className={PRIMARY_BUTTON}>
+                {texts.retry}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className={canRetry ? BUTTON : PRIMARY_BUTTON}
+            >
               {texts.reload}
             </button>
             {inTauri && (
@@ -107,14 +117,34 @@ export const DialogCrash: React.FC<{
   onClose: () => void;
 }> = ({ crash, title, body, onClose }) => {
   const texts = crashTexts();
+  const overlayRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     // Capture phase: keeps background shortcuts from firing while the dialog is open.
     const onKeyDown = (e: KeyboardEvent) => {
+      const overlay = overlayRef.current;
+      // The keys are for the dialog on top.
+      if (!overlay || topOverlay() !== overlay) return;
       e.stopPropagation();
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      // The content of closed details is not a tab stop.
+      const items = Array.from(overlay.querySelectorAll<HTMLElement>('button, summary')).filter(
+        (el) => el.tagName === 'SUMMARY' || !el.closest('details:not([open])')
+      );
+      const first = items[0];
+      const last = items[items.length - 1];
+      const inside = overlay.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === first || !inside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+        e.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -122,7 +152,7 @@ export const DialogCrash: React.FC<{
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+    <div ref={overlayRef} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
       <div
         role="alertdialog"
         aria-modal="true"

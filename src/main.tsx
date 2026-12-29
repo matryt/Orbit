@@ -19,14 +19,20 @@ applyThemeToDocument(resolveTheme(loadThemePreference(), getSystemPrefersDark())
 
 // Loaded under the root boundary, so an error while evaluating a module shows the crash screen
 // instead of a blank window.
+let loadFailed = false;
 const App = React.lazy(async () => {
-  await import("./i18n");
-  return import("./App");
+  try {
+    await import("./i18n");
+    return await import("./App");
+  } catch (err) {
+    loadFailed = true;
+    throw err;
+  }
 });
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <ErrorBoundary area="app" fallback={(crash) => <RootCrashScreen crash={crash} />}>
+    <ErrorBoundary area="app" fallback={(crash) => <RootCrashScreen crash={crash} canRetry={!loadFailed} />}>
       <React.Suspense fallback={null}>
         <App />
       </React.Suspense>

@@ -30,6 +30,8 @@ export const HostKeyCrash: React.FC<{ crash: CrashInfo }> = ({ crash }) => {
 
     const rejectPending = async () => {
       const pending = await storageApi.getPendingHostKeyPrompts();
+      // Closed meanwhile: the recovered dialog now shows these requests.
+      if (disposed) return;
       await Promise.all(pending.map((p) => reject(p.request_id)));
     };
 
