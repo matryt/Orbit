@@ -25,3 +25,24 @@ services:
       interval: 1s
       timeout: 2s
       retries: 60
+
+  # Kubernetes in one container. The tests read its kubeconfig with `docker compose exec`:
+  # they never use the one of the machine.
+  k3s:
+    image: rancher/k3s:v1.36.8-k3s1
+    command:
+      - server
+      - --https-listen-port=22864
+      - --disable=traefik,servicelb,metrics-server,local-storage,coredns
+      - --disable-helm-controller
+    privileged: true
+    tmpfs: [/run, /var/run]
+    ports:
+      - "127.0.0.1:22864:22864"
+    volumes:
+      - ./servers/k3s:/var/lib/rancher/k3s/server/manifests/orbit:ro
+    healthcheck:
+      test: ["CMD", "kubectl", "wait", "--for=condition=Ready", "pod/files", "-n", "orbit-tests", "--timeout=1s"]
+      interval: 2s
+      timeout: 5s
+      retries: 90

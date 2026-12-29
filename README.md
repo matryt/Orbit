@@ -225,9 +225,9 @@ cargo clippy -- -D warnings
 cargo test
 ```
 
-### Integration Tests (SFTP & S3)
+### Integration Tests (SFTP, S3 & Kubernetes)
 
-These run against real servers in disposable containers, bound to `127.0.0.1`. A plain `cargo test` skips them.
+These run against real servers in disposable containers, bound to `127.0.0.1`. The Kubernetes ones also need `kubectl`, and only ever use the test cluster (k3s). A plain `cargo test` skips them.
 
 ```bash
 docker compose -f src-tauri/tests/docker-compose.yml up -d --build --wait

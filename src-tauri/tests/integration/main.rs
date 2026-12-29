@@ -9,6 +9,7 @@
 //! They are `#[ignore]`d so that a plain `cargo test` needs no Docker.
 
 mod common;
+mod k8s;
 mod resume;
 mod s3_objects;
 mod sudo;

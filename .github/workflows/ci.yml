@@ -122,9 +122,9 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
-  # Tier 2: SFTP and S3 against real servers (src-tauri/tests/docker-compose.yml)
+  # Tier 2: SFTP, S3 and Kubernetes against real servers (src-tauri/tests/docker-compose.yml)
   rust-integration:
-    name: Integration Tests (SFTP & S3)
+    name: Integration Tests (SFTP, S3 & Kubernetes)
     needs: rust-fmt
     runs-on: ubuntu-latest
     timeout-minutes: 30

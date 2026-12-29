@@ -194,7 +194,13 @@ impl Attempt {
     ) -> impl Future<Output = ()> + use<'a> {
         let manager = self.manager.clone();
         async move {
-            proxy.wait_broken().await;
+            // Without a stall, let the caller report how the attempt ended instead of hanging.
+            if tokio::time::timeout(STALL_TIMEOUT, proxy.wait_broken())
+                .await
+                .is_err()
+            {
+                return;
+            }
             manager.cancel(TRANSFER_ID).await.unwrap();
             proxy.restore();
         }
@@ -206,6 +212,7 @@ impl Attempt {
 }
 
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(90);
+const STALL_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub async fn upload(
     storage: &dyn StorageProvider,
