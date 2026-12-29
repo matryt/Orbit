@@ -8,6 +8,7 @@
 //!
 //! They are `#[ignore]`d so that a plain `cargo test` needs no Docker.
 
+mod bastion;
 mod common;
 mod k8s;
 mod resume;

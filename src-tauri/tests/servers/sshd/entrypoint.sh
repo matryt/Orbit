@@ -18,4 +18,5 @@ chown -R orbit:orbit "$ssh_dir"
 exec /usr/sbin/sshd -D -e \
   -o PasswordAuthentication=yes \
   -o MaxStartups=100 \
-  -o PerSourcePenalties=no
+  -o PerSourcePenalties=no \
+  "$@"
