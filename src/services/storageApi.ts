@@ -829,4 +829,10 @@ export const storageApi = {
     if (!isTauri()) return;
     await invoke('open_logs_dir');
   },
+
+  /** False when other accounts of the computer may read the log files. */
+  async logsDirIsPrivate(): Promise<boolean> {
+    if (!isTauri()) return true;
+    return await invoke<boolean>('logs_dir_is_private');
+  },
 };

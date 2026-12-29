@@ -1,13 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FolderOpen } from 'lucide-react';
 import { isTauri, storageApi } from '../../services/storageApi';
 import { errorMessage } from '../../i18n/errors';
+import { logger } from '../../lib/logger';
 
 /** Gives access to the log files, to attach them to a bug report. */
 export const LogsSetting: React.FC = () => {
   const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
+  const [exposed, setExposed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    storageApi
+      .logsDirIsPrivate()
+      .then((isPrivate) => {
+        if (!cancelled) setExposed(!isPrivate);
+      })
+      .catch((err: unknown) => logger.warn('Failed to check the log directory:', err));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const open = async () => {
     setError(null);
@@ -31,6 +46,7 @@ export const LogsSetting: React.FC = () => {
         {t('logs.open')}
       </button>
       <p className="text-[11px] text-fg-subtle leading-relaxed">{t('logs.hint')}</p>
+      {exposed && <p className="text-amber-600 dark:text-amber-400">{t('logs.exposed')}</p>}
       {error && (
         <p role="alert" className="text-red-600 dark:text-red-400">
           {error}

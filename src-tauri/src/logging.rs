@@ -46,6 +46,27 @@ pub fn create_private_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the other accounts of the computer are kept out of the log directory. Reads the
+/// actual permissions: some file systems accept a change without applying it.
+pub fn is_dir_private() -> bool {
+    log_dir().is_none_or(|dir| is_private(&dir))
+}
+
+#[cfg(unix)]
+fn is_private(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    let user = unsafe { libc::geteuid() };
+    // A missing directory holds nothing to read.
+    std::fs::metadata(dir).map_or(true, |m| m.uid() == user && m.mode() & 0o077 == 0)
+}
+
+/// On Windows the directory is in the user's profile, closed to other accounts by default.
+#[cfg(not(unix))]
+fn is_private(_dir: &Path) -> bool {
+    true
+}
+
 /// Cuts `text` to at most `max` bytes, on a character boundary.
 pub fn truncate(text: &mut String, max: usize) {
     if text.len() > max {
@@ -157,6 +178,21 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn directory_is_not_taken_for_an_application() {
         assert_ne!(log_dir().unwrap().extension(), Some("app".as_ref()));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn detects_a_directory_open_to_other_accounts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("orbit-logs-{}", fastrand::u64(..)));
+        assert!(is_private(&dir), "missing directory");
+        create_private_dir(&dir).unwrap();
+        assert!(is_private(&dir));
+        for mode in [0o755, 0o710, 0o704] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(!is_private(&dir), "{mode:o}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

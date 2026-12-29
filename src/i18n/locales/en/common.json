@@ -25,7 +25,8 @@
   "logs": {
     "label": "Logs",
     "open": "Open the log folder",
-    "hint": "Technical files to attach to a bug report. Passwords, servers, users and paths are masked; still, review them before sharing. Nothing is sent automatically."
+    "hint": "Technical files to attach to a bug report. Passwords, servers, users and paths are masked; still, review them before sharing. Nothing is sent automatically.",
+    "exposed": "Orbit could not make this folder private: other accounts on this computer may be able to read the logs."
   },
   "updates": {
     "check": "Check for updates"

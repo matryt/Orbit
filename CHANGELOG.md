@@ -36,7 +36,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 * **Journaux sur disque** :
   - Les erreurs de l'application et de l'interface sont enregistrées dans le dossier de journaux standard du système (`orbit.log`, 5 fichiers de 2 Mo au plus). Un plantage du backend laisse une trace dans `crash.log`, dans le même dossier.
-  - Bouton « Ouvrir le dossier des journaux » dans Réglages > Général.
+  - Bouton « Ouvrir le dossier des journaux » dans Réglages > Général, avec un avertissement si d'autres comptes de l'ordinateur peuvent lire ce dossier.
   - Les secrets, URL, chemins, serveurs, utilisateurs et buckets sont masqués avant l'écriture ; rien n'est envoyé automatiquement.
 
 ## [0.7.0] - 2026-12-12

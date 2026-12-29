@@ -1457,3 +1457,9 @@ pub async fn history_clear(
 pub async fn open_logs_dir(app: tauri::AppHandle) -> Result<(), AppError> {
     crate::logging::open_dir(&app)
 }
+
+/// False when other accounts of the computer may read the log files.
+#[tauri::command]
+pub async fn logs_dir_is_private() -> bool {
+    crate::logging::is_dir_private()
+}

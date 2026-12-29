@@ -155,6 +155,7 @@ pub fn run() {
             commands::history_list,
             commands::history_clear,
             commands::open_logs_dir,
+            commands::logs_dir_is_private,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
