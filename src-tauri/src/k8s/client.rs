@@ -101,7 +101,12 @@ t=${d%/*}/$1
 
 /// Streams stdin into the staging file, private from creation: it may sit in a directory
 /// others can read.
-const SEND_UPLOAD_SCRIPT: &str = concat!(resolve_upload_paths!(), r#"umask 077; exec cat > "$t""#);
+///
+/// The shell must outlive `cat`: when `cat` replaces it, some clusters (seen with k3s 1.36)
+/// cut stdin after a few tens of KiB. The final `exit` also prevents BusyBox `sh` from doing
+/// that replacement by itself for the last command.
+const SEND_UPLOAD_SCRIPT: &str =
+    concat!(resolve_upload_paths!(), r#"umask 077; cat > "$t"; exit $?"#);
 
 /// Removes the staging file of a failed or cancelled upload.
 const REMOVE_STAGING_SCRIPT: &str = concat!(resolve_upload_paths!(), r#"exec rm -f -- "$t""#);
