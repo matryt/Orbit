@@ -22,6 +22,11 @@
     "unreadable": "Le choix enregistré est illisible. Choisissez de nouveau un éditeur.",
     "missing": "« {{name}} » est introuvable. Choisissez un autre éditeur."
   },
+  "logs": {
+    "label": "Journaux",
+    "open": "Ouvrir le dossier des journaux",
+    "hint": "Fichiers techniques à joindre à un rapport de bug. Les mots de passe, serveurs, utilisateurs et chemins y sont masqués ; relisez-les tout de même avant de les partager. Rien n'est envoyé automatiquement."
+  },
   "updates": {
     "check": "Vérifier les mises à jour"
   },

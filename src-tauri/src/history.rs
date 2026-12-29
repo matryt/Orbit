@@ -201,10 +201,10 @@ fn load_entries(path: &Path) -> Vec<HistoryEntry> {
     match read_json_or_default::<Vec<HistoryEntry>>(path) {
         Ok(entries) => entries,
         Err(err) => {
-            eprintln!("[Orbit] Unreadable history, starting over: {err}");
+            log::error!("Unreadable history, starting over: {err}");
             let backup = path.with_extension(format!("json.{}.bak", now_millis()));
             if let Err(e) = fs::rename(path, &backup) {
-                eprintln!("[Orbit] Cannot move the damaged history aside: {e}");
+                log::error!("Cannot move the damaged history aside: {e}");
             }
             Vec::new()
         }

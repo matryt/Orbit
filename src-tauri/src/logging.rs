@@ -1,0 +1,146 @@
+//! Log files, in the standard log directory of the system. Nothing is ever sent.
+
+use std::path::PathBuf;
+
+use log::LevelFilter;
+use tauri::AppHandle;
+use tauri_plugin_log::{RotationStrategy, Target, TargetKind, WEBVIEW_TARGET};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::error::{AppError, coded};
+use crate::redact::redact;
+
+/// Same as `identifier` in `tauri.conf.json`: the panic hook needs it before Tauri starts.
+const APP_IDENTIFIER: &str = "com.orbit.app";
+const MAX_FILE_SIZE: u128 = 2 * 1024 * 1024;
+/// Besides the active file: 5 files in total.
+const ARCHIVED_FILES: usize = 4;
+const MAX_MESSAGE_BYTES: usize = 8 * 1024;
+
+/// Directory of `orbit.log` and `crash.log`, the one Tauri calls `app_log_dir`.
+pub fn log_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        dirs::home_dir().map(|home| home.join("Library/Logs").join(APP_IDENTIFIER))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        dirs::data_local_dir().map(|dir| dir.join(APP_IDENTIFIER).join("logs"))
+    }
+}
+
+/// Cuts `text` to at most `max` bytes, on a character boundary.
+pub fn truncate(text: &mut String, max: usize) {
+    if text.len() > max {
+        text.truncate(text.floor_char_boundary(max));
+        text.push('…');
+    }
+}
+
+/// Masked message; its continuation lines are indented so they cannot pass for other entries.
+pub fn safe_message(message: &str) -> String {
+    let mut text = redact(message);
+    truncate(&mut text, MAX_MESSAGE_BYTES);
+    text.replace("\r\n", "\n").replace(['\n', '\r'], "\n    ")
+}
+
+fn builder() -> tauri_plugin_log::Builder {
+    let mut targets = Vec::new();
+    if let Some(path) = log_dir() {
+        targets.push(Target::new(TargetKind::Folder {
+            path,
+            file_name: Some("orbit".into()),
+        }));
+    }
+    if cfg!(debug_assertions) {
+        targets.push(Target::new(TargetKind::Stdout));
+    }
+    tauri_plugin_log::Builder::new()
+        .targets(targets)
+        .level(LevelFilter::Warn)
+        .level_for("orbit_lib", LevelFilter::Info)
+        .level_for(WEBVIEW_TARGET, LevelFilter::Info)
+        .max_file_size(MAX_FILE_SIZE)
+        .rotation_strategy(RotationStrategy::KeepSome(ARCHIVED_FILES))
+        .format(|out, message, record| {
+            // The webview appends the URL of the caller to its target.
+            let target = record.target().split("::").next().unwrap_or_default();
+            let target = if target == WEBVIEW_TARGET {
+                target
+            } else {
+                record.target()
+            };
+            out.finish(format_args!(
+                "{} {} [{}] {}",
+                chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ"),
+                record.level(),
+                target,
+                safe_message(&message.to_string())
+            ))
+        })
+}
+
+/// Starts logging. A failure (read-only disk...) leaves the app running without log files.
+pub fn init(app: &AppHandle) {
+    let started =
+        builder()
+            .split(app)
+            .map_err(|e| e.to_string())
+            .and_then(|(plugin, level, logger)| {
+                tauri_plugin_log::attach_logger(level, logger).map_err(|e| e.to_string())?;
+                app.plugin(plugin).map_err(|e| e.to_string())
+            });
+    match started {
+        Ok(()) => log::info!(
+            "Orbit {} started on {} {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            tauri_plugin_os::version(),
+            std::env::consts::ARCH
+        ),
+        #[allow(clippy::print_stderr)]
+        Err(err) => eprintln!("[Orbit] Cannot write log files: {}", redact(&err)),
+    }
+}
+
+/// Shows the log directory in the file manager.
+pub fn open_dir(app: &AppHandle) -> Result<(), AppError> {
+    let failed = |detail: String| {
+        AppError::Io(
+            coded(
+                "logs.open_failed",
+                format!("Cannot open the log directory: {detail}"),
+            )
+            .with("detail", detail),
+        )
+    };
+    let dir = log_dir().ok_or_else(|| failed("no home directory".into()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| failed(e.to_string()))?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| failed(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifier_matches_the_tauri_configuration() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["identifier"], APP_IDENTIFIER);
+    }
+
+    #[test]
+    fn message_lines_cannot_forge_entries() {
+        assert_eq!(safe_message("a\nb\r\nc\rd"), "a\n    b\n    c\n    d");
+    }
+
+    #[test]
+    fn truncates_on_a_character_boundary() {
+        let mut text = "aéé".to_string();
+        truncate(&mut text, 2);
+        assert_eq!(text, "a…");
+    }
+}

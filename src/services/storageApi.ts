@@ -823,4 +823,10 @@ export const storageApi = {
     }
     await invoke('history_clear');
   },
+
+  /** Shows the directory of the log files in the file manager. */
+  async openLogsDir(): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('open_logs_dir');
+  },
 };

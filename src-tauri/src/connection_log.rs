@@ -10,6 +10,7 @@ use chrono::Utc;
 use serde::Serialize;
 
 use crate::error::{AppError, ErrorParams};
+use crate::redact;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -123,7 +124,29 @@ impl LogLine {
     }
 }
 
-/// Untranslated rendering, for stderr: `[time] [role] code {k=v, …}` or the error text.
+impl LogLine {
+    /// Rendering for the log files: the values that identify a server or a user are left out.
+    pub fn log_text(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(role) = self.role {
+            parts.push(format!("[{role}]"));
+        }
+        if let Some(code) = self.code {
+            parts.push(format!("code={code}"));
+        }
+        if let Some(err) = &self.error {
+            parts.push(redact::error_text(err));
+        }
+        for (key, value) in &self.params {
+            if redact::is_safe_param(key) {
+                parts.push(format!("{key}={value}"));
+            }
+        }
+        parts.join(" ")
+    }
+}
+
+/// Untranslated rendering: `[time] [role] code {k=v, …}` or the error text.
 impl fmt::Display for LogLine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "[{}]", self.time)?;
@@ -209,5 +232,14 @@ mod tests {
         let mut line = LogLine::error(&AppError::Io("boom".into()));
         line.time = "12:00:00.000".into();
         assert_eq!(line.to_string(), "[12:00:00.000] I/O error: boom");
+    }
+
+    #[test]
+    fn log_text_leaves_identifying_values_out() {
+        let line = LogLine::info("sftp.ssh_user")
+            .role(Role::Bastion)
+            .with("user", "bob")
+            .with("count", 2);
+        assert_eq!(line.log_text(), "[bastion] code=sftp.ssh_user count=2");
     }
 }

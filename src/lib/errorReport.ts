@@ -17,6 +17,12 @@ const MAX_MESSAGE_LENGTH = 2000;
 
 const recentErrors: RecordedError[] = [];
 let appVersion = 'unknown';
+let onRecorded: ((source: string, value: unknown) => void) | undefined;
+
+/** Also hands every recorded error to `listener`, e.g. to write it to the log file. */
+export function setErrorListener(listener: typeof onRecorded): void {
+  onRecorded = listener;
+}
 
 export function setReportVersion(version: string): void {
   appVersion = version;
@@ -45,6 +51,7 @@ export function describeThrown(value: unknown): string {
 export function recordError(source: string, value: unknown, now: Date = new Date()): void {
   recentErrors.push({ time: now.toISOString(), source, message: truncate(describeThrown(value)) });
   if (recentErrors.length > MAX_RECENT_ERRORS) recentErrors.shift();
+  onRecorded?.(source, value);
 }
 
 export function getRecentErrors(): readonly RecordedError[] {

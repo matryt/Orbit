@@ -180,8 +180,12 @@ impl ConfigService {
     /// Local profiles, shared profiles (with local overrides applied) and orphan overrides.
     pub fn load_profiles(app: &AppHandle) -> Result<Vec<ConnectionProfile>, AppError> {
         let (outcome, _) = Self::merged(app)?;
+        outcome
+            .profiles
+            .iter()
+            .for_each(crate::redact::remember_profile);
         for w in &outcome.warnings {
-            eprintln!("[orbit] config partagée: {w}");
+            log::warn!("Shared configuration: {w}");
         }
         Ok(outcome.profiles)
     }
@@ -241,6 +245,7 @@ impl ConfigService {
     // ---- Mutations --------------------------------------------------------------------------
 
     pub fn save_profile(app: &AppHandle, profile: ConnectionProfile) -> Result<(), AppError> {
+        crate::redact::remember_profile(&profile);
         let _guard = CONFIG_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -334,6 +339,7 @@ impl ConfigService {
         let mut profiles = Self::load_local_profiles(app)?;
         let count = new_profiles.len();
         for p in new_profiles {
+            crate::redact::remember_profile(&p);
             if let Some(pos) = profiles.iter().position(|existing| existing.id == p.id) {
                 profiles[pos] = p;
             } else {

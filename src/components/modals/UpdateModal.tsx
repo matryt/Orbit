@@ -22,6 +22,7 @@ import {
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { type as getOsType } from '@tauri-apps/plugin-os';
 import { errorMessage } from '../../i18n/errors';
+import { logger } from '../../lib/logger';
 
 const SNOOZE_DURATIONS: SnoozeDuration[] = ['1h', '24h', '7d', 'version'];
 
@@ -143,7 +144,7 @@ export const UpdateModal: React.FC = () => {
       }
       setPhase({ kind: 'ready', version: normalizeVersion(installedVersion) });
     } catch (err: unknown) {
-      console.warn('In-app update failed:', err);
+      logger.warn('In-app update failed:', err);
       const message = errorMessage(err);
       setPhase({ kind: 'error', message: message || t('errors.installFailed') });
     }
@@ -154,7 +155,7 @@ export const UpdateModal: React.FC = () => {
       const { relaunch } = await import('@tauri-apps/plugin-process');
       await relaunch();
     } catch (err: unknown) {
-      console.warn('Relaunch failed:', err);
+      logger.warn('Relaunch failed:', err);
       setPhase({ kind: 'error', message: t('errors.relaunchFailed') });
     }
   };

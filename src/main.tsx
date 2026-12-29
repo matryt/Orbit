@@ -3,7 +3,8 @@ import ReactDOM from "react-dom/client";
 import "./index.css";
 import { RootCrashScreen } from "./components/errors/CrashScreens";
 import { ErrorBoundary } from "./components/errors/ErrorBoundary";
-import { installGlobalErrorHandlers, setReportVersion } from "./lib/errorReport";
+import { installGlobalErrorHandlers, setErrorListener, setReportVersion } from "./lib/errorReport";
+import { writeLog } from "./lib/logger";
 import {
   applyThemeToDocument,
   getSystemPrefersDark,
@@ -12,6 +13,7 @@ import {
 } from "./lib/theme";
 import { APP_VERSION } from "./version";
 
+setErrorListener((source, value) => writeLog("error", `Unhandled error (${source}):`, value));
 installGlobalErrorHandlers();
 setReportVersion(APP_VERSION);
 

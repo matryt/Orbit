@@ -314,6 +314,11 @@ pub struct K8sProvider {
     namespace: Option<String>,
 }
 
+/// A standard stream of `kubectl`, always present since it is spawned with pipes.
+fn piped<T>(stream: Option<T>) -> Result<T, AppError> {
+    stream.ok_or_else(|| AppError::Kubernetes("kubectl was started without pipes".into()))
+}
+
 impl K8sProvider {
     pub fn new(config: &K8sConnectConfig) -> Result<Self, AppError> {
         let namespace = config
@@ -529,7 +534,7 @@ impl K8sProvider {
                     .await?;
                 Ok(parse_containers(&object, path))
             }
-            Location::File { .. } => unreachable!("not a virtual level"),
+            Location::File { .. } => Err(AppError::Kubernetes("Not a virtual folder".into())),
         }
     }
 
@@ -564,8 +569,8 @@ impl K8sProvider {
         ));
         cmd.stdin(Stdio::piped()).stdout(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| self.kubectl.spawn_error(e))?;
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        let mut stderr = child.stderr.take().expect("piped stderr");
+        let mut stdin = piped(child.stdin.take())?;
+        let mut stderr = piped(child.stderr.take())?;
         let stderr_task = tokio::spawn(async move {
             let mut buf = String::new();
             let _ = stderr.read_to_string(&mut buf).await;
@@ -639,8 +644,8 @@ impl K8sProvider {
             ))
             .spawn()
             .map_err(|e| self.kubectl.spawn_error(e))?;
-        let mut stdout = child.stdout.take().expect("piped stdout");
-        let mut stderr = child.stderr.take().expect("piped stderr");
+        let mut stdout = piped(child.stdout.take())?;
+        let mut stderr = piped(child.stderr.take())?;
         let stderr_task = tokio::spawn(async move {
             let mut buf = String::new();
             let _ = stderr.read_to_string(&mut buf).await;

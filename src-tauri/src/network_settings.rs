@@ -297,6 +297,7 @@ pub async fn proxy_for(app: &AppHandle, usage: ProxyUsage, host: &str) -> Option
         return None;
     }
     let mut proxy = settings.proxy;
+    crate::redact::remember([proxy.host.as_deref(), proxy.username.as_deref()]);
     if proxy.username.is_some() {
         proxy.password = stored_password().await;
     }

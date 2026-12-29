@@ -34,6 +34,11 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
   - Les détails techniques peuvent être relus puis copiés pour signaler le problème ; rien n'est envoyé automatiquement.
   - Si la demande de vérification d'une clé de serveur SSH ne peut pas s'afficher, les connexions en attente sont refusées.
 
+* **Journaux sur disque** :
+  - Les erreurs de l'application et de l'interface sont enregistrées dans le dossier de journaux standard du système (`orbit.log`, 5 fichiers de 2 Mo au plus). Un plantage du backend laisse une trace dans `crash.log`, dans le même dossier.
+  - Bouton « Ouvrir le dossier des journaux » dans Réglages > Général.
+  - Les secrets, URL, chemins, serveurs, utilisateurs et buckets sont masqués avant l'écriture ; rien n'est envoyé automatiquement.
+
 ## [0.7.0] - 2026-12-12
 
 ### 🚀 Nouveautés majeures

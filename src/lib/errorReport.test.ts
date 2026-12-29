@@ -8,6 +8,7 @@ import {
   getRecentErrors,
   installGlobalErrorHandlers,
   recordError,
+  setErrorListener,
   setReportVersion,
 } from './errorReport.ts';
 
@@ -84,5 +85,19 @@ describe('installGlobalErrorHandlers', () => {
       getRecentErrors().map((e) => [e.source, e.message]),
       [['window', 'thrown'], ['promise', 'rejected']]
     );
+  });
+});
+
+describe('setErrorListener', () => {
+  it('receives every recorded error', () => {
+    const received: unknown[] = [];
+    setErrorListener((source, value) => received.push([source, value]));
+    try {
+      recordError('promise', 'boom');
+    } finally {
+      setErrorListener(undefined);
+    }
+    recordError('promise', 'ignored');
+    assert.deepEqual(received, [['promise', 'boom']]);
   });
 });

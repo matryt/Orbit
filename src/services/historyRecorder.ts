@@ -6,6 +6,7 @@
 import type { HistoryEntry, TransferGroup, TransferItem } from '../types';
 import { HistoryTracker, OperationParams, operationEntry } from '../lib/history';
 import { storageApi } from './storageApi';
+import { logger } from '../lib/logger';
 
 let recording = false;
 let onRecorded: (() => void) | null = null;
@@ -28,7 +29,7 @@ function send(entry: HistoryEntry): void {
   queue = queue
     .then(() => storageApi.historyRecord(entry))
     .then(() => onRecorded?.())
-    .catch((err) => console.warn('[Orbit] Failed to record history entry:', err));
+    .catch((err) => logger.warn('Failed to record history entry:', err));
 }
 
 /** Records the transfers whose state changed since the previous call. */

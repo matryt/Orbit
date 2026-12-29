@@ -16,6 +16,7 @@ import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import type { ConnectionProfile } from '../../types';
 import { parseAndValidateProfilesJson, type ImportMessage } from '../../lib/profileImport';
 import { errorMessage } from '../../i18n/errors';
+import { logger } from '../../lib/logger';
 
 type ImportTab = 'ssh' | 'json';
 
@@ -115,7 +116,7 @@ export const ImportProfilesModal: React.FC = () => {
         loadSshConfig(selected);
       }
     } catch (err) {
-      console.error('SSH config file selection failed:', err);
+      logger.error('SSH config file selection failed:', err);
     }
   };
 
@@ -143,7 +144,7 @@ export const ImportProfilesModal: React.FC = () => {
         }
       }
     } catch (err) {
-      console.error('JSON file selection failed:', err);
+      logger.error('JSON file selection failed:', err);
     }
   };
 

@@ -6,6 +6,7 @@ import { storageApi, isTauri } from '../../services/storageApi';
 import { ShieldCheck, ShieldAlert, Copy, Check, X, AlertTriangle, KeyRound, AlertCircle } from 'lucide-react';
 import { errorMessage } from '../../i18n/errors';
 import { answerPrompt, queuePrompts, removePrompt } from '../../lib/hostKeyPrompts';
+import { logger } from '../../lib/logger';
 
 export const HostKeyVerificationModal: React.FC = () => {
   const { t } = useTranslation('connection');
@@ -53,7 +54,7 @@ export const HostKeyVerificationModal: React.FC = () => {
           setPrompts((prev) => queuePrompts(prev, pending));
         }
       } catch (err) {
-        console.error('Failed to setup host key prompt listeners:', err);
+        logger.error('Failed to setup host key prompt listeners:', err);
       }
     };
 
@@ -92,7 +93,7 @@ export const HostKeyVerificationModal: React.FC = () => {
       );
       setCopied(false);
     } catch (err: any) {
-      console.error('Failed to respond to host key prompt:', err);
+      logger.error('Failed to respond to host key prompt:', err);
       setSubmitError(errorMessage(err, t('hostKey.submitFailed')));
     } finally {
       setIsSubmitting(false);

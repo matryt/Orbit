@@ -1703,27 +1703,26 @@ impl StorageProvider for S3Provider {
             let multipart = match resumed_upload_id {
                 Some(id) => Ok(id),
                 None => transfer
-                .guard(async {
-                    loc.client
-                        .create_multipart_upload()
-                        .bucket(&loc.bucket)
-                        .key(&key)
-                        .send()
-                        .await
-                        .map_err(|e| {
-                            eprintln!(
-                                "[Orbit S3] ❌ multipart init failed for key='{}' in bucket='{}': {}",
-                                key, loc.bucket, e
-                            );
-                            AppError::S3(format!("Erreur d'initialisation multipart S3 : {}", e).into())
-                        })
-                })
-                .await
-                .and_then(|multipart| {
-                    multipart.upload_id().map(String::from).ok_or_else(|| {
-                        AppError::S3("UploadId manquant dans la réponse multipart".into())
+                    .guard(async {
+                        loc.client
+                            .create_multipart_upload()
+                            .bucket(&loc.bucket)
+                            .key(&key)
+                            .send()
+                            .await
+                            .map_err(|e| {
+                                log::error!("S3 multipart init failed: {}", sdk_error_text(&e));
+                                AppError::S3(
+                                    format!("Erreur d'initialisation multipart S3 : {}", e).into(),
+                                )
+                            })
                     })
-                }),
+                    .await
+                    .and_then(|multipart| {
+                        multipart.upload_id().map(String::from).ok_or_else(|| {
+                            AppError::S3("UploadId manquant dans la réponse multipart".into())
+                        })
+                    }),
             };
             let upload_id_owned = multipart?;
             let upload_id = upload_id_owned.as_str();
@@ -1790,9 +1789,9 @@ impl StorageProvider for S3Provider {
                                 .send()
                                 .await
                                 .map_err(|e| {
-                                    eprintln!(
-                                        "[Orbit S3] ❌ upload_part {} failed for key='{}': {}",
-                                        part_number, key, e
+                                    log::error!(
+                                        "S3 upload of part {part_number} failed: {}",
+                                        sdk_error_text(&e)
                                     );
                                     AppError::S3(
                                         format!(
@@ -1849,9 +1848,9 @@ impl StorageProvider for S3Provider {
                                 Ok(())
                             }
                             Err(e) => {
-                                eprintln!(
-                                    "[Orbit S3] ❌ complete_multipart failed for key='{}': {}",
-                                    key, e
+                                log::error!(
+                                    "S3 multipart completion failed: {}",
+                                    sdk_error_text(&e)
                                 );
                                 Err(AppError::S3(
                                     format!(
@@ -1915,10 +1914,7 @@ impl StorageProvider for S3Provider {
                         .send()
                         .await
                         .map_err(|e| {
-                            eprintln!(
-                                "[Orbit S3] ❌ put_object failed for key='{}' in bucket='{}': {}",
-                                key, loc.bucket, e
-                            );
+                            log::error!("S3 put_object failed: {}", sdk_error_text(&e));
                             AppError::S3(format!("Erreur d'envoi vers S3 : {}", e).into())
                         })
                 })

@@ -37,6 +37,11 @@ fastrand = "2"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 tauri-plugin-process = "2"
 notify = "9"
+# Unused directly: makes the AWS SDK, which uses tracing, write to the log files.
+tracing = { version = "0.1", default-features = false, features = ["std", "log"] }
+tauri-plugin-log = "2"
+log = "0.4"
+regex = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -1,8 +1,11 @@
 #![allow(clippy::collapsible_if)]
+// Use the `log` macros: stderr is lost in an installed app.
+#![warn(clippy::print_stderr, clippy::print_stdout)]
 
 pub mod commands;
 pub mod config_service;
 pub mod connection_log;
+pub mod crash_log;
 pub mod editor_settings;
 pub mod error;
 pub mod history;
@@ -10,9 +13,11 @@ pub mod k8s;
 pub mod keyring_service;
 pub mod local_edit;
 pub mod local_fs;
+pub mod logging;
 pub mod models;
 pub mod network_settings;
 pub mod provider;
+pub mod redact;
 pub mod s3;
 pub mod session;
 pub mod sftp;
@@ -32,6 +37,8 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First: a panic during the startup must leave a trace too.
+    crash_log::install();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
@@ -43,6 +50,7 @@ pub fn run() {
         .manage(history::HistoryManager::new())
         .manage(Arc::new(HostKeyPromptManager::new()))
         .setup(|_app| {
+            logging::init(_app.handle());
             // Sessions do not survive a restart: drop copies left by a crash or forced quit.
             local_edit::purge_root(_app.handle());
             // Actions still running when the previous run stopped never finished.
@@ -50,7 +58,7 @@ pub fn run() {
                 .state::<history::HistoryManager>()
                 .mark_interrupted(_app.handle())
             {
-                eprintln!("[Orbit] Cannot update the action history: {err}");
+                log::error!("Cannot update the action history: {err}");
             }
 
             #[cfg(desktop)]
@@ -58,9 +66,7 @@ pub fn run() {
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
 
             #[cfg(any(target_os = "macos", target_os = "windows"))]
-            {
-                let window = _app.get_webview_window("main").unwrap();
-
+            if let Some(window) = _app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 {
                     use window_vibrancy::{NSVisualEffectMaterial, apply_vibrancy};
@@ -148,6 +154,7 @@ pub fn run() {
             commands::history_record,
             commands::history_list,
             commands::history_clear,
+            commands::open_logs_dir,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

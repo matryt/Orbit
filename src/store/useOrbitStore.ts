@@ -71,6 +71,7 @@ import {
 import { errorMessage } from '../i18n/errors';
 import { toStoredError } from '../lib/history';
 import { recordOperation, setHistoryRecordedListener, setHistoryRecording, trackTransfers } from '../services/historyRecorder';
+import { logger } from '../lib/logger';
 
 export interface ActiveDragState {
   source: 'local' | 'remote';
@@ -540,7 +541,7 @@ async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
     if (isCancelledError(err) || pendingCancels.has(tx.id)) {
       updateTransfer(set, tx.id, { status: 'cancelled', speedBps: 0, reconnecting: false });
     } else {
-      console.error(`[Orbit] ${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
+      logger.error(`${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
       const errorMsg = errorMessage(err, 'Erreur lors du transfert');
       updateTransfer(set, tx.id, {
         status: 'failed',
@@ -575,7 +576,7 @@ async function refreshListingFor(
     if (target === 'remote') await state.refreshRemote();
     else if (target === 'local') await state.refreshLocal();
   } catch (err) {
-    console.error('[Orbit] Failed to refresh after transfer:', err);
+    logger.error('Failed to refresh after transfer:', err);
   }
 }
 
@@ -669,7 +670,7 @@ function syncNativeWindowTheme(theme: ThemePreference): void {
   if (!isTauri()) return;
   getCurrentWindow()
     .setTheme(theme === 'system' ? null : theme)
-    .catch((err) => console.warn('Failed to update native window theme:', err));
+    .catch((err) => logger.warn('Failed to update native window theme:', err));
 }
 
 export const useOrbitStore = create<OrbitState>((set, get) => ({
@@ -734,7 +735,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         set({ profiles: [], activeProfileId: '', remoteFiles: [] });
       }
     } catch (err) {
-      console.warn('Failed to load persisted profiles:', err);
+      logger.warn('Failed to load persisted profiles:', err);
     }
   },
 
@@ -788,7 +789,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await storageApi.saveProfile(profile);
     } catch (err) {
       await Promise.allSettled(writtenSecretIds.map((id) => storageApi.deleteSecret(id)));
-      console.error('Failed to persist profile or secrets:', err);
+      logger.error('Failed to persist profile or secrets:', err);
       throw err;
     }
 
@@ -813,7 +814,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.importProfiles(newProfiles);
     } catch (err) {
-      console.error('Failed to persist imported profiles to connections.json:', err);
+      logger.error('Failed to persist imported profiles to connections.json:', err);
       throw err;
     }
     set((state) => {
@@ -844,7 +845,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.saveProfile(profile);
     } catch (err) {
-      console.error('Failed to update profile in connections.json:', err);
+      logger.error('Failed to update profile in connections.json:', err);
       throw err;
     }
 
@@ -932,7 +933,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.disconnect(id);
     } catch (err) {
-      console.error('Failed to disconnect session:', err);
+      logger.error('Failed to disconnect session:', err);
     }
 
     // A runtime sudo elevation ends with its session: the next connection must use the saved
@@ -960,7 +961,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await storageApi.deleteProfile(id);
       elevatedProfileIds.delete(id);
     } catch (err) {
-      console.error('Failed to delete profile from storage:', err);
+      logger.error('Failed to delete profile from storage:', err);
       throw err;
     }
 
@@ -1136,7 +1137,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     } catch (err: any) {
       if (remoteNavGen !== reqGen) return;
-      console.error('Error listing dir:', err);
+      logger.error('Error listing dir:', err);
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
         ? i18n.t('navigation.permissionDenied', { ns: 'explorer', path })
@@ -1175,7 +1176,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     } catch (err: any) {
       if (get().activeProfileId !== initiatingProfileId) return;
       const errMsg = errorMessage(err);
-      console.error('Failed to open external terminal:', errMsg);
+      logger.error('Failed to open external terminal:', err);
       set({ connectionError: `Erreur terminal : ${errMsg}` });
     }
   },
@@ -1190,7 +1191,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     } catch (err: unknown) {
       if (get().activeProfileId !== initiatingProfileId) return;
       const errMsg = errorMessage(err);
-      console.error('Failed to open kubectl terminal:', errMsg);
+      logger.error('Failed to open kubectl terminal:', err);
       set({ connectionError: i18n.t('k8s.terminalFailed', { ns: 'explorer', error: errMsg }) });
     }
   },
@@ -1357,7 +1358,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       });
     } catch (err: any) {
       if (localNavGen !== reqGen) return;
-      console.error('Failed to list local directory:', err);
+      logger.error('Failed to list local directory:', err);
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
         ? i18n.t('navigation.permissionDenied', { ns: 'explorer', path })
@@ -1547,7 +1548,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     if (!tx || tx.status !== 'transferring') return;
     updateTransfer(set, id, { status: 'paused', speedBps: 0 });
     storageApi.pauseTransfer(id).catch((err) => {
-      console.error('[Orbit] Pause failed:', err);
+      logger.error('Pause failed:', err);
       updateTransfer(set, id, { status: 'transferring' }, ['paused']);
       if (tx.groupId) {
         set((state) => ({
@@ -1564,7 +1565,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     if (!tx || tx.status !== 'paused') return;
     updateTransfer(set, id, { status: 'transferring' });
     storageApi.resumeTransfer(id).catch((err) => {
-      console.error('[Orbit] Resume failed:', err);
+      logger.error('Resume failed:', err);
     });
   },
 
@@ -1645,7 +1646,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       if (get().profiles.find((p) => p.id === profileId)?.status !== 'connected') return;
       enqueueTransferBatch(set, get, planned, profileId);
     };
-    batchChain = batchChain.then(run).catch((err) => console.error('[Orbit] Failed to enqueue transfers:', err));
+    batchChain = batchChain.then(run).catch((err) => logger.error('Failed to enqueue transfers:', err));
     return batchChain;
   },
 
@@ -1750,13 +1751,13 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
           await refreshListingFor(get, direction, profileId);
         }
       } catch (err: any) {
-        console.error('[Orbit] Folder transfer failed:', err);
+        logger.error('Folder transfer failed:', err);
         if (!isCancelled()) {
           setPhase('failed', errorMessage(err, 'Erreur lors du transfert du dossier'), toStoredError(err, 'Transfer'));
         }
       }
     };
-    batchChain = batchChain.then(run).catch((err) => console.error('[Orbit] Failed to enqueue folder:', err));
+    batchChain = batchChain.then(run).catch((err) => logger.error('Failed to enqueue folder:', err));
     return batchChain;
   },
 
@@ -1886,7 +1887,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       try {
         await get().refreshProfiles();
       } catch (reloadErr) {
-        console.error('Failed to reload profiles after a failed move:', reloadErr);
+        logger.error('Failed to reload profiles after a failed move:', reloadErr);
       }
       throw err;
     }
@@ -1982,7 +1983,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       set({ localEdits: await storageApi.localEditList() });
     } catch (err) {
-      console.error('Failed to load local edits:', err);
+      logger.error('Failed to load local edits:', err);
     }
   },
 
@@ -2010,7 +2011,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       set({ historySettings: settings });
     } catch (err) {
       // Without settings the consent prompt stays hidden and nothing is recorded.
-      console.warn('[Orbit] Failed to load history settings:', err);
+      logger.warn('Failed to load history settings:', err);
     }
   },
   saveHistorySettings: async (settings, clearExisting = false) => {
@@ -2049,7 +2050,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.localEditClose(id);
     } catch (err) {
-      console.error('Failed to close local edit:', err);
+      logger.error('Failed to close local edit:', err);
     }
     get().applyLocalEditClosed(id);
   },
@@ -2136,7 +2137,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         set({ isUpdateModalOpen: true });
       }
     } catch (err: any) {
-      console.warn('Update check failed:', err);
+      logger.warn('Update check failed:', err);
       const msg = errorMessage(err, i18n.t('errors.checkFailed', { ns: 'updates' }));
       set({ isCheckingUpdate: false, updateCheckError: msg });
       if (notifyIfUpToDate) {
