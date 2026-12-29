@@ -22,14 +22,7 @@ import {
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { type as getOsType } from '@tauri-apps/plugin-os';
 import { errorMessage } from '../../i18n/errors';
-
-type InstallPhase =
-  | { kind: 'idle' }
-  | { kind: 'downloading'; downloaded: number; total: number | null }
-  | { kind: 'installing' }
-  /** `version` is the release actually installed, which a later check may have superseded. */
-  | { kind: 'ready'; version: string }
-  | { kind: 'error'; message: string };
+import { logger } from '../../lib/logger';
 
 const SNOOZE_DURATIONS: SnoozeDuration[] = ['1h', '24h', '7d', 'version'];
 
@@ -63,26 +56,22 @@ export const UpdateModal: React.FC = () => {
     updateSnooze,
     clearUpdateSnooze,
     transfers,
-    setInstallingUpdate,
+    updateInstallPhase: phase,
+    setUpdateInstallPhase: setPhase,
+    isInstallingUpdate: isBusy,
   } = useOrbitStore();
 
-  const [phase, setPhase] = useState<InstallPhase>({ kind: 'idle' });
   const [isSnoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
 
-  const isBusy = phase.kind === 'downloading' || phase.kind === 'installing';
-
-  // Suspend background checks while installing so they cannot replace the progress view.
+  // Reset transient UI when the prompt closes. A cleanup, so that mounting again after a crash
+  // keeps the progress or the result of an install started before it.
   useEffect(() => {
-    setInstallingUpdate(isBusy);
-  }, [isBusy, setInstallingUpdate]);
-
-  // Reset transient UI each time the prompt reopens, unless an install already finished.
-  useEffect(() => {
-    if (!isUpdateModalOpen) {
+    if (!isUpdateModalOpen) return;
+    return () => {
       setSnoozeMenuOpen(false);
-      setPhase((p) => (p.kind === 'ready' ? p : { kind: 'idle' }));
-    }
-  }, [isUpdateModalOpen]);
+      if (useOrbitStore.getState().updateInstallPhase.kind === 'error') setPhase({ kind: 'idle' });
+    };
+  }, [isUpdateModalOpen, setPhase]);
 
   if (!isUpdateModalOpen) return null;
 
@@ -155,7 +144,7 @@ export const UpdateModal: React.FC = () => {
       }
       setPhase({ kind: 'ready', version: normalizeVersion(installedVersion) });
     } catch (err: unknown) {
-      console.warn('In-app update failed:', err);
+      logger.warn('In-app update failed:', err);
       const message = errorMessage(err);
       setPhase({ kind: 'error', message: message || t('errors.installFailed') });
     }
@@ -166,7 +155,7 @@ export const UpdateModal: React.FC = () => {
       const { relaunch } = await import('@tauri-apps/plugin-process');
       await relaunch();
     } catch (err: unknown) {
-      console.warn('Relaunch failed:', err);
+      logger.warn('Relaunch failed:', err);
       setPhase({ kind: 'error', message: t('errors.relaunchFailed') });
     }
   };

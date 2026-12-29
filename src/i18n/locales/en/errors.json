@@ -198,6 +198,9 @@
     "untrusted_link": "GitHub response rejected: unexpected release link ({{url}}).",
     "install_failed": "The update could not be installed: {{detail}}"
   },
+  "logs": {
+    "open_failed": "Cannot open the log folder: {{detail}}"
+  },
   "network": {
     "proxy_type_invalid": "Unsupported proxy type: use “http” or “socks5”.",
     "proxy_host_missing": "The proxy host is required.",

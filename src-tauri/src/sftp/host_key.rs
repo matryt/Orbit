@@ -458,7 +458,7 @@ impl HostKeyPromptHandler for TauriHostKeyPromptHandler {
 
         if is_new_prompt {
             if let Err(e) = self.app_handle.emit("ssh:host-key-prompt", &req) {
-                eprintln!("Failed to emit ssh:host-key-prompt: {e}");
+                log::error!("Failed to emit ssh:host-key-prompt: {e}");
                 guard.resolved = true;
                 self.manager.cancel_prompt(&request_id).await;
                 return HostKeyDecision::Reject;

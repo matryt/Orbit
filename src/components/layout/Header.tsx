@@ -23,6 +23,7 @@ import { isTauri } from '../../services/storageApi';
 import { LocalEditsIndicator } from '../localEdit/LocalEditsIndicator';
 import { useTranslation } from 'react-i18next';
 import { MOD_KEY } from '../../lib/platform';
+import { logger } from '../../lib/logger';
 
 export const Header: React.FC = () => {
   const { t } = useTranslation();
@@ -129,7 +130,7 @@ export const Header: React.FC = () => {
         }
       }
     } catch (err) {
-      console.error('Failed to open file dialog for upload:', err);
+      logger.error('Failed to open file dialog for upload:', err);
     }
   };
 

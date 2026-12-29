@@ -6,6 +6,7 @@ import { useOrbitStore } from '../../store/useOrbitStore';
 import { storageApi } from '../../services/storageApi';
 import type { SharedSourcesStatus } from '../../types';
 import { errorMessage } from '../../i18n/errors';
+import { logger } from '../../lib/logger';
 
 /**
  * Configures the shared profile files (e.g. `orbit-servers.json` in a git repository the user
@@ -95,7 +96,7 @@ export const SharedSourcesModal: React.FC = () => {
       });
       if (selected && typeof selected === 'string') addPath(selected);
     } catch (err) {
-      console.warn('Dialog not available in browser mode:', err);
+      logger.warn('Dialog not available in browser mode:', err);
     }
   };
 

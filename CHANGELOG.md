@@ -33,6 +33,16 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
   - La vérification des mises à jour et le téléchargement des mises à jour intégrées passent par ce proxy (le téléchargement est désormais piloté par le backend).
   - Option pour y faire passer aussi les connexions SFTP et S3 qui n'ont pas leur propre proxy, avec une liste d'hôtes joints directement (`localhost`, `.intranet.fr`, `*.lan`...). Un proxy défini dans une connexion reste prioritaire ; S3 n'accepte qu'un proxy HTTP.
 
+* **Erreurs d'interface contenues** :
+  - Une erreur d'affichage ne vide plus la fenêtre : seule la partie touchée (barre latérale, en-tête, explorateur, transferts ou modale) est remplacée par un message, avec un bouton pour réessayer ou fermer. Si toute l'interface est touchée, un écran de secours propose de réessayer, de recharger ou de fermer Orbit.
+  - Les détails techniques peuvent être relus puis copiés pour signaler le problème ; rien n'est envoyé automatiquement.
+  - Si la demande de vérification d'une clé de serveur SSH ne peut pas s'afficher, les connexions en attente sont refusées.
+
+* **Journaux sur disque** :
+  - Les erreurs de l'application et de l'interface sont enregistrées dans le dossier de journaux standard du système (`orbit.log`, 5 fichiers de 2 Mo au plus). Un plantage du backend laisse une trace dans `crash.log`, dans le même dossier.
+  - Bouton « Ouvrir le dossier des journaux » dans Réglages > Général, avec un avertissement si d'autres comptes de l'ordinateur peuvent lire ce dossier.
+  - Les secrets, URL, chemins, serveurs, utilisateurs et buckets sont masqués avant l'écriture ; rien n'est envoyé automatiquement.
+
 ## [0.7.0] - 2026-12-12
 
 ### 🚀 Nouveautés majeures

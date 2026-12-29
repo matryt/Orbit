@@ -271,7 +271,6 @@
     "descriptionNew": "This server is not yet registered in your known_hosts file. Check the fingerprint before sending your credentials.",
     "descriptionChanged": "The key presented by the server differs from the one stored on line {{line}} of ~/.ssh/known_hosts. Someone may be trying to intercept your connection, or the machine was reinstalled.",
     "unknownLine": "unknown",
-    "submitExpired": "The request expired or could not be delivered. Please try again.",
     "submitFailed": "Failed to send the decision. The window stays open so you can try again.",
     "remoteServer": "Remote server",
     "keyAlgorithm": "Key algorithm",

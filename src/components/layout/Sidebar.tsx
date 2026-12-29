@@ -47,6 +47,7 @@ import {
 } from '../../lib/profileFolders';
 import { errorMessage } from '../../i18n/errors';
 import { IS_MAC, MOD_KEY } from '../../lib/platform';
+import { logger } from '../../lib/logger';
 
 /** Folder name prompt: create a folder for some profiles, or rename an existing one. */
 type FolderDialog =
@@ -125,7 +126,7 @@ export const Sidebar: React.FC = () => {
       if (target && collapsedFolders.has(folderKey(target))) toggleFolder(target);
     } catch (err) {
       // The store already reflects what was stored: retrying moves only what is left.
-      console.error('Failed to move profiles:', err);
+      logger.error('Failed to move profiles:', err);
       useOrbitStore.setState({
         connectionError: t('profiles.moveFailed', { error: errorMessage(err) }),
       });
@@ -478,7 +479,7 @@ export const Sidebar: React.FC = () => {
                   try {
                     await resetProfileOverride(profile.id);
                   } catch (err) {
-                    console.error('Failed to reset profile override:', err);
+                    logger.error('Failed to reset profile override:', err);
                   }
                 }}
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"

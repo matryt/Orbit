@@ -37,6 +37,7 @@ import {
 import { errorMessage } from '../../i18n/errors';
 import { formatLogLine } from '../../i18n/connectionLog';
 import { ConnectionLogLine, LogLevel, localLogLine } from '../../lib/connectionLog';
+import { logger } from '../../lib/logger';
 
 /** Valid Kubernetes namespace name (DNS-1123 label, as checked by the backend). */
 const K8S_NAME = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
@@ -396,7 +397,7 @@ export const NewConnectionModal: React.FC = () => {
         invalidateTest();
       }
     } catch (err) {
-      console.warn('Dialog not available in browser mode:', err);
+      logger.warn('Dialog not available in browser mode:', err);
     }
   };
 
@@ -412,7 +413,7 @@ export const NewConnectionModal: React.FC = () => {
         invalidateTest();
       }
     } catch (err) {
-      console.warn('Dialog not available in browser mode:', err);
+      logger.warn('Dialog not available in browser mode:', err);
     }
   };
 
@@ -428,7 +429,7 @@ export const NewConnectionModal: React.FC = () => {
         invalidateTest();
       }
     } catch (err) {
-      console.warn('Dialog not available in browser mode:', err);
+      logger.warn('Dialog not available in browser mode:', err);
     }
   };
 
@@ -449,7 +450,7 @@ export const NewConnectionModal: React.FC = () => {
         invalidateTest();
       }
     } catch (err) {
-      console.warn('Dialog not available in browser mode:', err);
+      logger.warn('Dialog not available in browser mode:', err);
     }
   };
 

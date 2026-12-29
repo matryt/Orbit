@@ -479,11 +479,18 @@ impl SftpProvider {
     ) -> Result<Self, AppError> {
         let (provider, logs) = Self::connect_with_logs_and_prompt(config, prompt_handler)
             .await
-            .map_err(|(e, _)| e)?;
-        for line in &logs {
-            eprintln!("{line}");
-        }
+            .map_err(|(e, logs)| {
+                Self::write_logs(&logs);
+                e
+            })?;
+        Self::write_logs(&logs);
         Ok(provider)
+    }
+
+    fn write_logs(logs: &Logs) {
+        for line in logs {
+            log::info!("{}", line.log_text());
+        }
     }
 
     async fn probe_sudo_capability(handle: &Handle<SshHandler>) -> SudoCapability {
@@ -2687,8 +2694,8 @@ impl StorageProvider for SftpProvider {
                         return Ok(());
                     }
                     Err(rename_err) => {
-                        eprintln!(
-                            "[Orbit SFTP] ⚠️ Server refused rename ({rename_err}). Falling back to direct upload."
+                        log::warn!(
+                            "SFTP server refused the rename, falling back to a direct upload: {rename_err}"
                         );
                         let _ = self.session.remove_file(&tmp_path).await;
                         if let Err(seek_err) = local_file.rewind().await {
@@ -2709,8 +2716,8 @@ impl StorageProvider for SftpProvider {
                 }
             }
             Err(create_err) => {
-                eprintln!(
-                    "[Orbit SFTP] ⚠️ Could not create temp file {tmp_path} ({create_err}). Falling back to direct upload."
+                log::warn!(
+                    "Cannot create the SFTP temporary file, falling back to a direct upload: {create_err}"
                 );
             }
         }
@@ -2728,9 +2735,7 @@ impl StorageProvider for SftpProvider {
 
         if let Err(err) = copy_result {
             if let Err(rm_err) = self.session.remove_file(&remote_path).await {
-                eprintln!(
-                    "[Orbit SFTP] ⚠️ Could not remove partial remote file {remote_path}: {rm_err}"
-                );
+                log::warn!("Cannot remove the partial SFTP file: {rm_err}");
             }
             return Err(err);
         }

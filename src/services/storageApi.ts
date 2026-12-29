@@ -829,4 +829,16 @@ export const storageApi = {
     }
     await invoke('history_clear');
   },
+
+  /** Shows the directory of the log files in the file manager. */
+  async openLogsDir(): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('open_logs_dir');
+  },
+
+  /** False when other accounts of the computer may read the log files. */
+  async logsDirIsPrivate(): Promise<boolean> {
+    if (!isTauri()) return true;
+    return await invoke<boolean>('logs_dir_is_private');
+  },
 };

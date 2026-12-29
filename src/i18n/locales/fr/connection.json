@@ -271,7 +271,6 @@
     "descriptionNew": "Ce serveur n'est pas encore enregistré dans votre fichier known_hosts. Vérifiez l'empreinte avant d'envoyer vos identifiants.",
     "descriptionChanged": "La clé présentée par le serveur diffère de celle enregistrée à la ligne {{line}} dans ~/.ssh/known_hosts. Quelqu'un tente peut-être d'intercepter votre connexion ou la machine a été réinstallée.",
     "unknownLine": "inconnue",
-    "submitExpired": "La requête a expiré ou n'a pas pu être délivrée. Veuillez réessayer.",
     "submitFailed": "Échec de l'envoi de la décision. La fenêtre reste ouverte pour vous permettre de réessayer.",
     "remoteServer": "Serveur distant",
     "keyAlgorithm": "Algorithme de clé",

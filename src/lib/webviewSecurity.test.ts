@@ -28,6 +28,13 @@ describe('webview security invariants', () => {
     }
   });
 
+  it('logs errors through the logger, which masks them and keeps them on disk', () => {
+    for (const { path, content } of files) {
+      if (path.endsWith(join('lib', 'logger.ts'))) continue;
+      assert.doesNotMatch(content, /\bconsole\.(error|warn)\(/, path);
+    }
+  });
+
   it('never reads keyring secrets over IPC', () => {
     for (const { path, content } of files) {
       assert.doesNotMatch(content, /invoke[^(]*\(\s*['"]get_secret['"]/, path);

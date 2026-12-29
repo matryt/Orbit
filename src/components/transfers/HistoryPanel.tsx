@@ -27,6 +27,7 @@ import {
 } from '../../lib/history';
 import { APP_VERSION } from '../../version';
 import type { HistoryActionStatus, HistoryEntry } from '../../types';
+import { logger } from '../../lib/logger';
 
 const STATUS_STYLE: Record<HistoryActionStatus, { icon: React.ElementType; className: string }> = {
   running: { icon: Loader2, className: 'text-indigo-500 dark:text-indigo-400' },
@@ -52,7 +53,7 @@ function useCopy(): [string | null, (key: string, text: string) => void] {
     navigator.clipboard
       .writeText(text)
       .then(() => setCopied(key))
-      .catch((err) => console.warn('[Orbit] Clipboard write failed:', err));
+      .catch((err) => logger.warn('Clipboard write failed:', err));
   };
   return [copied, copy];
 }

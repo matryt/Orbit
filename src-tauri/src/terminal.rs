@@ -259,13 +259,10 @@ pub fn build_ssh_args(
 
     // Dans la syntaxe OpenSSH (ssh [options] [user@]hostname [command]),
     // les options (-t) DOIVENT obligatoirement précéder la cible (hostname).
-    let has_remote_cmd = match remote_path {
-        Some(path) if !path.is_empty() => {
-            args.push("-t".to_string());
-            true
-        }
-        _ => false,
-    };
+    let remote_dir = remote_path.filter(|path| !path.is_empty());
+    if remote_dir.is_some() {
+        args.push("-t".to_string());
+    }
 
     let target = match username {
         Some(user) => format!("{user}@{host}"),
@@ -276,8 +273,7 @@ pub fn build_ssh_args(
     args.push(target);
 
     // La commande distante suit le nom d'hôte cible.
-    if has_remote_cmd {
-        let path = remote_path.unwrap();
+    if let Some(path) = remote_dir {
         let escaped_path = escape_single_quotes(path);
         args.push(format!("cd '{}' && exec $SHELL -l", escaped_path));
     }

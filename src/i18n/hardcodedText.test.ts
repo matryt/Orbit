@@ -21,8 +21,11 @@ const ALLOWED = new Set<string>([
   'Local editing requires the desktop app',
 ]);
 
+/** Holds both languages itself: the crash screens must work without i18next. `tsc` checks its keys. */
+const CRASH_TEXTS = join('i18n', 'crashTexts.ts');
+
 const frontendFiles = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter(
-  (file) => /\.tsx?$/.test(file) && !/\.test(-util)?\.ts$|\.d\.ts$/.test(file)
+  (file) => /\.tsx?$/.test(file) && !/\.test(-util)?\.ts$|\.d\.ts$/.test(file) && file !== CRASH_TEXTS
 );
 
 describe('hard-coded text', () => {

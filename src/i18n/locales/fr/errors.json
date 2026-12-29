@@ -198,6 +198,9 @@
     "untrusted_link": "Réponse de GitHub refusée : lien de version inattendu ({{url}}).",
     "install_failed": "L'installation de la mise à jour a échoué : {{detail}}"
   },
+  "logs": {
+    "open_failed": "Impossible d'ouvrir le dossier des journaux : {{detail}}"
+  },
   "network": {
     "proxy_type_invalid": "Type de proxy non pris en charge : utilisez « http » ou « socks5 ».",
     "proxy_host_missing": "L'hôte du proxy est requis.",
