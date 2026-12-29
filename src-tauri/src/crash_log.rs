@@ -78,6 +78,12 @@ fn append(dir: &Path, entry: &str) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // `mode` only applies to a new file. Best effort, as for the directory.
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
     file.write_all(entry.as_bytes())?;
     file.sync_all()
 }
@@ -124,13 +130,16 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let root = temp_dir("mode");
         let dir = root.join("logs");
-        // Also tightens a directory that already exists.
-        fs::create_dir(&dir).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-        append(&dir, "entry").unwrap();
+        let file = dir.join(FILE_NAME);
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&dir), 0o700);
-        assert_eq!(mode(&dir.join(FILE_NAME)), 0o600);
+        append(&dir, "entry").unwrap();
+        assert_eq!((mode(&dir), mode(&file)), (0o700, 0o600));
+
+        // Also tightens what already exists.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        append(&dir, "entry").unwrap();
+        assert_eq!((mode(&dir), mode(&file)), (0o700, 0o600));
         fs::remove_dir_all(&root).unwrap();
     }
 
