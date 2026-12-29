@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ConnectionProfile, FileEntry, HistoryFileFailure, K8sTerminalAction, HistorySettings, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult } from '../types';
+import { ConnectionProfile, FileEntry, HistoryFileFailure, K8sTerminalAction, HistorySettings, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult, UpdateInstallPhase } from '../types';
 import {
   ResolvedTheme,
   ThemePreference,
@@ -329,7 +329,9 @@ interface OrbitState {
   dismissedUpdateVersion: string | null;
   /** True while an in-app update downloads or installs; background checks are suspended. */
   isInstallingUpdate: boolean;
-  setInstallingUpdate: (installing: boolean) => void;
+  /** Kept here, not in the dialog: the install goes on in the backend if the dialog crashes. */
+  updateInstallPhase: UpdateInstallPhase;
+  setUpdateInstallPhase: (phase: UpdateInstallPhase) => void;
   checkForUpdates: (notifyIfUpToDate?: boolean) => Promise<void>;
   setUpdateModalOpen: (open: boolean) => void;
   /** Closes the prompt; automatic checks will not reopen it for this version until restart. */
@@ -1966,7 +1968,12 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   updateSnooze: loadSnooze(),
   dismissedUpdateVersion: null,
   isInstallingUpdate: false,
-  setInstallingUpdate: (installing) => set({ isInstallingUpdate: installing }),
+  updateInstallPhase: { kind: 'idle' },
+  setUpdateInstallPhase: (phase) =>
+    set({
+      updateInstallPhase: phase,
+      isInstallingUpdate: phase.kind === 'downloading' || phase.kind === 'installing',
+    }),
 
   localEdits: [],
   dismissedLocalEditConflicts: [],

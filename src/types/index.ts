@@ -300,6 +300,15 @@ export type UpdateInstallEvent =
   | { event: 'Progress'; data: { chunkLength: number } }
   | { event: 'Finished' };
 
+/** State of the in-app update install, as shown by the update dialog. */
+export type UpdateInstallPhase =
+  | { kind: 'idle' }
+  | { kind: 'downloading'; downloaded: number; total: number | null }
+  | { kind: 'installing' }
+  /** `version` is the release actually installed, which a later check may have superseded. */
+  | { kind: 'ready'; version: string }
+  | { kind: 'error'; message: string };
+
 export interface HistorySettings {
   /** null until the user answers the consent prompt. */
   enabled: boolean | null;

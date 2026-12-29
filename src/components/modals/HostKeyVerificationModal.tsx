@@ -5,6 +5,7 @@ import { HostKeyPromptRequest, HostKeyDecision } from '../../types';
 import { storageApi, isTauri } from '../../services/storageApi';
 import { ShieldCheck, ShieldAlert, Copy, Check, X, AlertTriangle, KeyRound, AlertCircle } from 'lucide-react';
 import { errorMessage } from '../../i18n/errors';
+import { answerPrompt, queuePrompts, removePrompt } from '../../lib/hostKeyPrompts';
 
 export const HostKeyVerificationModal: React.FC = () => {
   const { t } = useTranslation('connection');
@@ -27,18 +28,13 @@ export const HostKeyVerificationModal: React.FC = () => {
         const [cleanupPrompt, cleanupExpired] = await Promise.all([
           listen<HostKeyPromptRequest>('ssh:host-key-prompt', (event) => {
             if (!isMounted) return;
-            setPrompts((prev) => {
-              if (prev.some((p) => p.request_id === event.payload.request_id)) {
-                return prev;
-              }
-              return [...prev, event.payload];
-            });
+            setPrompts((prev) => queuePrompts(prev, [event.payload]));
             setCopied(false);
             setSubmitError(null);
           }),
           listen<{ request_id: string }>('ssh:host-key-expired', (event) => {
             if (!isMounted) return;
-            setPrompts((prev) => prev.filter((p) => p.request_id !== event.payload.request_id));
+            setPrompts((prev) => removePrompt(prev, event.payload.request_id));
           }),
         ]);
 
@@ -54,11 +50,7 @@ export const HostKeyVerificationModal: React.FC = () => {
         // Query pending prompts only after listeners are guaranteed to be registered
         const pending = await storageApi.getPendingHostKeyPrompts();
         if (isMounted && pending && pending.length > 0) {
-          setPrompts((prev) => {
-            const existingIds = new Set(prev.map((p) => p.request_id));
-            const newPrompts = pending.filter((p) => !existingIds.has(p.request_id));
-            return [...prev, ...newPrompts];
-          });
+          setPrompts((prev) => queuePrompts(prev, pending));
         }
       } catch (err) {
         console.error('Failed to setup host key prompt listeners:', err);
@@ -95,14 +87,10 @@ export const HostKeyVerificationModal: React.FC = () => {
     setSubmitError(null);
 
     try {
-      const delivered = await storageApi.respondHostKeyPrompt(currentPrompt.request_id, decision);
-      if (delivered) {
-        // Only remove the request whose decision was delivered
-        setPrompts((prev) => prev.filter((p) => p.request_id !== currentPrompt.request_id));
-        setCopied(false);
-      } else {
-        setSubmitError(t('hostKey.submitExpired'));
-      }
+      await answerPrompt(currentPrompt.request_id, decision, storageApi.respondHostKeyPrompt, (id) =>
+        setPrompts((prev) => removePrompt(prev, id))
+      );
+      setCopied(false);
     } catch (err: any) {
       console.error('Failed to respond to host key prompt:', err);
       setSubmitError(errorMessage(err, t('hostKey.submitFailed')));

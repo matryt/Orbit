@@ -18,9 +18,20 @@ import { UpdateModal } from './components/modals/UpdateModal';
 import { TransferConflictModal } from './components/modals/TransferConflictModal';
 import { LocalEditConflictModal } from './components/modals/LocalEditConflictModal';
 import { HistoryConsentModal } from './components/modals/HistoryConsentModal';
+import { ErrorBoundary } from './components/errors/ErrorBoundary';
+import { AreaCrash, DialogBoundary } from './components/errors/CrashScreens';
+import { HostKeyCrash } from './components/errors/HostKeyCrash';
+import { pendingConflict } from './lib/localEdits';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { LocalEditInfo } from './types';
+
+/** Dismisses the conflict whose dialog crashed; it stays reachable from the local edits menu. */
+function dismissCurrentLocalEditConflict() {
+  const { localEdits, dismissedLocalEditConflicts, dismissLocalEditConflict } = useOrbitStore.getState();
+  const conflict = pendingConflict(localEdits, dismissedLocalEditConflicts);
+  if (conflict) dismissLocalEditConflict(conflict.id);
+}
 
 const UPDATE_RECHECK_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -45,6 +56,16 @@ export function App() {
     syncSystemTheme,
     syncSystemLanguage,
     loadHistorySettings,
+    activeProfileId,
+    currentPath,
+    localPath,
+    setNewConnectionModalOpen,
+    setExportModalOpen,
+    setSharedSourcesModalOpen,
+    closeSettings,
+    setImportModalOpen,
+    setUpdateModalOpen,
+    resolveTransferConflict,
   } = useOrbitStore();
 
   // Keep resolved theme & native window appearance synced with OS preference changes
@@ -258,30 +279,92 @@ export function App() {
       {/* Main app shell */}
       <div className="flex flex-1 h-full overflow-hidden">
         {/* Left Sidebar */}
-        <Sidebar />
+        <ErrorBoundary
+          area="sidebar"
+          fallback={(crash) => (
+            <AreaCrash crash={crash} className="w-60 flex-shrink-0 pt-10 border-r border-border-subtle" />
+          )}
+        >
+          <Sidebar />
+        </ErrorBoundary>
 
         {/* Right Main Panel */}
         <main className="flex-1 flex flex-col h-full overflow-hidden bg-background">
-          <Header />
+          <ErrorBoundary
+            area="header"
+            fallback={(crash) => (
+              <AreaCrash crash={crash} className="max-h-48 flex-shrink-0 border-b border-border-subtle" />
+            )}
+          >
+            <Header />
+          </ErrorBoundary>
           <div className="flex-1 flex overflow-hidden relative">
-            <DualPaneView />
+            <ErrorBoundary
+              area="explorer"
+              // Another folder or connection may well render: do not stay stuck on the error.
+              resetKey={JSON.stringify([activeProfileId, currentPath, localPath])}
+              fallback={(crash) => <AreaCrash crash={crash} className="flex-1" />}
+            >
+              <DualPaneView />
+            </ErrorBoundary>
           </div>
-          <TransferDrawer />
+          <ErrorBoundary
+            area="transfers"
+            fallback={(crash) => (
+              <AreaCrash crash={crash} className="max-h-48 flex-shrink-0 border-t border-border-subtle" />
+            )}
+          >
+            <TransferDrawer />
+          </ErrorBoundary>
         </main>
       </div>
 
-      {/* Overlays & Modals */}
-      <QuickLookModal />
-      {isNewConnectionModalOpen && <NewConnectionModal />}
-      {isExportModalOpen && <ExportProfilesModal />}
-      {isSharedSourcesModalOpen && <SharedSourcesModal />}
-      {settingsSection && <SettingsModal section={settingsSection} />}
-      {isImportModalOpen && <ImportProfilesModal />}
-      <HostKeyVerificationModal />
-      <UpdateModal />
-      <TransferConflictModal />
-      <LocalEditConflictModal />
-      <HistoryConsentModal />
+      {/* Overlays & Modals: one boundary each, so a crash only closes its own dialog */}
+      <DialogBoundary area="quick-look" onClose={() => setQuickLookFile(null)}>
+        <QuickLookModal />
+      </DialogBoundary>
+      {isNewConnectionModalOpen && (
+        <DialogBoundary area="connection-form" onClose={() => setNewConnectionModalOpen(false)}>
+          <NewConnectionModal />
+        </DialogBoundary>
+      )}
+      {isExportModalOpen && (
+        <DialogBoundary area="export" onClose={() => setExportModalOpen(false)}>
+          <ExportProfilesModal />
+        </DialogBoundary>
+      )}
+      {isSharedSourcesModalOpen && (
+        <DialogBoundary area="shared-sources" onClose={() => setSharedSourcesModalOpen(false)}>
+          <SharedSourcesModal />
+        </DialogBoundary>
+      )}
+      {settingsSection && (
+        <DialogBoundary area="settings" onClose={closeSettings}>
+          <SettingsModal section={settingsSection} />
+        </DialogBoundary>
+      )}
+      {isImportModalOpen && (
+        <DialogBoundary area="import" onClose={() => setImportModalOpen(false)}>
+          <ImportProfilesModal />
+        </DialogBoundary>
+      )}
+      <ErrorBoundary area="host-key" fallback={(crash) => <HostKeyCrash crash={crash} />}>
+        <HostKeyVerificationModal />
+      </ErrorBoundary>
+      <DialogBoundary area="update" onClose={() => setUpdateModalOpen(false)}>
+        <UpdateModal />
+      </DialogBoundary>
+      {/* Closing answers "cancel": the transfers waiting for a decision must not stay blocked. */}
+      <DialogBoundary area="transfer-conflict" onClose={() => resolveTransferConflict(null)}>
+        <TransferConflictModal />
+      </DialogBoundary>
+      <DialogBoundary area="local-edit-conflict" onClose={dismissCurrentLocalEditConflict}>
+        <LocalEditConflictModal />
+      </DialogBoundary>
+      {/* Unanswered consent: nothing is recorded, and the question comes back at the next start. */}
+      <DialogBoundary area="history-consent" onClose={() => useOrbitStore.setState({ historySettings: null })}>
+        <HistoryConsentModal />
+      </DialogBoundary>
     </div>
   );
 }
