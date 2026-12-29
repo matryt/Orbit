@@ -698,6 +698,17 @@ impl S3Provider {
         Ok(!resp.contents().is_empty())
     }
 
+    async fn delete_key(loc: &Location, key: &str, failure: ErrorDetail) -> Result<(), AppError> {
+        loc.client
+            .delete_object()
+            .bucket(&loc.bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| s3_failed(failure, key, &e))?;
+        Ok(())
+    }
+
     /// Server-side copy of one object, switching to a multipart copy above 5 GiB.
     async fn copy_object_key(
         src: &Location,
@@ -707,15 +718,42 @@ impl S3Provider {
         size: u64,
     ) -> Result<(), AppError> {
         if size <= MAX_SINGLE_COPY_BYTES {
-            dst.client
+            let copied = dst
+                .client
                 .copy_object()
                 .bucket(&dst.bucket)
                 .copy_source(src.copy_source(src_key))
                 .key(dst_key)
                 .send()
-                .await
-                .map_err(|e| s3_failed(coded("s3.copy_failed", "Cannot copy"), src_key, &e))?;
-            return Ok(());
+                .await;
+            return match copied {
+                Ok(_) => Ok(()),
+                // SeaweedFS lists folder markers but cannot copy them: create the new one.
+                Err(e)
+                    if size == 0
+                        && src_key.ends_with('/')
+                        && dst_key.ends_with('/')
+                        && e.code() == Some("NoSuchKey") =>
+                {
+                    dst.client
+                        .put_object()
+                        .bucket(&dst.bucket)
+                        .key(dst_key)
+                        .content_length(0)
+                        .body(ByteStream::from(Vec::new()))
+                        .send()
+                        .await
+                        .map_err(|e| {
+                            s3_failed(coded("s3.copy_failed", "Cannot copy"), src_key, &e)
+                        })?;
+                    Ok(())
+                }
+                Err(e) => Err(s3_failed(
+                    coded("s3.copy_failed", "Cannot copy"),
+                    src_key,
+                    &e,
+                )),
+            };
         }
 
         // Unlike CopyObject, a multipart upload does not inherit the source's headers and
@@ -1082,6 +1120,9 @@ impl StorageProvider for S3Provider {
             return Err(bucket_root_action());
         }
 
+        // Folder markers go last, deepest first: SeaweedFS keeps showing a folder whose marker
+        // was deleted before its content.
+        let mut markers = Vec::new();
         let mut continuation_token = None;
         loop {
             let mut req = loc
@@ -1104,15 +1145,11 @@ impl StorageProvider for S3Provider {
 
             for obj in resp.contents() {
                 if let Some(key) = obj.key() {
-                    loc.client
-                        .delete_object()
-                        .bucket(&loc.bucket)
-                        .key(key)
-                        .send()
-                        .await
-                        .map_err(|e| {
-                            s3_failed(coded("s3.delete_failed", "Cannot delete"), key, &e)
-                        })?;
+                    if key.ends_with('/') {
+                        markers.push(key.to_string());
+                        continue;
+                    }
+                    Self::delete_key(&loc, key, coded("s3.delete_failed", "Cannot delete")).await?;
                 }
             }
 
@@ -1121,6 +1158,9 @@ impl StorageProvider for S3Provider {
             } else {
                 break;
             }
+        }
+        for key in markers.iter().rev() {
+            Self::delete_key(&loc, key, coded("s3.delete_failed", "Cannot delete")).await?;
         }
 
         Ok(())
@@ -1184,6 +1224,14 @@ impl StorageProvider for S3Provider {
             )));
         }
 
+        let cleanup_failure = || {
+            coded(
+                "s3.rename_cleanup_failed",
+                "Copied, but cannot delete the original",
+            )
+        };
+        // Deleted last, deepest first, as in `delete`.
+        let mut markers = Vec::new();
         let mut continuation_token = None;
         loop {
             let mut req = src
@@ -1212,22 +1260,11 @@ impl StorageProvider for S3Provider {
 
                     Self::copy_object_key(&src, key, &dst, &target_key, size).await?;
 
-                    src.client
-                        .delete_object()
-                        .bucket(&src.bucket)
-                        .key(key)
-                        .send()
-                        .await
-                        .map_err(|e| {
-                            s3_failed(
-                                coded(
-                                    "s3.rename_cleanup_failed",
-                                    "Copied, but cannot delete the original",
-                                ),
-                                key,
-                                &e,
-                            )
-                        })?;
+                    if key.ends_with('/') {
+                        markers.push(key.to_string());
+                        continue;
+                    }
+                    Self::delete_key(&src, key, cleanup_failure()).await?;
                 }
             }
 
@@ -1236,6 +1273,9 @@ impl StorageProvider for S3Provider {
             } else {
                 break;
             }
+        }
+        for key in markers.iter().rev() {
+            Self::delete_key(&src, key, cleanup_failure()).await?;
         }
 
         Ok(())
