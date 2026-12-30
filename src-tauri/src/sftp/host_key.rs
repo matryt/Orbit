@@ -294,7 +294,7 @@ impl HostKeyPromptManager {
 
     pub fn generate_request_id() -> String {
         let count = PROMPT_COUNTER.fetch_add(1, Ordering::SeqCst);
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = jiff::Timestamp::now().as_millisecond();
         format!("prompt-{now}-{count}")
     }
 

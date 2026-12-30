@@ -493,7 +493,7 @@ impl Worker {
             info.status = status;
             info.message = message;
             if synced {
-                info.last_synced_at = Some(chrono::Utc::now().to_rfc3339());
+                info.last_synced_at = Some(jiff::Timestamp::now().to_string());
             }
             info.clone()
         };

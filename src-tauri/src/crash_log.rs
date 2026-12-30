@@ -47,7 +47,7 @@ fn entry(message: &str, location: &str, thread: &str) -> String {
     truncate(&mut message, MAX_MESSAGE_BYTES);
     format!(
         "=== {}\nOrbit {} on {} ({})\nThread: {thread}\nLocation: {location}\n{message}\n\n",
-        chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
+        jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ"),
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,

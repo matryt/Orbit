@@ -23,6 +23,7 @@ pub mod session;
 pub mod sftp;
 pub mod shared_config;
 pub mod terminal;
+pub mod timestamp;
 pub mod transfer;
 pub mod updater;
 pub mod walk;

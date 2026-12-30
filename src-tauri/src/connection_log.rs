@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::error::{AppError, ErrorParams};
@@ -69,7 +69,7 @@ pub struct LogLine {
 impl LogLine {
     fn at(level: LogLevel, code: Option<&'static str>) -> Self {
         Self {
-            time: Utc::now().format("%H:%M:%S%.3f").to_string(),
+            time: Timestamp::now().strftime("%H:%M:%S%.3f").to_string(),
             level,
             role: None,
             code,

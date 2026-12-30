@@ -17,6 +17,7 @@ use crate::connection_log::{LogLine, Logs};
 use crate::error::{AppError, ErrorDetail, coded, internal};
 use crate::models::{DirSize, FileEntry, ProxyConfig, RemoteFingerprint, S3ConnectConfig};
 use crate::provider::StorageProvider;
+use crate::timestamp::rfc3339_from_millis;
 use crate::transfer::{
     LocalFileStamp, ResumePoint, TransferHandle, create_partial_download_file,
     finalize_partial_download, partial_download_path, reopen_partial_download_file,
@@ -485,8 +486,7 @@ impl S3Provider {
                     modified_at: bucket
                         .creation_date()
                         .and_then(|dt| dt.to_millis().ok())
-                        .and_then(chrono::DateTime::from_timestamp_millis)
-                        .map(|dt| dt.to_rfc3339())
+                        .map(rfc3339_from_millis)
                         .unwrap_or_default(),
                     permissions: Some("drwxr-xr-x".into()),
                     owner: None,
@@ -1007,8 +1007,7 @@ impl StorageProvider for S3Provider {
                             let modified_at = obj
                                 .last_modified()
                                 .and_then(|dt| dt.to_millis().ok())
-                                .and_then(chrono::DateTime::from_timestamp_millis)
-                                .map(|dt| dt.to_rfc3339())
+                                .map(rfc3339_from_millis)
                                 .unwrap_or_default();
 
                             entries.push(FileEntry {
@@ -1034,8 +1033,7 @@ impl StorageProvider for S3Provider {
                     let modified_at = obj
                         .last_modified()
                         .and_then(|dt| dt.to_millis().ok())
-                        .and_then(chrono::DateTime::from_timestamp_millis)
-                        .map(|dt| dt.to_rfc3339())
+                        .map(rfc3339_from_millis)
                         .unwrap_or_default();
 
                     let etag = obj.e_tag().map(|e| e.trim_matches('"').to_string());

@@ -110,7 +110,7 @@ fn builder() -> tauri_plugin_log::Builder {
             };
             out.finish(format_args!(
                 "{} {} [{}] {}",
-                chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ"),
+                jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%S%.3fZ"),
                 record.level(),
                 target,
                 safe_message(&message.to_string())
