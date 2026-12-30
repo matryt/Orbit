@@ -1,0 +1,54 @@
+# Applied by k3s when it starts (servers/k3s is mounted in its manifests folder).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: orbit-tests
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: files
+  namespace: orbit-tests
+spec:
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 0
+  containers:
+    # GNU coreutils
+    - name: debian
+      image: debian:trixie-20261218-slim
+      command: ["sleep", "infinity"]
+    # BusyBox
+    - name: alpine
+      image: alpine:3.24.4
+      command: ["sleep", "infinity"]
+    # No shell at all, like distroless images
+    - name: no-shell
+      image: registry.k8s.io/pause:3.10
+---
+# The user "limited" may use the pods of this namespace, but not list the namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: use-pods
+  namespace: orbit-tests
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: limited-uses-pods
+  namespace: orbit-tests
+subjects:
+  - kind: User
+    name: limited
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: use-pods
+  apiGroup: rbac.authorization.k8s.io

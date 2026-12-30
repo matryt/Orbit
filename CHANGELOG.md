@@ -43,6 +43,12 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
   - Bouton « Ouvrir le dossier des journaux » dans Réglages > Général, avec un avertissement si d'autres comptes de l'ordinateur peuvent lire ce dossier.
   - Les secrets, URL, chemins, serveurs, utilisateurs et buckets sont masqués avant l'écriture ; rien n'est envoyé automatiquement.
 
+### 🐛 Corrections
+
+* **Aperçu SFTP tronqué** : les fichiers de plus de 255 Kio n'étaient affichés qu'en partie ; l'aperçu lit maintenant jusqu'à la limite demandée.
+* **Dossiers sur SeaweedFS (S3)** : copier ou renommer un dossier créé explicitement échouait (`NoSuchKey`), et un dossier supprimé ou renommé restait affiché vide.
+* **Envoi vers un conteneur Kubernetes** : sur certains clusters (constaté avec k3s 1.36), l'envoi d'un fichier de plus de quelques dizaines de Kio échouait (« incomplete upload »).
+
 ## [0.7.0] - 2026-12-12
 
 ### 🚀 Nouveautés majeures

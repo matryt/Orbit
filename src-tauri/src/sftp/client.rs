@@ -2538,13 +2538,21 @@ impl StorageProvider for SftpProvider {
             .await
             .map_err(|e| sftp_err("Failed to open file", path, e))?;
 
+        // One read returns at most one SFTP packet (about 255 KiB): loop until the end.
         let mut buffer = vec![0u8; crate::provider::clamp_preview_len(max_bytes)];
-        let bytes_read = file
-            .read(&mut buffer)
-            .await
-            .map_err(|e| sftp_err("Failed to preview", path, e))?;
+        let mut filled = 0;
+        while filled < buffer.len() {
+            let n = file
+                .read(&mut buffer[filled..])
+                .await
+                .map_err(|e| sftp_err("Failed to preview", path, e))?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
 
-        buffer.truncate(bytes_read);
+        buffer.truncate(filled);
         Ok(buffer)
     }
 
