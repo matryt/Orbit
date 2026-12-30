@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 use async_trait::async_trait;
-use chrono::DateTime;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -23,6 +22,7 @@ use crate::k8s::path::{
 };
 use crate::models::{DirSize, FileEntry, K8sConnectConfig, RemoteFingerprint};
 use crate::provider::{StorageProvider, clamp_preview_len};
+use crate::timestamp::rfc3339_from_secs;
 use crate::transfer::{TransferHandle, finalize_partial_download, open_download_target};
 use crate::walk::WalkEntry;
 
@@ -143,13 +143,6 @@ fn not_a_directory(path: &str) -> AppError {
     )
 }
 
-/// Formats an epoch timestamp as RFC 3339 (empty when unknown).
-fn format_epoch(secs: i64) -> String {
-    DateTime::from_timestamp(secs, 0)
-        .map(|dt| dt.to_rfc3339())
-        .unwrap_or_default()
-}
-
 /// One parsed line of `stat -c STAT_FORMAT`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StatLine {
@@ -211,7 +204,7 @@ fn parse_listing(output: &str, virtual_dir: &str) -> Vec<FileEntry> {
             is_symlink: links.contains(&s.name.as_str()),
             size: if s.is_dir { 0 } else { s.size },
             is_dir: s.is_dir,
-            modified_at: format_epoch(s.mtime),
+            modified_at: rfc3339_from_secs(s.mtime),
             permissions: Some(s.permissions),
             owner: Some(s.owner),
             group: Some(s.group),
@@ -906,7 +899,7 @@ exit 0"#;
         }
         Ok(RemoteFingerprint {
             size: info.size,
-            modified: Some(format_epoch(info.mtime)).filter(|m| !m.is_empty()),
+            modified: Some(rfc3339_from_secs(info.mtime)).filter(|m| !m.is_empty()),
             etag: None,
         })
     }

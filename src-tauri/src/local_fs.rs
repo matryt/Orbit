@@ -208,10 +208,8 @@ pub fn list_local_directory(
         let modified_at = symlink_meta
             .modified()
             .ok()
-            .map(|t| {
-                let datetime: chrono::DateTime<chrono::Utc> = t.into();
-                datetime.to_rfc3339()
-            })
+            .and_then(|t| jiff::Timestamp::try_from(t).ok())
+            .map(|ts| ts.to_string())
             .unwrap_or_default();
 
         #[cfg(unix)]
@@ -657,7 +655,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "orbit_test_{}_{}_{}",
             std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0),
+            jiff::Timestamp::now().as_nanosecond(),
             count
         ));
         let _ = std::fs::remove_dir_all(&dir);

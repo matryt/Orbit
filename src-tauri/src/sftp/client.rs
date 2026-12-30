@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use russh::ChannelStream;
 use russh::client::{self, Handle, Handler};
 use russh::keys::PublicKeyOrCertificate;
@@ -25,6 +25,7 @@ use crate::sftp::host_key::{
     HostCertCheck, HostKeyPromptHandler, HostKeyPromptManager, check_host_certificate,
     is_key_revoked, replace_known_hosts_entry_atomic, validate_ssh_host, validate_ssh_username,
 };
+use crate::timestamp::rfc3339_from_secs;
 use crate::transfer::{
     LocalFileStamp, ResumePoint, TransferHandle, download_resume_offset, finalize_partial_download,
     open_download_target, partial_download_path,
@@ -190,7 +191,7 @@ impl Handler for SshHandler {
         let pubkey = match server_public_key {
             PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
             PublicKeyOrCertificate::Certificate(cert) => {
-                let now_ts = Utc::now().timestamp().max(0) as u64;
+                let now_ts = Timestamp::now().as_second().max(0) as u64;
                 match check_host_certificate(cert, &host, port, &known_hosts, now_ts) {
                     HostCertCheck::Trusted => {
                         let mut status = key_status.lock().await;
@@ -2125,13 +2126,10 @@ fn format_permissions(mode: Option<u32>, is_dir: bool) -> String {
 }
 
 fn format_mtime(mtime: Option<u32>) -> String {
-    if let Some(t) = mtime {
-        if let Some(dt) = DateTime::from_timestamp(t as i64, 0) {
-            return dt.to_rfc3339();
-        }
-    }
     // Unknown mtime: let the UI show a placeholder instead of a fake "now".
-    String::new()
+    mtime
+        .map(|t| rfc3339_from_secs(i64::from(t)))
+        .unwrap_or_default()
 }
 
 /// Valide qu'un chemin distant SFTP est sécurisé (protection anti-Directory-Traversal).
