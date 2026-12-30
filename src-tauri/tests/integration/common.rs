@@ -41,7 +41,11 @@ pub struct LocalDir(PathBuf);
 impl LocalDir {
     pub fn new() -> Self {
         let path = std::env::temp_dir().join(unique_name("orbit-integration"));
-        std::fs::create_dir(&path).unwrap();
+        let mut builder = std::fs::DirBuilder::new();
+        // It may hold the kubeconfig of the test cluster: keep other local accounts out.
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path).unwrap();
         Self(path)
     }
 
