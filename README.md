@@ -235,6 +235,12 @@ Orbit is developed as an open-source project to solve the daily frustration of s
 
 ---
 
+## 🔐 Privacy
+
+Orbit has no telemetry, account or server of its own. See the [Privacy Policy](PRIVACY.md) for what is stored on your computer, what is sent to the services you connect to, and how to delete it.
+
+---
+
 ## 📄 License
 
 Distributed under the **MIT License**. See `LICENSE` for more information.
