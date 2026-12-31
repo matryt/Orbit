@@ -25,6 +25,7 @@ use crate::sftp::host_key::{
     HostCertCheck, HostKeyPromptHandler, HostKeyPromptManager, check_host_certificate,
     is_key_revoked, replace_known_hosts_entry_atomic, validate_ssh_host, validate_ssh_username,
 };
+use crate::sftp::pacing::PacedStream;
 use crate::timestamp::rfc3339_from_secs;
 use crate::transfer::{
     LocalFileStamp, ResumePoint, TransferHandle, download_resume_offset, finalize_partial_download,
@@ -33,14 +34,61 @@ use crate::transfer::{
 
 /// Verrou global pour sérialiser les opérations de vérification et d'enregistrement dans ~/.ssh/known_hosts
 /// afin d'éviter les conditions de concurrence (race conditions) entre connexions concurrentes.
-/// Chunk size used for SFTP reads/writes during transfers.
-const TRANSFER_CHUNK_SIZE: usize = 64 * 1024;
+/// Chunk size used for SFTP reads/writes during transfers. A write request carries slightly less
+/// than 32 KiB: each chunk ends with a small request, so short chunks waste pipeline slots.
+const TRANSFER_CHUNK_SIZE: usize = 256 * 1024;
+
+/// Data the server may send before waiting for us, shared by the transfers of a connection.
+/// It caps downloads at this size per round trip: the 2 MiB of russh gave 10 MiB/s at 100 ms.
+const SSH_WINDOW_SIZE: u32 = 16 * 1024 * 1024;
+
+/// Write requests in flight per file: 2 MiB, the window that OpenSSH servers grant.
+const MAX_CONCURRENT_WRITES: usize = 64;
+const MAX_WRITE_PACKET_LEN: u32 = 32 * 1024;
+
+/// Read requests in flight per file, of up to 256 KiB. More would be faster on distant servers,
+/// but on a slow link each request waits behind the data already requested.
+const MAX_CONCURRENT_READS: usize = 16;
+
+/// Time allowed for each reply. It includes the data queued before it, which takes a while on a
+/// slow link with several transfers.
+const REQUEST_TIMEOUT_SECS: u64 = 30;
+
+fn sftp_config() -> russh_sftp::client::Config {
+    russh_sftp::client::Config {
+        max_concurrent_reads: MAX_CONCURRENT_READS,
+        max_concurrent_writes: MAX_CONCURRENT_WRITES,
+        max_write_packet_len: MAX_WRITE_PACKET_LEN,
+        request_timeout_secs: REQUEST_TIMEOUT_SECS,
+        ..Default::default()
+    }
+}
+
+/// Starts SFTP on a channel. The one of the transfers is paced (see [`PacedStream`]).
+async fn start_sftp(
+    channel: russh::Channel<client::Msg>,
+    transfers: bool,
+) -> Result<SftpSession, russh_sftp::client::error::Error> {
+    let stream = channel.into_stream();
+    if transfers {
+        SftpSession::new_with_config(PacedStream::new(stream), sftp_config()).await
+    } else {
+        SftpSession::new_with_config(stream, sftp_config()).await
+    }
+}
 
 /// How far back an interrupted upload restarts from the size of its remote temporary file.
-/// SFTP writes are pipelined (up to 16 requests of at most 256 KiB in flight), so the bytes
-/// just below the reported size may not all have been written: re-sending this margin
-/// guarantees the resumed file has no hole.
+/// SFTP writes are pipelined (see [`MAX_CONCURRENT_WRITES`]), so the bytes just below the
+/// reported size may not all have been written: re-sending this margin guarantees the resumed
+/// file has no hole.
 const UPLOAD_RESUME_MARGIN: u64 = 8 * 1024 * 1024;
+const _: () = assert!(
+    MAX_CONCURRENT_WRITES as u64 * MAX_WRITE_PACKET_LEN as u64 <= UPLOAD_RESUME_MARGIN,
+    "a resumed upload could keep a hole"
+);
+
+/// Time allowed to open the SFTP channel of the transfers before doing without it.
+const TRANSFER_CHANNEL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Time allowed for the round trip that checks an SFTP session is still answering.
 const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -372,8 +420,13 @@ fn is_no_such_file(err: &impl std::fmt::Display) -> bool {
 }
 
 pub struct SftpProvider {
+    /// Navigation and small operations.
     session: SftpSession,
-    _handle: Handle<SshHandler>,
+    /// Second SFTP channel of the same SSH connection, opened by the first transfer: a folder
+    /// listing does not wait behind all the data queued by the transfers. `None` once the server
+    /// refused it (`MaxSessions 1`): the transfers then use `session`.
+    transfer_session: tokio::sync::OnceCell<Option<SftpSession>>,
+    handle: Handle<SshHandler>,
     _bastion_handle: Option<Handle<SshHandler>>,
     username: String,
     identities: tokio::sync::RwLock<Option<UserGroupMaps>>,
@@ -1252,6 +1305,7 @@ impl SftpProvider {
             keepalive_interval: Some(Duration::from_secs(30)),
             keepalive_max: 3,
             nodelay: true,
+            window_size: SSH_WINDOW_SIZE,
             ..Default::default()
         });
 
@@ -1531,106 +1585,8 @@ impl SftpProvider {
         .await?;
 
         // 4. SFTP channel
-        logs.push(LogLine::info("sftp.opening_channel"));
-        let channel = match handle.channel_open_session().await {
-            Ok(c) => c,
-            Err(e) => {
-                return Err(fail(
-                    &mut logs,
-                    None,
-                    AppError::Sftp(
-                        coded(
-                            "ssh.channel_open_failed",
-                            format!("Cannot open the SSH channel: {e}"),
-                        )
-                        .with("detail", e),
-                    ),
-                ));
-            }
-        };
-
-        let sftp_session = if config.use_sudo {
-            logs.push(LogLine::warn("sftp.sudo_mode"));
-            let sudo_cmd = "sudo -n sh -c 'for p in /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server /usr/lib/ssh/sftp-server /usr/libexec/sftp-server; do [ -x \"$p\" ] && exec \"$p\"; done; exec sftp-server'";
-            match channel.exec(true, sudo_cmd).await {
-                Ok(_) => {
-                    logs.push(LogLine::ok("sftp.sudo_started"));
-                }
-                Err(e) => {
-                    return Err(fail(
-                        &mut logs,
-                        None,
-                        AppError::Sftp(
-                            coded(
-                                "sftp.sudo_exec_refused",
-                                format!("The SSH server refused to run sudo sftp-server: {e}"),
-                            )
-                            .with("detail", e),
-                        ),
-                    ));
-                }
-            }
-
-            match SftpSession::new(channel.into_stream()).await {
-                Ok(s) => {
-                    logs.push(LogLine::ok("sftp.sudo_ready"));
-                    s
-                }
-                Err(e) => {
-                    return Err(fail(
-                        &mut logs,
-                        None,
-                        AppError::Sftp(
-                            coded(
-                                "sftp.sudo_init_failed",
-                                format!(
-                                    "SFTP initialization under sudo failed (check sudo / NOPASSWD rights): {e}"
-                                ),
-                            )
-                            .with("detail", e),
-                        ),
-                    ));
-                }
-            }
-        } else {
-            match channel.request_subsystem(true, "sftp").await {
-                Ok(_) => {
-                    logs.push(LogLine::ok("sftp.subsystem_accepted"));
-                }
-                Err(e) => {
-                    let err = AppError::Sftp(
-                        coded(
-                            "sftp.subsystem_refused",
-                            format!("The server refused the SFTP subsystem: {e}"),
-                        )
-                        .with("detail", e),
-                    );
-                    logs.push(LogLine::error(&err));
-                    logs.push(LogLine::hint("sftp.hint_subsystem"));
-                    return Err((err, logs));
-                }
-            }
-
-            match SftpSession::new(channel.into_stream()).await {
-                Ok(s) => {
-                    logs.push(LogLine::ok("sftp.ready"));
-                    s
-                }
-                Err(e) => {
-                    return Err(fail(
-                        &mut logs,
-                        None,
-                        AppError::Sftp(
-                            coded(
-                                "sftp.init_failed",
-                                format!("SFTP protocol initialization failed: {e}"),
-                            )
-                            .with("detail", e),
-                        ),
-                    ));
-                }
-            }
-        };
+        let sftp_session =
+            Self::open_sftp_session(&handle, config.use_sudo, false, &mut logs).await?;
 
         // Persist the approved target host key once the session works.
         Self::persist_host_key(
@@ -1652,7 +1608,8 @@ impl SftpProvider {
         Ok((
             Self {
                 session: sftp_session,
-                _handle: handle,
+                transfer_session: tokio::sync::OnceCell::new(),
+                handle,
                 _bastion_handle: bastion_handle_opt,
                 username: config.username,
                 identities: tokio::sync::RwLock::new(None),
@@ -1662,6 +1619,149 @@ impl SftpProvider {
             },
             logs,
         ))
+    }
+
+    /// Opens a channel on the SSH connection and starts SFTP on it, through sudo if asked.
+    /// `transfers` tells the channel of the transfers from the one of the navigation.
+    async fn open_sftp_session(
+        handle: &Handle<SshHandler>,
+        use_sudo: bool,
+        transfers: bool,
+        logs: &mut Logs,
+    ) -> Result<SftpSession, (AppError, Logs)> {
+        logs.push(LogLine::info("sftp.opening_channel"));
+        let channel = match handle.channel_open_session().await {
+            Ok(c) => c,
+            Err(e) => {
+                return Err(fail(
+                    logs,
+                    None,
+                    AppError::Sftp(
+                        coded(
+                            "ssh.channel_open_failed",
+                            format!("Cannot open the SSH channel: {e}"),
+                        )
+                        .with("detail", e),
+                    ),
+                ));
+            }
+        };
+
+        if use_sudo {
+            logs.push(LogLine::warn("sftp.sudo_mode"));
+            let sudo_cmd = "sudo -n sh -c 'for p in /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server /usr/lib/ssh/sftp-server /usr/libexec/sftp-server; do [ -x \"$p\" ] && exec \"$p\"; done; exec sftp-server'";
+            match channel.exec(true, sudo_cmd).await {
+                Ok(_) => {
+                    logs.push(LogLine::ok("sftp.sudo_started"));
+                }
+                Err(e) => {
+                    return Err(fail(
+                        logs,
+                        None,
+                        AppError::Sftp(
+                            coded(
+                                "sftp.sudo_exec_refused",
+                                format!("The SSH server refused to run sudo sftp-server: {e}"),
+                            )
+                            .with("detail", e),
+                        ),
+                    ));
+                }
+            }
+
+            match start_sftp(channel, transfers).await {
+                Ok(s) => {
+                    logs.push(LogLine::ok("sftp.sudo_ready"));
+                    Ok(s)
+                }
+                Err(e) => {
+                    Err(fail(
+                        logs,
+                        None,
+                        AppError::Sftp(
+                            coded(
+                                "sftp.sudo_init_failed",
+                                format!(
+                                    "SFTP initialization under sudo failed (check sudo / NOPASSWD rights): {e}"
+                                ),
+                            )
+                            .with("detail", e),
+                        ),
+                    ))
+                }
+            }
+        } else {
+            match channel.request_subsystem(true, "sftp").await {
+                Ok(_) => {
+                    logs.push(LogLine::ok("sftp.subsystem_accepted"));
+                }
+                Err(e) => {
+                    let err = AppError::Sftp(
+                        coded(
+                            "sftp.subsystem_refused",
+                            format!("The server refused the SFTP subsystem: {e}"),
+                        )
+                        .with("detail", e),
+                    );
+                    logs.push(LogLine::error(&err));
+                    logs.push(LogLine::hint("sftp.hint_subsystem"));
+                    return Err((err, logs.clone()));
+                }
+            }
+
+            match start_sftp(channel, transfers).await {
+                Ok(s) => {
+                    logs.push(LogLine::ok("sftp.ready"));
+                    Ok(s)
+                }
+                Err(e) => Err(fail(
+                    logs,
+                    None,
+                    AppError::Sftp(
+                        coded(
+                            "sftp.init_failed",
+                            format!("SFTP protocol initialization failed: {e}"),
+                        )
+                        .with("detail", e),
+                    ),
+                )),
+            }
+        }
+    }
+
+    /// Session that carries the data of the transfers: a channel of its own, or the navigation
+    /// session when the server does not allow a second channel.
+    async fn transfer_session(&self) -> &SftpSession {
+        self.transfer_session
+            .get_or_init(|| async {
+                let mut logs = Logs::new();
+                let opening =
+                    Self::open_sftp_session(&self.handle, self.is_elevated, true, &mut logs);
+                match tokio::time::timeout(TRANSFER_CHANNEL_TIMEOUT, opening).await {
+                    Ok(Ok(session)) => Some(session),
+                    Ok(Err((err, _))) => {
+                        log::info!(
+                            "No second SFTP channel, transfers share the navigation one: {}",
+                            crate::redact::error_text(&err)
+                        );
+                        None
+                    }
+                    Err(_) => {
+                        log::info!(
+                            "No second SFTP channel (timeout), transfers share the navigation one"
+                        );
+                        None
+                    }
+                }
+            })
+            .await
+            .as_ref()
+            .unwrap_or(&self.session)
+    }
+
+    /// Whether the transfers have their own SFTP channel. `false` before the first transfer.
+    pub fn has_transfer_channel(&self) -> bool {
+        matches!(self.transfer_session.get(), Some(Some(_)))
     }
 
     pub async fn get_or_load_identities(&self) -> UserGroupMaps {
@@ -1836,6 +1936,7 @@ impl SftpProvider {
     /// reached; the point is then kept on the handle for the next attempt.
     async fn resume_upload(
         &self,
+        session: &SftpSession,
         point: ResumePoint,
         local_path: &std::path::Path,
         remote_path: &str,
@@ -1853,11 +1954,11 @@ impl SftpProvider {
             return Ok(None);
         };
         if lp.as_path() != local_path || rp != remote_path || !src.matches(source) {
-            let _ = self.session.remove_file(tmp_path).await;
+            let _ = session.remove_file(tmp_path).await;
             return Ok(None);
         }
 
-        let tmp_meta = match self.session.metadata(tmp_path.as_str()).await {
+        let tmp_meta = match session.metadata(tmp_path.as_str()).await {
             Ok(meta) if meta.is_regular() => meta,
             Ok(_) => return Ok(None),
             Err(e) if is_no_such_file(&e) => return Ok(None),
@@ -1869,8 +1970,7 @@ impl SftpProvider {
         };
         let offset = upload_resume_offset(tmp_meta.size.unwrap_or(0), *sent);
 
-        let opened = self
-            .session
+        let opened = session
             .open_with_flags(tmp_path.as_str(), russh_sftp::protocol::OpenFlags::WRITE)
             .await;
         let mut remote_file = match opened {
@@ -1881,7 +1981,7 @@ impl SftpProvider {
                 let cause =
                     ErrorDetail::from(sftp_err("Cannot reopen temporary file", &tmp_path, e));
                 return self
-                    .reject_resume_tmp(point, &tmp_path, transfer, cause)
+                    .reject_resume_tmp(session, point, &tmp_path, transfer, cause)
                     .await;
             }
         };
@@ -1890,7 +1990,7 @@ impl SftpProvider {
             let tmp_path = tmp_path.clone();
             let cause = ErrorDetail::from(sftp_err("Cannot seek temporary file", &tmp_path, e));
             return self
-                .reject_resume_tmp(point, &tmp_path, transfer, cause)
+                .reject_resume_tmp(session, point, &tmp_path, transfer, cause)
                 .await;
         }
         Ok(Some((tmp_path.clone(), remote_file, offset)))
@@ -1901,13 +2001,14 @@ impl SftpProvider {
     /// connection is lost, the point is kept on the handle for the next attempt.
     async fn reject_resume_tmp(
         &self,
+        session: &SftpSession,
         point: ResumePoint,
         tmp_path: &str,
         transfer: &mut TransferHandle,
         cause: ErrorDetail,
     ) -> Result<Option<ResumedUpload>, AppError> {
         if self.health_check().await {
-            let _ = self.session.remove_file(tmp_path).await;
+            let _ = session.remove_file(tmp_path).await;
             return Ok(None);
         }
         transfer.save_resume_point(point);
@@ -2501,20 +2602,21 @@ impl StorageProvider for SftpProvider {
     async fn copy(&self, src: &str, dst: &str, is_dir: bool) -> Result<(), AppError> {
         validate_path_safety(src)?;
         validate_path_safety(dst)?;
-        if self.session.symlink_metadata(dst).await.is_ok() {
+        // The data goes through this computer, like a download and an upload.
+        let session = self.transfer_session().await;
+        if session.symlink_metadata(dst).await.is_ok() {
             return Err(AppError::InvalidPath(
                 coded("fs.already_exists", format!("'{dst}' already exists")).with("path", dst),
             ));
         }
-        let is_symlink = self
-            .session
+        let is_symlink = session
             .symlink_metadata(src)
             .await
             .map_err(|e| sftp_err("Cannot read the metadata of", src, e))?
             .is_symlink();
         if is_symlink {
             // Selected links are copied as links, like links found inside a folder.
-            copy_symlink_sftp(&self.session, src, dst).await
+            copy_symlink_sftp(session, src, dst).await
         } else if is_dir {
             if crate::walk::is_same_or_inside(src, dst) {
                 return Err(AppError::InvalidPath(coded(
@@ -2522,9 +2624,9 @@ impl StorageProvider for SftpProvider {
                     "Cannot copy a folder into itself",
                 )));
             }
-            copy_dir_sftp(&self.session, src, dst).await
+            copy_dir_sftp(session, src, dst).await
         } else {
-            copy_file_sftp(&self.session, src, dst).await
+            copy_file_sftp(session, src, dst).await
         }
     }
 
@@ -2587,17 +2689,21 @@ impl StorageProvider for SftpProvider {
         let total_bytes = local_meta.len();
         let source = LocalFileStamp::of(&local_meta);
 
+        let session = transfer
+            .guard(async { Ok(self.transfer_session().await) })
+            .await?;
+
         // Carry on in the temporary file of an interrupted attempt when possible.
         let resumed = match transfer.take_resume_from() {
             Some(point) => {
-                self.resume_upload(point, &local_path, &remote_path, &source, transfer)
+                self.resume_upload(session, point, &local_path, &remote_path, &source, transfer)
                     .await?
             }
             None => None,
         };
 
         // Check pre-existing destination metadata to preserve permissions upon atomic replace
-        let existing_dest_meta = self.session.metadata(&remote_path).await.ok();
+        let existing_dest_meta = session.metadata(&remote_path).await.ok();
 
         let (tmp_path, open_res, offset) = match resumed {
             Some((tmp_path, remote_file, offset)) => (tmp_path, Ok(remote_file), offset),
@@ -2605,8 +2711,7 @@ impl StorageProvider for SftpProvider {
                 let tmp_path = Self::tmp_upload_path(&remote_path, transfer.id());
                 // Attempt atomic upload via an unpredictable temporary file with exclusive open
                 // (CREATE | EXCLUDE) to prevent symlink and pre-creation attacks.
-                let open_res = self
-                    .session
+                let open_res = session
                     .open_with_flags(
                         &tmp_path,
                         russh_sftp::protocol::OpenFlags::CREATE
@@ -2646,7 +2751,7 @@ impl StorageProvider for SftpProvider {
                     // file is deleted; after a failure it is kept so a retry can resume it.
                     let sent = transfer.bytes_transferred();
                     if matches!(err, AppError::Cancelled(_)) || sent == 0 {
-                        let _ = self.session.remove_file(&tmp_path).await;
+                        let _ = session.remove_file(&tmp_path).await;
                     } else {
                         transfer.save_resume_point(ResumePoint::SftpUpload {
                             local_path,
@@ -2661,7 +2766,7 @@ impl StorageProvider for SftpProvider {
 
                 // Verify cancellation signal before promoting the temporary file
                 if let Err(cancel_err) = transfer.checkpoint().await {
-                    let _ = self.session.remove_file(&tmp_path).await;
+                    let _ = session.remove_file(&tmp_path).await;
                     return Err(cancel_err);
                 }
 
@@ -2669,27 +2774,22 @@ impl StorageProvider for SftpProvider {
                 if let Some(ref dest_meta) = existing_dest_meta {
                     let mut attrs = russh_sftp::protocol::FileAttributes::empty();
                     attrs.permissions = dest_meta.permissions;
-                    let _ = self.session.set_metadata(&tmp_path, attrs).await;
+                    let _ = session.set_metadata(&tmp_path, attrs).await;
                 }
 
                 // Atomically rename temporary file to target path
-                let mut rename_result = self.session.rename(&tmp_path, &remote_path).await;
+                let mut rename_result = session.rename(&tmp_path, &remote_path).await;
                 if rename_result.is_err() && existing_dest_meta.is_some() {
                     // Some SFTP servers (draft-02 strict) reject rename if target exists.
                     // Safely move target to a backup path before renaming, restoring it if rename fails.
                     let backup_path = Self::tmp_upload_path(&remote_path, "bak");
-                    if self
-                        .session
-                        .rename(&remote_path, &backup_path)
-                        .await
-                        .is_ok()
-                    {
-                        rename_result = self.session.rename(&tmp_path, &remote_path).await;
+                    if session.rename(&remote_path, &backup_path).await.is_ok() {
+                        rename_result = session.rename(&tmp_path, &remote_path).await;
                         if rename_result.is_ok() {
-                            let _ = self.session.remove_file(&backup_path).await;
+                            let _ = session.remove_file(&backup_path).await;
                         } else {
                             // Restore original destination on failure
-                            let _ = self.session.rename(&backup_path, &remote_path).await;
+                            let _ = session.rename(&backup_path, &remote_path).await;
                         }
                     }
                 }
@@ -2703,7 +2803,7 @@ impl StorageProvider for SftpProvider {
                         log::warn!(
                             "SFTP server refused the rename, falling back to a direct upload: {rename_err}"
                         );
-                        let _ = self.session.remove_file(&tmp_path).await;
+                        let _ = session.remove_file(&tmp_path).await;
                         if let Err(seek_err) = local_file.rewind().await {
                             return Err(AppError::Io(
                                 coded(
@@ -2729,8 +2829,7 @@ impl StorageProvider for SftpProvider {
         }
 
         // Direct upload fallback (if temp file or rename is forbidden by server)
-        let remote_file = self
-            .session
+        let remote_file = session
             .create(&remote_path)
             .await
             .map_err(|e| sftp_err("Cannot create remote file", &remote_path, e))?;
@@ -2740,7 +2839,7 @@ impl StorageProvider for SftpProvider {
             .await;
 
         if let Err(err) = copy_result {
-            if let Err(rm_err) = self.session.remove_file(&remote_path).await {
+            if let Err(rm_err) = session.remove_file(&remote_path).await {
                 log::warn!("Cannot remove the partial SFTP file: {rm_err}");
             }
             return Err(err);
@@ -2759,11 +2858,14 @@ impl StorageProvider for SftpProvider {
         validate_path_safety(&remote_path)?;
         validate_local_path_safety(&local_path)?;
 
+        let session = transfer
+            .guard(async { Ok(self.transfer_session().await) })
+            .await?;
         let resume = transfer.take_resume_from();
 
         let mut remote_file = match transfer
             .guard(async {
-                self.session
+                session
                     .open(&remote_path)
                     .await
                     .map_err(|e| sftp_err("Cannot open remote file", &remote_path, e))
@@ -3061,7 +3163,7 @@ impl StorageProvider for SftpProvider {
     }
 
     fn is_connected(&self) -> bool {
-        !self._handle.is_closed()
+        !self.handle.is_closed()
             && self
                 ._bastion_handle
                 .as_ref()
@@ -3069,17 +3171,29 @@ impl StorageProvider for SftpProvider {
     }
 
     async fn health_check(&self) -> bool {
-        self.is_connected()
-            && matches!(
-                tokio::time::timeout(HEALTH_CHECK_TIMEOUT, self.session.canonicalize(".")).await,
+        async fn answers(session: &SftpSession) -> bool {
+            matches!(
+                tokio::time::timeout(HEALTH_CHECK_TIMEOUT, session.canonicalize(".")).await,
                 Ok(Ok(_))
             )
+        }
+        // The server can end one of the channels only.
+        let transfers = async {
+            match self.transfer_session.get() {
+                Some(Some(session)) => answers(session).await,
+                _ => true,
+            }
+        };
+        self.is_connected() && {
+            let (navigation, transfers) = tokio::join!(answers(&self.session), transfers);
+            navigation && transfers
+        }
     }
 
     async fn discard_resume_point(&self, point: ResumePoint) -> bool {
         match point {
             ResumePoint::SftpUpload { tmp_path, .. } => {
-                match self.session.remove_file(tmp_path).await {
+                match self.transfer_session().await.remove_file(tmp_path).await {
                     Ok(()) => true,
                     // Already gone, or refused by a server that still answers: nothing a later
                     // attempt could do better.

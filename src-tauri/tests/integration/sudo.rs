@@ -36,6 +36,8 @@ async fn elevated_session_passes_the_storage_contract_as_root() {
     let provider = connect_sftp(account("orbit-admin", true)).await.unwrap();
     assert!(provider.is_elevated());
     storage_contract(&provider, "/root").await;
+    // The channel of the transfers is elevated too.
+    assert!(provider.has_transfer_channel());
 }
 
 #[tokio::test]
