@@ -208,7 +208,7 @@ avec une connexion par transfert, d'où son avance à 30 ms.
 | # | Amélioration | Gain mesuré sur prototype | Effort |
 |---|---|---|---|
 | 1 | SFTP : `new_with_config` avec 64 requêtes ou plus, `window_size` de 16 Mio ou plus | à 100 ms : **×5** envoi, **×6 à ×9** réception | faible. Adapter `UPLOAD_RESUME_MARGIN` si plus de 8 Mio peuvent être en route |
-| 2 | Interface : regrouper les mises à jour du store, s'abonner par sélecteurs | plafond actuel d'environ 100 fichiers/s, contre 3 600 pour le Rust ; gain réel à mesurer | moyen |
+| 2 | Interface : regrouper les mises à jour du store, s'abonner par sélecteurs | **fait** : d'environ 85 à plus de 1 000 fichiers/s (section 3) | moyen |
 | 3 | S3 : 4 à 8 parties en parallèle | **×2,4 à ×3,9** | moyen : la reprise suppose des parties envoyées dans l'ordre |
 | 4 | Petits fichiers : 8 transferts simultanés, réglable ; éventuellement plusieurs connexions SSH | **×2,5 à ×3** avec latence | faible à moyen. Attention aux limites des serveurs et à la RAM S3 avec le point 3 |
 | 5 | SFTP : préférer AES-GCM à ChaCha20 | sans latence : **×1,6** envoi, **×1,5** réception (prototype) | faible, mais à réserver aux processeurs avec AES matériel |
@@ -351,13 +351,14 @@ Mesures : `results/browse.jsonl` (`paced` et `channel-rerun`) et `results/sftp-p
   Mesurer les deux applications le même jour, avec la version à publier.
 
 **À éviter**
-- « Plus rapide que FileZilla », sans précision : avec 5 000 petits fichiers en réseau local, l'interface
-  d'Orbit traitait environ 90 fichiers/s, contre 1 015 à 1 425. Ce frein n'est pas corrigé.
+- « Plus rapide que FileZilla », sans précision : avec 5 000 petits fichiers en réseau local, Orbit est passé
+  d'environ 90 à 1 180 fichiers/s en envoi et 1 066 en réception, contre 1 425 et 1 015 pour FileZilla, mesuré
+  sur une autre machine. Avec 30 ms de latence, il reste derrière : 9,9 contre 23,1 fichiers/s en envoi.
 - « Plus rapide que rclone » en SFTP : à 100 ms, il reçoit un gros fichier à 37 Mio/s avec ses réglages par défaut.
 - « Navigation plus fluide que FileZilla » pendant les transferts : pas comparée. FileZilla ouvre une
   connexion par transfert, donc il n'a probablement pas ce problème.
 - « Léger » ou « peu gourmand » : environ 8 fois la RAM de FileZilla au repos.
-- « Des milliers de fichiers par seconde » : vrai du code Rust, pas de l'application.
+- « Des milliers de fichiers par seconde » : vrai du code Rust, pas de l'application (un peu plus de 1 000).
 - Tout chiffre S3 absolu, ou toute comparaison avec Cyberduck et WinSCP, pas encore testés.
 
 **Phrase prête à l'emploi** : « Transferts SFTP de gros fichiers environ 5 fois plus rapides en envoi et 3 fois en
