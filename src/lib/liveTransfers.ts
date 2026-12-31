@@ -1,5 +1,5 @@
 import type { TransferItem } from '../types';
-import { MAX_CONCURRENT_TRANSFERS, destinationKey, holdsDestination, isFinishedStatus } from './transferQueue.ts';
+import { destinationKey, holdsDestination, isFinishedStatus } from './transferQueue.ts';
 
 /** Files of a folder transfer that are not finished yet, and those that made it. */
 export interface FolderCounts {
@@ -71,7 +71,7 @@ export class LiveTransfers {
    * A transfer whose destination is held by another one (active, or cancelled but still stopping
    * on the backend) waits for it: there is never more than one writer per destination.
    */
-  start(maxConcurrent: number = MAX_CONCURRENT_TRANSFERS, pausedGroupIds?: Set<string>): TransferItem[] {
+  start(maxConcurrent: number, pausedGroupIds?: Set<string>): TransferItem[] {
     const started: TransferItem[] = [];
     if (this.occupiedSlots >= maxConcurrent) return started;
     for (const tx of this.queued.values()) {

@@ -52,7 +52,6 @@ import {
   shouldRefreshAfterSettle,
 } from '../lib/transferGroups';
 import {
-  MAX_CONCURRENT_TRANSFERS,
   applyProgress,
   generateTransferId,
   isFinishedStatus,
@@ -60,6 +59,7 @@ import {
   prepareRetry,
 } from '../lib/transferQueue';
 import { LiveTransfers } from '../lib/liveTransfers';
+import { loadTransferLimit, saveTransferLimit } from '../lib/transferLimit';
 import {
   ConflictDecision,
   ConflictPrompt,
@@ -240,6 +240,10 @@ interface OrbitState {
   /** Re-queues a failed transfer; it resumes where the failed attempt stopped when possible. */
   retryTransfer: (id: string) => void;
   clearCompletedTransfers: () => void;
+  /** Number of transfers running at the same time. */
+  transferLimit: number;
+  /** Applies at once; when lowered, the running transfers go on to their end. */
+  setTransferLimit: (limit: number) => void;
   /** Starts queued transfers within the available concurrency slots. */
   processTransferQueue: () => void;
   uploadFile: (localPath: string, remotePath: string, fileName: string) => Promise<void>;
@@ -1864,15 +1868,9 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         g.id === groupId ? { ...g, paused: false } : g
       ),
     }));
-    const runningCount = latestTransfers(get).filter((t) => t.status === 'transferring').length;
-    let availableSlots = Math.max(0, MAX_CONCURRENT_TRANSFERS - runningCount);
+    // Paused transfers kept their slots: all of them can go on, even if the limit was lowered.
     for (const tx of latestTransfers(get)) {
-      if (tx.groupId === groupId && tx.status === 'paused') {
-        if (availableSlots > 0) {
-          get().resumeTransfer(tx.id);
-          availableSlots--;
-        }
-      }
+      if (tx.groupId === groupId && tx.status === 'paused') get().resumeTransfer(tx.id);
     }
     get().processTransferQueue();
   },
@@ -1922,11 +1920,18 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     resolve?.(decision);
   },
 
+  transferLimit: loadTransferLimit(),
+  setTransferLimit: (limit) => {
+    saveTransferLimit(limit);
+    set({ transferLimit: limit });
+    get().processTransferQueue();
+  },
+
   processTransferQueue: () => {
     const pausedGroupIds = new Set(
       get().transferGroups.filter((g) => g.paused).map((g) => g.id)
     );
-    const started = live.start(MAX_CONCURRENT_TRANSFERS, pausedGroupIds);
+    const started = live.start(get().transferLimit, pausedGroupIds);
     if (started.length === 0) return;
     schedulePublish();
     for (const tx of started) void runTransfer(get, tx);

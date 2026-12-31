@@ -1,8 +1,5 @@
 import type { TransferItem } from '../types';
 
-/** Maximum number of transfers running at the same time. */
-export const MAX_CONCURRENT_TRANSFERS = 3;
-
 export type TransferStatus = TransferItem['status'];
 
 type SchedulableTransfer = Pick<TransferItem, 'status' | 'direction' | 'remotePath' | 'localPath'> &

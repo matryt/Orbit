@@ -204,7 +204,8 @@ async fn main() {
             };
             connected = begin.elapsed();
             let (dir, _) = remote.trim_end_matches('/').rsplit_once('/').unwrap();
-            let transfers = run(storage, upload, local, remote, 3);
+            let parallel = if args.len() > 5 { number(5) } else { 3 };
+            let transfers = run(storage, upload, local, remote, parallel);
             listings = list_during(browsed, dir, transfers).await;
         }
         "proto-s3" => {

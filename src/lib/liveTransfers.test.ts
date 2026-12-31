@@ -59,9 +59,19 @@ describe('LiveTransfers', () => {
     assert.equal(live.publish(), null);
   });
 
+  it('starts nothing more after the limit was lowered, until enough transfers ended', () => {
+    const live = new LiveTransfers(['e', 'd', 'c', 'b', 'a'].map((id) => item(id)));
+    assert.equal(live.start(3).length, 3);
+    assert.deepEqual(live.start(2), []);
+    live.update('a', finish);
+    assert.deepEqual(live.start(2), []);
+    live.update('b', finish);
+    assert.deepEqual(live.start(2).map((t) => t.id), ['d']);
+  });
+
   it('is idle only once the backend calls have returned', () => {
     const live = new LiveTransfers([item('a')]);
-    live.start();
+    live.start(1);
     live.update('a', (t) => ({ ...t, status: 'cancelled' }));
     assert.equal(live.isIdle, false);
     live.update('a', (t) => ({ ...t, inFlight: false }));

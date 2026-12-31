@@ -33,6 +33,10 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
   - La vérification des mises à jour et le téléchargement des mises à jour intégrées passent par ce proxy (le téléchargement est désormais piloté par le backend).
   - Option pour y faire passer aussi les connexions SFTP et S3 qui n'ont pas leur propre proxy, avec une liste d'hôtes joints directement (`localhost`, `.intranet.fr`, `*.lan`...). Un proxy défini dans une connexion reste prioritaire ; S3 n'accepte qu'un proxy HTTP.
 
+* **Transferts simultanés réglables** :
+  - Orbit transfère maintenant 8 fichiers à la fois au lieu de 3. Vers un serveur à 30 ms de latence, un dossier de petits fichiers s'envoie environ 2,6 fois plus vite et se reçoit environ 1,6 fois plus vite.
+  - Le nombre se choisit de 1 à 10 dans Réglages > Général, à baisser si un serveur refuse ou coupe des transferts. Le changement s'applique tout de suite ; les fichiers en cours vont à leur terme.
+
 * **Erreurs d'interface contenues** :
   - Une erreur d'affichage ne vide plus la fenêtre : seule la partie touchée (barre latérale, en-tête, explorateur, transferts ou modale) est remplacée par un message, avec un bouton pour réessayer ou fermer. Si toute l'interface est touchée, un écran de secours propose de réessayer, de recharger ou de fermer Orbit.
   - Les détails techniques peuvent être relus puis copiés pour signaler le problème ; rien n'est envoyé automatiquement.
