@@ -205,6 +205,32 @@ avec une connexion par transfert, d'où son avance à 30 ms.
 
 Je commencerais par 1 et 6, faits ensemble : quelques lignes, et le plus gros écart avec les autres disparaît.
 
+## Après le premier correctif : réglages SFTP
+
+Les chiffres du reste du rapport datent d'avant ce correctif. Il porte les écritures en vol à 64,
+la fenêtre SSH à 16 Mio, le tampon à 256 Kio et le délai de réponse à 30 s. Seul Orbit a été
+remesuré, sur la même machine ; les autres clients gardent leurs chiffres.
+
+| Médianes (moteur seul, 5 répétitions) | Avant | Après |
+|---|---|---|
+| Gros fichier, 0 ms, envoi / réception (Mio/s) | 516 / 422 | 592 / 612 |
+| Gros fichier, 30 ms, envoi / réception (Mio/s) | 10,3 / 30,3 | 50,6 / 95,9 |
+| Gros fichier, 100 ms, envoi / réception (Mio/s) | 3,2 / 9,5 | 15,8 / 31,6 |
+| 5 000 petits fichiers, 0 ms, envoi / réception (fichiers/s) | 3 582 / 2 030 | 3 631 / 3 034 |
+| **Vraie interface**, 100 ms, envoi / réception (Mio/s, 3 répétitions) | 3,2 / 9,9 | 16,5 / 35,4 |
+
+- **Lectures laissées à 16** : le prototype va plus vite avec 32 ou 64, mais chaque lecture demandée
+  en plus fait attendre le reste de la session sur une connexion lente.
+- **Connexion lente (essai unique)** : avant, trois téléchargements simultanés échouaient à 8 et
+  4,8 Mbit/s, le délai de 10 s étant dépassé. Ils aboutissent avec 30 s.
+- **Contrepartie** : navigation et transferts partagent une session. Pendant trois envois, lister un
+  dossier prend plus longtemps (essai unique, 1 à 5 listages par cas) : 8,5 → 25 s à 8 Mbit/s et
+  5 → 12 s à 20 Mbit/s, entre 16 et 64 écritures en vol. Une session séparée pour la navigation
+  devrait éviter cette attente ; ce n'est pas encore fait.
+
+Mesures : `results/sftp-tuned.jsonl` et `results/sftp-tuned-gui.jsonl`. Les essais sur connexion
+lente ont été faits avec des scripts jetables, non conservés ici.
+
 ## Ce qu'on peut dire en public
 
 **Honnête aujourd'hui**, en citant la méthode :

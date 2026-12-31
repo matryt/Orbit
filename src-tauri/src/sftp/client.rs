@@ -33,14 +33,46 @@ use crate::transfer::{
 
 /// Verrou global pour sérialiser les opérations de vérification et d'enregistrement dans ~/.ssh/known_hosts
 /// afin d'éviter les conditions de concurrence (race conditions) entre connexions concurrentes.
-/// Chunk size used for SFTP reads/writes during transfers.
-const TRANSFER_CHUNK_SIZE: usize = 64 * 1024;
+/// Chunk size used for SFTP reads/writes during transfers. A write request carries slightly less
+/// than 32 KiB: each chunk ends with a small request, so short chunks waste pipeline slots.
+const TRANSFER_CHUNK_SIZE: usize = 256 * 1024;
+
+/// Data the server may send before waiting for us, shared by the transfers of a connection.
+/// It caps downloads at this size per round trip: the 2 MiB of russh gave 10 MiB/s at 100 ms.
+const SSH_WINDOW_SIZE: u32 = 16 * 1024 * 1024;
+
+/// Write requests in flight per file: 2 MiB, the window that OpenSSH servers grant.
+/// The price: on a slow link, folder listings wait behind the data queued by running uploads.
+const MAX_CONCURRENT_WRITES: usize = 64;
+const MAX_WRITE_PACKET_LEN: u32 = 32 * 1024;
+
+/// Read requests in flight per file, of up to 256 KiB. More would be faster on distant servers,
+/// but on a slow link folder listings wait behind the data already requested.
+const MAX_CONCURRENT_READS: usize = 16;
+
+/// Time allowed for each reply. It includes the data queued before it, which takes a while on a
+/// slow link with several transfers.
+const REQUEST_TIMEOUT_SECS: u64 = 30;
+
+fn sftp_config() -> russh_sftp::client::Config {
+    russh_sftp::client::Config {
+        max_concurrent_reads: MAX_CONCURRENT_READS,
+        max_concurrent_writes: MAX_CONCURRENT_WRITES,
+        max_write_packet_len: MAX_WRITE_PACKET_LEN,
+        request_timeout_secs: REQUEST_TIMEOUT_SECS,
+        ..Default::default()
+    }
+}
 
 /// How far back an interrupted upload restarts from the size of its remote temporary file.
-/// SFTP writes are pipelined (up to 16 requests of at most 256 KiB in flight), so the bytes
-/// just below the reported size may not all have been written: re-sending this margin
-/// guarantees the resumed file has no hole.
+/// SFTP writes are pipelined (see [`MAX_CONCURRENT_WRITES`]), so the bytes just below the
+/// reported size may not all have been written: re-sending this margin guarantees the resumed
+/// file has no hole.
 const UPLOAD_RESUME_MARGIN: u64 = 8 * 1024 * 1024;
+const _: () = assert!(
+    MAX_CONCURRENT_WRITES as u64 * MAX_WRITE_PACKET_LEN as u64 <= UPLOAD_RESUME_MARGIN,
+    "a resumed upload could keep a hole"
+);
 
 /// Time allowed for the round trip that checks an SFTP session is still answering.
 const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1252,6 +1284,7 @@ impl SftpProvider {
             keepalive_interval: Some(Duration::from_secs(30)),
             keepalive_max: 3,
             nodelay: true,
+            window_size: SSH_WINDOW_SIZE,
             ..Default::default()
         });
 
@@ -1571,7 +1604,7 @@ impl SftpProvider {
                 }
             }
 
-            match SftpSession::new(channel.into_stream()).await {
+            match SftpSession::new_with_config(channel.into_stream(), sftp_config()).await {
                 Ok(s) => {
                     logs.push(LogLine::ok("sftp.sudo_ready"));
                     s
@@ -1611,7 +1644,7 @@ impl SftpProvider {
                 }
             }
 
-            match SftpSession::new(channel.into_stream()).await {
+            match SftpSession::new_with_config(channel.into_stream(), sftp_config()).await {
                 Ok(s) => {
                     logs.push(LogLine::ok("sftp.ready"));
                     s

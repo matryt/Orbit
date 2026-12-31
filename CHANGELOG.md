@@ -45,6 +45,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### 🐛 Corrections
 
+* **Transferts SFTP lents vers les serveurs éloignés** : Orbit garde davantage de données en route. À 100 ms de latence, l'envoi d'un gros fichier est environ 5 fois plus rapide et la réception environ 3 fois. Sur une connexion lente, plusieurs téléchargements simultanés n'échouent plus parce que le serveur tarde à répondre.
 * **Aperçu SFTP tronqué** : les fichiers de plus de 255 Kio n'étaient affichés qu'en partie ; l'aperçu lit maintenant jusqu'à la limite demandée.
 * **Dossiers sur SeaweedFS (S3)** : copier ou renommer un dossier créé explicitement échouait (`NoSuchKey`), et un dossier supprimé ou renommé restait affiché vide.
 * **Envoi vers un conteneur Kubernetes** : sur certains clusters (constaté avec k3s 1.36), l'envoi d'un fichier de plus de quelques dizaines de Kio échouait (« incomplete upload »).
