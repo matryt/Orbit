@@ -20,9 +20,11 @@ Orbit is a free, open-source desktop client for SFTP and S3-compatible storage. 
 | Shared profile sources (file paths) and your local customizations of shared profiles | `shared_sources.json` and `overrides.json` in the configuration folder | Until you remove the source or reset the customization |
 | Interface preferences: theme, language, collapsed folders, postponed updates | Local storage of the application's web view | Until you delete the application data |
 | Files opened with "Edit locally" | `local-edit` in the cache folder | Deleted when you finish editing, disconnect or quit. Copies left by a crash or forced quit are deleted at the next launch |
-| OpenSSH copies of PuTTY (`.ppk`) keys, created only when you open such a connection in an external terminal | `terminal-keys` in Orbit's key cache folder | **Kept until you delete them.** A copy is encrypted with your passphrase if the original key was, and unencrypted if the original was not |
+| OpenSSH copies of PuTTY (`.ppk`) keys, created only at your initiative (see below) | `terminal-keys` in Orbit's key cache folder | **Kept until you delete them.** A copy is encrypted with your passphrase if the original key was, and unencrypted if the original was not |
 | Partially downloaded files | Next to the destination you chose | Removed when you abandon the transfer or quit normally. A crash can leave one behind |
 | Public host keys of SSH servers you accept | `~/.ssh/known_hosts`, shared with other SSH tools | Until you remove them |
+
+**About PuTTY keys:** Orbit never converts a key on its own. A copy is created only when you choose to open a connection that uses a `.ppk` key in an external terminal, because the OpenSSH client run in that terminal cannot read this format. The copy stays on your computer, and your original key is not modified. If you do not use this feature with a `.ppk` key, no copy is created. You can delete the copies at any time; Orbit creates a new one the next time you use the feature.
 
 Files you download are saved where you choose and remain there until you delete them. Orbit also reads your SSH keys, SSH configuration and local files when a feature you use needs them.
 
