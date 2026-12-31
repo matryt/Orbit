@@ -476,6 +476,18 @@ pub enum SshStream {
     Channel(ChannelStream<russh::client::Msg>),
 }
 
+impl SshStream {
+    /// Sends small packets at once. By default the system holds them until the previous one is
+    /// acknowledged, which a server can delay by 40 ms: small files then wait at every step.
+    /// The `nodelay` option of russh does nothing here, as we open the connection ourselves.
+    fn tcp(stream: tokio::net::TcpStream) -> Self {
+        if let Err(e) = stream.set_nodelay(true) {
+            log::warn!("Cannot disable the TCP send delay: {e}");
+        }
+        Self::Tcp(stream)
+    }
+}
+
 impl tokio::io::AsyncRead for SshStream {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
@@ -1304,7 +1316,6 @@ impl SftpProvider {
             inactivity_timeout: None,
             keepalive_interval: Some(Duration::from_secs(30)),
             keepalive_max: 3,
-            nodelay: true,
             window_size: SSH_WINDOW_SIZE,
             ..Default::default()
         });
@@ -1457,7 +1468,7 @@ impl SftpProvider {
             );
 
             let (mut b_handle, b_key_status) = Self::connect_ssh_over_stream(
-                SshStream::Tcp(tcp_stream),
+                SshStream::tcp(tcp_stream),
                 &initial_host,
                 initial_port,
                 Arc::clone(&ssh_config),
@@ -1549,7 +1560,7 @@ impl SftpProvider {
             let stream = SshStream::Channel(direct_channel.into_stream());
             (stream, Some(b_handle))
         } else {
-            (SshStream::Tcp(tcp_stream), None)
+            (SshStream::tcp(tcp_stream), None)
         };
 
         // 3. SSH negotiation with the target server
@@ -3532,6 +3543,19 @@ docker:x:999:ubuntu,mathieu
         assert!(!res);
         let current_status = status.lock().await.clone();
         assert!(matches!(current_status, Some(HostKeyStatus::Rejected(_))));
+    }
+
+    #[tokio::test]
+    async fn ssh_connections_send_small_packets_at_once() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        assert!(!stream.nodelay().unwrap());
+        let SshStream::Tcp(stream) = SshStream::tcp(stream) else {
+            unreachable!()
+        };
+        assert!(stream.nodelay().unwrap());
     }
 
     #[test]

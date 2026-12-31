@@ -362,9 +362,29 @@ Médianes de 3 pour les petits fichiers à 100 ms et les gros à 0 ms, moyennes 
 - **Pas testé à 8** : Kubernetes, qui lance un `kubectl` par transfert, et les serveurs qui limitent le débit
   ou les demandes par compte.
 
+## Après le cinquième correctif : petits paquets envoyés sans attendre
+
+Orbit demandait `nodelay` à russh, mais russh ne l'applique que dans `connect`, pas dans `connect_stream`,
+qu'Orbit utilise. Le système retenait donc les petits paquets (algorithme de Nagle) jusqu'à l'acquittement du
+précédent, que le serveur peut différer de 40 ms. C'est l'effet constaté plus haut dans « Petits fichiers avec
+latence ». Orbit règle maintenant l'option lui-même sur la connexion.
+
+Avant et après, exécutions alternées, médianes de 3 (9 pour l'interface à 0 ms), fichiers/s, SHA-256 vérifié :
+
+| | Envoi avant | Envoi après | Réception avant | Réception après |
+|---|---|---|---|---|
+| Vraie interface, 5 000 fichiers, 0 ms | 1 883 | 1 947 | 1 631 | 1 737 |
+| Vraie interface, 300 fichiers, 30 ms | 28,9 | **47,4** | 24,7 | **42,2** |
+| Moteur seul, 300 fichiers, 30 ms, 3 transferts | 10,3 | **19,3** | 13,8 | **23,4** |
+| Moteur seul, 300 fichiers, 30 ms, 8 transferts | 30,0 | **50,1** | 25,7 | **37,7** |
+| Moteur seul, 100 fichiers, 100 ms, 8 transferts | 13,1 | 14,2 | 8,9 | 9,5 |
+
+La machine était plus rapide que pour la section précédente : ne comparer que les colonnes d'un même tableau.
+Sur une connexion lente (4,8 et 20 Mbit/s, un essai par cas), le débit et l'ouverture des dossiers ne changent pas.
+
 ## Ce qu'on peut dire en public
 
-À jour après les quatre correctifs. « Par rapport à avant » désigne Orbit 0.7.0.
+À jour après les cinq correctifs. « Par rapport à avant » désigne Orbit 0.7.0.
 
 **Honnête aujourd'hui**, en citant la méthode :
 - « Vers un serveur éloigné, les gros fichiers partent environ 5 fois plus vite qu'avant et arrivent environ
@@ -387,8 +407,8 @@ Médianes de 3 pour les petits fichiers à 100 ms et les gros à 0 ms, moyennes 
 
 **À éviter**
 - « Plus rapide que FileZilla », sans précision : avec 5 000 petits fichiers en réseau local, Orbit est passé
-  d'environ 90 à 1 250 fichiers/s en envoi et 1 298 en réception, contre 1 425 et 1 015 pour FileZilla. Avec
-  30 ms de latence : 28,6 et 23,2, contre 23,1 et 15,7. Mais FileZilla a été mesuré sur une autre machine, et
+  d'environ 90 à 1 250 - 1 950 fichiers/s en envoi et 1 300 - 1 740 en réception selon le moment, contre 1 425 et 1 015 pour FileZilla. Avec
+  30 ms de latence : 47,4 et 42,2, contre 23,1 et 15,7. Mais FileZilla a été mesuré sur une autre machine, et
   réglé sur 3 transferts contre 8 pour Orbit. À comparer sur la même machine avant d'en parler.
 - « Plus rapide que rclone » en SFTP : à 100 ms, il reçoit un gros fichier à 37 Mio/s avec ses réglages par défaut.
 - « Navigation plus fluide que FileZilla » pendant les transferts : pas comparée. FileZilla ouvre une
