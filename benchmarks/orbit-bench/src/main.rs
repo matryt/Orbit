@@ -1,18 +1,21 @@
 //! Measures Orbit's storage providers without the interface.
 //!
 //!     orbit-bench sftp|s3 PORT up|down LOCAL REMOTE [PARALLEL]
+//!     orbit-bench browse|browse2 PORT up|down LOCAL REMOTE
 //!     orbit-bench proto-s3 PORT up|down LOCAL REMOTE PARTS_IN_FLIGHT
 //!     orbit-bench proto-sftp PORT up|down LOCAL REMOTE REQUESTS WRITE_KIB WINDOW_KIB default|aes-gcm
 //!
 //! `sftp` / `s3` call the code the application runs. A folder is transferred as the interface
 //! does it: listing, folder creation, then PARALLEL (3) files at a time on one session.
+//! `browse` lists the parent of REMOTE again and again while the folder is transferred, and
+//! prints the time of each listing. `browse2` does it from a second SSH connection.
 //! `proto-*` are prototypes of possible improvements: they are NOT what Orbit does today.
 //! Prints one JSON line: connection time and transfer time, in seconds.
 mod proto;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use orbit_lib::models::{
@@ -146,6 +149,32 @@ async fn run(
     }
 }
 
+/// Seconds taken by each listing made while `transfers` runs. The first seconds are left out:
+/// the queues are still filling up.
+async fn list_during(
+    storage: Arc<dyn StorageProvider>,
+    dir: &str,
+    transfers: impl Future<Output = ()>,
+) -> Vec<f64> {
+    // Reads the user names, kept afterwards, as the application does when it connects.
+    storage.list_dir(dir).await.unwrap();
+    let mut times = Vec::new();
+    let listings = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        loop {
+            let begin = Instant::now();
+            storage.list_dir(dir).await.unwrap();
+            times.push(begin.elapsed().as_secs_f64());
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    };
+    tokio::select! {
+        () = transfers => {}
+        () = listings => {}
+    }
+    times
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -156,6 +185,7 @@ async fn main() {
 
     let begin = Instant::now();
     let connected;
+    let mut listings = Vec::new();
     match args[0].as_str() {
         kind @ ("sftp" | "s3") => {
             let storage: Arc<dyn StorageProvider> = match kind {
@@ -165,6 +195,17 @@ async fn main() {
             connected = begin.elapsed();
             let parallel = if args.len() > 5 { number(5) } else { 3 };
             run(storage, upload, local, remote, parallel).await;
+        }
+        kind @ ("browse" | "browse2") => {
+            let storage: Arc<dyn StorageProvider> = Arc::new(sftp(port).await);
+            let browsed = match kind {
+                "browse" => storage.clone(),
+                _ => Arc::new(sftp(port).await),
+            };
+            connected = begin.elapsed();
+            let (dir, _) = remote.trim_end_matches('/').rsplit_once('/').unwrap();
+            let transfers = run(storage, upload, local, remote, 3);
+            listings = list_during(browsed, dir, transfers).await;
         }
         "proto-s3" => {
             let storage = s3(port).await;
@@ -180,7 +221,7 @@ async fn main() {
     }
     let total = begin.elapsed();
     println!(
-        "{{\"connect_s\":{:.4},\"transfer_s\":{:.4}}}",
+        "{{\"connect_s\":{:.4},\"transfer_s\":{:.4},\"listings_s\":{listings:.3?}}}",
         connected.as_secs_f64(),
         (total - connected).as_secs_f64()
     );

@@ -30,6 +30,15 @@ python3 tables.py
 ./servers.sh stop
 ```
 
+Ouvrir un dossier pendant trois transferts, sur une connexion lente (environ 1 min par commande, après
+`servers.sh start`) :
+
+```sh
+source env.sh
+python3 browse.py results/browse.jsonl ma-version                  # comme Orbit : une connexion SSH
+python3 browse.py results/browse.jsonl ma-version --mode browse2   # navigation sur une 2e connexion
+```
+
 ## Fichiers
 
 | Fichier | Rôle |
@@ -39,6 +48,7 @@ python3 tables.py
 | `orbit-bench/` | appelle les providers Rust d'Orbit sans l'interface ; `proto.rs` contient les prototypes d'améliorations |
 | `bench.py` | débit, CPU et RAM de chaque client |
 | `proto.py` | gain estimé des améliorations |
+| `slow_relay.rs`, `browse.py` | relais TCP qui limite le débit, et temps d'ouverture d'un dossier pendant trois transferts |
 | `gui-session.sh`, `gui.py` | transferts dans la vraie interface, démarrage, RAM au repos |
 | `diagnose.py` | part du rendu et du JavaScript dans la lenteur de l'interface |
 | `small_files.py` | allers-retours par petit fichier selon le nombre de transferts simultanés |

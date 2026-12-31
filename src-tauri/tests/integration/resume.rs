@@ -155,8 +155,9 @@ async fn pending_uploads(root: &str) -> Vec<String> {
 /// A retry that only sends what is missing moves clearly less than the whole file.
 fn assert_resumed(moved: u64) {
     let missing = (SIZE - BREAK_AT) as u64;
-    // S3 sends the interrupted part again; SFTP steps back a little for safety.
-    let most = missing + 9 * MIB as u64;
+    // S3 sends the interrupted 8 MiB part again. SFTP steps back 8 MiB for safety, from what the
+    // server wrote: up to 2 MiB more were on their way when the connection broke.
+    let most = missing + 11 * MIB as u64;
     assert!(moved < most, "{moved} bytes moved, at most {most} expected");
 }
 

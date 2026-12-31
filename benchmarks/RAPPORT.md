@@ -223,13 +223,59 @@ remesuré, sur la même machine ; les autres clients gardent leurs chiffres.
   en plus fait attendre le reste de la session sur une connexion lente.
 - **Connexion lente (essai unique)** : avant, trois téléchargements simultanés échouaient à 8 et
   4,8 Mbit/s, le délai de 10 s étant dépassé. Ils aboutissent avec 30 s.
-- **Contrepartie** : navigation et transferts partagent une session. Pendant trois envois, lister un
-  dossier prend plus longtemps (essai unique, 1 à 5 listages par cas) : 8,5 → 25 s à 8 Mbit/s et
-  5 → 12 s à 20 Mbit/s, entre 16 et 64 écritures en vol. Une session séparée pour la navigation
-  devrait éviter cette attente ; ce n'est pas encore fait.
+- **Contrepartie** : navigation et transferts partageaient une session. Pendant trois envois, lister un
+  dossier prenait plus longtemps (essai unique, 1 à 5 listages par cas) : 8,5 → 25 s à 8 Mbit/s et
+  5 → 12 s à 20 Mbit/s, entre 16 et 64 écritures en vol. Voir la section suivante.
 
 Mesures : `results/sftp-tuned.jsonl` et `results/sftp-tuned-gui.jsonl`. Les essais sur connexion
 lente ont été faits avec des scripts jetables, non conservés ici.
+
+## Après le deuxième correctif : navigation séparée des transferts
+
+Les transferts passent par un second canal SFTP de la même connexion SSH, ouvert au premier transfert.
+Si le serveur le refuse (`MaxSessions 1`), ils reprennent le canal de la navigation, comme avant.
+
+**Ouvrir un dossier pendant trois transferts** (secondes, médiane ; 30 ms de latence) :
+
+| Connexion, sens des transferts | Une session (avant) | **Deux canaux (Orbit)** | Deux connexions SSH | Deux canaux, moins de données en route (prototype) |
+|---|---|---|---|---|
+| 8 Mbit/s, envoi | 20,7 | **8,6** | 0,7 | 1,5 |
+| 8 Mbit/s, réception | 41,9 | **12,8** | 0,7 | 2,6 |
+| 20 Mbit/s, envoi | 9,4 | **3,5** | 0,35 | 0,6 |
+| 20 Mbit/s, réception | 20,4 | **5,2** | 0,35 | 1,1 |
+
+Le lien reste occupé à plus de 90 % dans tous les cas. Deux exécutions par cas, une seule pour le prototype ;
+de 2 à 100 listages par case, les cas les plus lents en ayant le moins.
+
+- **Le second canal ne suffit pas à rendre la navigation fluide.** Les deux canaux partagent une connexion
+  TCP : une demande attend derrière ce qui est déjà parti pour les transferts, jusqu'à 2 Mio à l'envoi (la
+  fenêtre d'OpenSSH), soit 2 s à 8 Mbit/s. Or ouvrir un dossier demande quatre allers-retours successifs.
+- **Une deuxième connexion SSH** règle le problème, mais elle refait l'authentification :
+  confirmation de l'agent ou notification MFA une seconde fois (Orbit ne gère pas les codes MFA à saisir), limites de connexions du serveur, et
+  derrière un bastion il faut aussi une deuxième connexion au bastion. La clé d'hôte, elle, peut être
+  comparée à celle de la première connexion, sans nouvelle question.
+- **Piste sans nouvelle authentification** : adapter les données en route à la vitesse du lien. Le
+  prototype les limite à 4 écritures et 1 lecture par fichier. Ces valeurs fixes ne conviennent pas à Orbit :
+  à 100 ms, 4 écritures plafonnent l'envoi d'un fichier à environ 1,2 Mio/s (calcul).
+
+**Débit**, avant et après, sur la même machine (plus lente que celle du reste du rapport), médianes de 5 :
+
+| | Envoi avant | Envoi après | Réception avant | Réception après |
+|---|---|---|---|---|
+| Gros fichier, 0 ms (Mio/s) | 402 | 396 | 424 | 420 |
+| Gros fichier, 30 ms (Mio/s) | 48,8 | 47,2 | 90,5 | 83,8 |
+| Gros fichier, 100 ms (Mio/s) | 15,6 | 15,2 | 30,3 | 28,7 |
+| 5 000 petits fichiers, 0 ms (fichiers/s) | 2 509 | 2 533 | 2 133 | 2 096 |
+| 300 petits fichiers, 30 ms (fichiers/s) | 9,9 | 9,9 | 13,5 | 12,7 |
+| 100 petits fichiers, 100 ms (fichiers/s) | 5,4 | 5,3 | 5,8 | 5,7 |
+
+L'écart avec latence est surtout l'ouverture du canal, payée une fois par connexion : 0,2 s à 30 ms et 0,4 à 0,5 s à
+100 ms sur un gros fichier, quel que soit le sens. Il pèse ici parce que chaque mesure ne dure que quelques secondes.
+Exception : la réception de 300 petits fichiers à 30 ms perd 1,4 s, dans la dispersion des mesures (11,6 à 14,2 fichiers/s avant).
+
+Le relais (`slow_relay.rs`) partage le lien entre les connexions avec une file de 128 Kio. Une box qui met
+bien plus de données en attente ralentirait aussi une deuxième connexion. Mesures : `results/browse.jsonl` et
+`results/sftp-channel.jsonl`.
 
 ## Ce qu'on peut dire en public
 
