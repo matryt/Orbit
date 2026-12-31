@@ -316,19 +316,41 @@ Mesures : `results/browse.jsonl` (`paced` et `channel-rerun`) et `results/sftp-p
 
 ## Ce qu'on peut dire en public
 
+À jour après les trois correctifs SFTP. « Par rapport à avant » désigne Orbit 0.7.0.
+
 **Honnête aujourd'hui**, en citant la méthode :
+- « Vers un serveur éloigné, les gros fichiers partent environ 5 fois plus vite qu'avant et arrivent environ
+  3 fois plus vite » : à 100 ms de latence, 3,2 → 15 Mio/s en envoi et 9,5 → 28 en réception.
+- « On peut parcourir ses dossiers pendant les transferts, même sur une connexion lente » : 9 à 42 s → environ
+  1 s pendant trois transferts. Préciser : lien simulé de 8 à 20 Mbit/s, moteur seul, et serveur qui accepte
+  deux canaux.
 - « Le contenu des fichiers a été vérifié par somme de contrôle après chaque transfert mesuré. »
-- « Le moteur de transfert d'Orbit, écrit en Rust, utilise moins de 60 Mio de mémoire » : providers seuls,
-  à ne jamais présenter comme la mémoire de l'application.
+- « Le moteur SFTP d'Orbit, écrit en Rust, utilise moins de 20 Mio de mémoire » (17,2 au maximum), ou « moins de
+  60 Mio » avec S3 : providers seuls, à ne jamais présenter comme la mémoire de l'application.
 - « Téléchargement S3 rapide : au moins au niveau de rclone dans nos tests », en précisant serveur local et
   sans TLS.
 - « Le binaire fait environ 25 Mo », en précisant qu'il s'appuie sur WebKitGTK.
 
+**À remesurer avant de le publier**
+- « Au niveau de FileZilla pour un gros fichier vers un serveur éloigné » : dans la vraie interface, à 100 ms,
+  16,5 Mio/s pour les deux en envoi, et 35,4 contre 28,5 en réception. Mais FileZilla date de la première
+  campagne, et Orbit d'avant les deux derniers correctifs, qui coûtent quelques pour cent en réception.
+  Mesurer les deux applications le même jour, avec la version à publier.
+
 **À éviter**
-- « Plus rapide que FileZilla » : faux dans l'application pour tous les cas SFTP comparés.
+- « Plus rapide que FileZilla », sans précision : avec 5 000 petits fichiers en réseau local, l'interface
+  d'Orbit traitait environ 90 fichiers/s, contre 1 015 à 1 425. Ce frein n'est pas corrigé.
+- « Plus rapide que rclone » en SFTP : à 100 ms, il reçoit un gros fichier à 37 Mio/s avec ses réglages par défaut.
+- « Navigation plus fluide que FileZilla » pendant les transferts : pas comparée. FileZilla ouvre une
+  connexion par transfert, donc il n'a probablement pas ce problème.
 - « Léger » ou « peu gourmand » : environ 8 fois la RAM de FileZilla au repos.
 - « Des milliers de fichiers par seconde » : vrai du code Rust, pas de l'application.
 - Tout chiffre S3 absolu, ou toute comparaison avec Cyberduck et WinSCP, pas encore testés.
+
+**Phrase prête à l'emploi** : « Transferts SFTP de gros fichiers environ 5 fois plus rapides en envoi et 3 fois en
+réception vers les serveurs éloignés, et des dossiers qui s'ouvrent en environ une seconde pendant les
+transferts, même sur une connexion lente. » En note : « Par rapport à Orbit 0.7.0. Débit à 100 ms de latence ;
+navigation pendant trois transferts, sur un lien simulé de 8 à 20 Mbit/s. »
 
 ## Méthode
 
