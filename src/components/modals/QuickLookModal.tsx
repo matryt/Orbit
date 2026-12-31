@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields, useOrbitStore } from '../../store/useOrbitStore';
 import { FileIcon } from '../explorer/FileIcon';
 import { formatBytes, formatDate } from '../../lib/utils';
 import { storageApi } from '../../services/storageApi';
@@ -8,7 +8,12 @@ import { X, Copy, Loader2, Folder } from 'lucide-react';
 import { errorMessage } from '../../i18n/errors';
 
 export const QuickLookModal: React.FC = () => {
-  const { quickLookFile, setQuickLookFile, activeProfileId, activePane } = useOrbitStore();
+  const { quickLookFile, setQuickLookFile, activeProfileId, activePane } = useOrbitFields(
+    'quickLookFile',
+    'setQuickLookFile',
+    'activeProfileId',
+    'activePane',
+  );
   const locale = useOrbitStore((s) => s.resolvedLanguage);
   const { t } = useTranslation('modals');
   const [content, setContent] = useState<string>('');

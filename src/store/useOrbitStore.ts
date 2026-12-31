@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ConnectionProfile, FileEntry, HistoryFileFailure, K8sTerminalAction, HistorySettings, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult, UpdateInstallPhase } from '../types';
@@ -55,10 +56,10 @@ import {
   applyProgress,
   generateTransferId,
   isFinishedStatus,
-  pickTransfersToStart,
   canRetry,
   prepareRetry,
 } from '../lib/transferQueue';
+import { LiveTransfers } from '../lib/liveTransfers';
 import {
   ConflictDecision,
   ConflictPrompt,
@@ -68,6 +69,7 @@ import {
   splitDestination,
 } from '../lib/transferConflicts';
 import { errorMessage } from '../i18n/errors';
+import { isBackendError } from '../lib/backendError';
 import { toStoredError } from '../lib/history';
 import { recordOperation, setHistoryRecordedListener, setHistoryRecording, trackTransfers } from '../services/historyRecorder';
 import { logger } from '../lib/logger';
@@ -370,13 +372,68 @@ type StoreGet = () => OrbitState;
 /** Cancellations requested before the backend registered the transfer. */
 const pendingCancels = new Set<string>();
 
+function requestCancel(id: string) {
+  // The transfer may not be registered on the Rust side yet: retry as soon
+  // as the first progress event arrives.
+  pendingCancels.add(id);
+  storageApi.cancelTransfer(id).catch(() => {});
+}
+
+/**
+ * State of the transfers while they run. `transfers` in the store is a copy for the interface and
+ * the history, refreshed at most every `PUBLISH_INTERVAL_MS`: publishing each step of each file
+ * would redraw the interface thousands of times per second.
+ *
+ * Outside of `runTransfer` and `processTransferQueue`, read the list with `latestTransfers` and
+ * replace it with `setTransfers`: both publish the pending updates first, so an action never
+ * works on an outdated state.
+ */
+const live = new LiveTransfers();
+const PUBLISH_INTERVAL_MS = 100;
+let publishTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPublishAt = -Infinity;
+
+function publishTransfers() {
+  if (publishTimer !== null) clearTimeout(publishTimer);
+  publishTimer = null;
+  const transfers = live.publish();
+  if (!transfers) return;
+  lastPublishAt = performance.now();
+  useOrbitStore.setState({ transfers });
+}
+
+/** Publishes now if nothing was published lately, otherwise once the interval has elapsed. */
+function schedulePublish() {
+  if (publishTimer !== null) return;
+  const wait = lastPublishAt + PUBLISH_INTERVAL_MS - performance.now();
+  if (wait <= 0) publishTransfers();
+  else publishTimer = setTimeout(publishTransfers, wait);
+}
+
+function latestTransfers(get: StoreGet): TransferItem[] {
+  publishTransfers();
+  return get().transfers;
+}
+
+/** Store update that replaces `transfers`; visible at once, and taken into account by `live`. */
+function setTransfers(set: StoreSet, fn: (state: OrbitState) => Partial<OrbitState>) {
+  publishTransfers();
+  set(fn);
+  live.sync(useOrbitStore.getState().transfers);
+}
+
+/** Update of a running transfer, published with the next batch. */
+function updateLiveTransfer(id: string, change: (tx: TransferItem) => TransferItem) {
+  if (live.update(id, change)) schedulePublish();
+}
+
 function updateTransfer(
   set: StoreSet,
   id: string,
   patch: Partial<TransferItem>,
   onlyIfStatus?: TransferItem['status'][]
 ) {
-  set((state) => ({
+  setTransfers(set, (state) => ({
     transfers: state.transfers.map((tx) =>
       tx.id === id && (!onlyIfStatus || onlyIfStatus.includes(tx.status)) ? { ...tx, ...patch } : tx
     ),
@@ -423,7 +480,7 @@ function buildTransferItem(
 function enqueueTransferBatch(set: StoreSet, get: StoreGet, batch: EnqueueParams[], profileId: string) {
   if (batch.length === 0) return;
   const items = buildTransferItems(get, batch, profileId);
-  set((state) => ({
+  setTransfers(set, (state) => ({
     transfers: [...items, ...state.transfers],
     isTransferDrawerOpen: true,
     transferDrawerTab: 'transfers',
@@ -486,7 +543,7 @@ async function loadTakenNames(
   dir: string,
   profileId: string
 ): Promise<NameSet> {
-  const pendingBefore = pendingDestinations(get().transfers, direction, dir, profileId);
+  const pendingBefore = pendingDestinations(latestTransfers(get), direction, dir, profileId);
   let names: string[] = [];
   try {
     const entries =
@@ -497,7 +554,7 @@ async function loadTakenNames(
   } catch {
     // Missing or unreadable directory: no known conflict, the transfer will report the real error.
   }
-  const pendingAfter = pendingDestinations(get().transfers, direction, dir, profileId);
+  const pendingAfter = pendingDestinations(latestTransfers(get), direction, dir, profileId);
   return new NameSet(direction === 'download', [...names, ...pendingBefore, ...pendingAfter]);
 }
 
@@ -518,14 +575,15 @@ function planBatch<T extends TransferRequest>(
   });
 }
 
-async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
+const NO_FOLDER = { unfinished: 0, completed: 0 };
+
+async function runTransfer(get: StoreGet, tx: TransferItem) {
+  let outcome: Partial<TransferItem>;
   const onProgress = (p: BackendTransferProgress) => {
     if (pendingCancels.has(tx.id)) {
       storageApi.cancelTransfer(tx.id).catch(() => {});
     }
-    set((state) => ({
-      transfers: state.transfers.map((t) => (t.id === tx.id ? applyProgress(t, p) : t)),
-    }));
+    updateLiveTransfer(tx.id, (t) => applyProgress(t, p));
   };
 
   try {
@@ -535,32 +593,56 @@ async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
       await storageApi.downloadFile(tx.profileId ?? undefined, tx.id, tx.remotePath, tx.localPath, onProgress);
     }
     // The file made it: show it as completed even if a late cancellation was requested.
-    updateTransfer(set, tx.id, { status: 'completed', speedBps: 0, reconnecting: false });
+    outcome = { status: 'completed' };
   } catch (err: any) {
     if (isCancelledError(err) || pendingCancels.has(tx.id)) {
-      updateTransfer(set, tx.id, { status: 'cancelled', speedBps: 0, reconnecting: false });
+      outcome = { status: 'cancelled' };
     } else {
       logger.error(`${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
       const errorMsg = errorMessage(err, i18n.t('failed', { ns: 'transfers' }));
-      updateTransfer(set, tx.id, {
-        status: 'failed',
-        speedBps: 0,
-        error: errorMsg,
-        errorDetail: toStoredError(err, 'Transfer'),
-        reconnecting: false,
-      });
+      outcome = { status: 'failed', error: errorMsg, errorDetail: toStoredError(err, 'Transfer') };
     }
-  } finally {
-    pendingCancels.delete(tx.id);
-    updateTransfer(set, tx.id, { inFlight: false });
-    get().processTransferQueue();
   }
+  pendingCancels.delete(tx.id);
+  updateLiveTransfer(tx.id, (t) => ({ ...t, ...outcome, speedBps: 0, reconnecting: false, inFlight: false }));
+  get().processTransferQueue();
+  // Nothing left to group the last updates with: show the final state at once.
+  if (live.isIdle) publishTransfers();
 
   // Runs for every outcome, so a folder whose last file failed still shows its other files.
-  const state = get();
-  const settled = state.transfers.find((t) => t.id === tx.id);
-  if (!settled || !shouldRefreshAfterSettle(settled, state.transfers)) return;
-  await refreshListingFor(get, tx.direction, tx.profileId);
+  const settled = live.get(tx.id);
+  if (!settled) return;
+  const folder = settled.groupId === undefined ? NO_FOLDER : live.folderCounts(settled.groupId);
+  if (!shouldRefreshAfterSettle(settled, folder)) return;
+  refreshListingSoon(get, tx.direction, tx.profileId);
+}
+
+const LISTING_REFRESH_INTERVAL_MS = 2000;
+const listingRefreshes = new Map<string, { timer: ReturnType<typeof setTimeout> | null; lastAt: number }>();
+
+/**
+ * Refreshes the listing showing a transfer destination: at once after a pause or when nothing runs
+ * any more, otherwise at most every `LISTING_REFRESH_INTERVAL_MS`. Listing the folder again after
+ * each of a thousand files takes far longer than sending them.
+ */
+function refreshListingSoon(
+  get: StoreGet,
+  direction: TransferItem['direction'],
+  profileId: string | null | undefined
+) {
+  const key = `${direction}:${profileId ?? ''}`;
+  const state = listingRefreshes.get(key) ?? { timer: null, lastAt: -Infinity };
+  listingRefreshes.set(key, state);
+  const run = async () => {
+    if (state.timer !== null) clearTimeout(state.timer);
+    state.timer = null;
+    state.lastAt = performance.now();
+    await refreshListingFor(get, direction, profileId);
+    state.lastAt = performance.now();
+  };
+  const wait = state.lastAt + LISTING_REFRESH_INTERVAL_MS - performance.now();
+  if (wait <= 0 || live.isIdle) void run();
+  else state.timer ??= setTimeout(run, wait);
 }
 
 /** Refreshes the listing showing a transfer destination, if it is still on screen. */
@@ -919,7 +1001,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
     // Queued and paused transfers on this profile can no longer continue; running ones are
     // cancelled on the Rust side by the `disconnect` command.
-    set((state) => ({
+    setTransfers(set, (state) => ({
       transfers: state.transfers.map((tx) =>
         tx.profileId === id && (tx.status === 'queued' || tx.status === 'paused')
           ? { ...tx, status: 'cancelled' as const }
@@ -1545,24 +1627,28 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     ),
 
   pauseTransfer: (id) => {
-    const tx = get().transfers.find((t) => t.id === id);
+    const tx = latestTransfers(get).find((t) => t.id === id);
     if (!tx || tx.status !== 'transferring') return;
     updateTransfer(set, id, { status: 'paused', speedBps: 0 });
     storageApi.pauseTransfer(id).catch((err) => {
-      logger.error('Pause failed:', err);
       updateTransfer(set, id, { status: 'transferring' }, ['paused']);
+      // Small files often end before the pause reaches the backend: nothing went wrong, and the
+      // folder must stay paused.
+      if (isBackendError(err) && err.code === 'transfer.not_found') return;
+      logger.error('Pause failed:', err);
       if (tx.groupId) {
         set((state) => ({
           transferGroups: state.transferGroups.map((g) =>
             g.id === tx.groupId ? { ...g, paused: false } : g
           ),
         }));
+        get().processTransferQueue();
       }
     });
   },
 
   resumeTransfer: (id) => {
-    const tx = get().transfers.find((t) => t.id === id);
+    const tx = latestTransfers(get).find((t) => t.id === id);
     if (!tx || tx.status !== 'paused') return;
     updateTransfer(set, id, { status: 'transferring' });
     storageApi.resumeTransfer(id).catch((err) => {
@@ -1571,23 +1657,20 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
 
   cancelTransfer: (id) => {
-    const tx = get().transfers.find((t) => t.id === id);
+    const tx = latestTransfers(get).find((t) => t.id === id);
     if (!tx || isFinishedStatus(tx.status)) return;
     const wasQueued = tx.status === 'queued';
     updateTransfer(set, id, { status: 'cancelled', speedBps: 0 });
     if (!wasQueued) {
-      // The transfer may not be registered on the Rust side yet: retry as soon
-      // as the first progress event arrives.
-      pendingCancels.add(id);
-      storageApi.cancelTransfer(id).catch(() => {});
+      requestCancel(id);
     }
     get().processTransferQueue();
   },
 
   retryTransfer: (id) => {
-    const tx = get().transfers.find((t) => t.id === id);
+    const tx = latestTransfers(get).find((t) => t.id === id);
     if (!tx || !canRetry(tx)) return;
-    set((state) => ({
+    setTransfers(set, (state) => ({
       transfers: state.transfers.map((t) => (t.id === id ? prepareRetry(t) : t)),
       isTransferDrawerOpen: true,
       transferDrawerTab: 'transfers',
@@ -1597,7 +1680,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   clearCompletedTransfers: () => {
     const removedFailed: string[] = [];
-    set((state) => {
+    setTransfers(set, (state) => {
       const settledGroups = new Set(
         state.transferGroups
           .filter((g) => isGroupSettled(g, state.transfers.filter((t) => t.groupId === g.id)))
@@ -1735,7 +1818,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         // Switch to `ready` and publish every file in one update, unless cancelled meanwhile.
         const items = buildTransferItems(get, planned, profileId);
         let published = false;
-        set((state) => {
+        setTransfers(set, (state) => {
           if (state.transferGroups.find((g) => g.id === groupId)?.phase !== 'scanning') return {};
           published = true;
           return {
@@ -1768,7 +1851,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         g.id === groupId ? { ...g, paused: true } : g
       ),
     }));
-    for (const tx of get().transfers) {
+    for (const tx of latestTransfers(get)) {
       if (tx.groupId === groupId && tx.status === 'transferring') {
         get().pauseTransfer(tx.id);
       }
@@ -1781,9 +1864,9 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         g.id === groupId ? { ...g, paused: false } : g
       ),
     }));
-    const runningCount = get().transfers.filter((t) => t.status === 'transferring').length;
+    const runningCount = latestTransfers(get).filter((t) => t.status === 'transferring').length;
     let availableSlots = Math.max(0, MAX_CONCURRENT_TRANSFERS - runningCount);
-    for (const tx of get().transfers) {
+    for (const tx of latestTransfers(get)) {
       if (tx.groupId === groupId && tx.status === 'paused') {
         if (availableSlots > 0) {
           get().resumeTransfer(tx.id);
@@ -1804,15 +1887,23 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
     // Close the folder's pending conflict prompt: its answer no longer matters.
     if (conflictGroupId === groupId) get().resolveTransferConflict(null);
-    for (const tx of get().transfers) {
-      if (tx.groupId === groupId) get().cancelTransfer(tx.id);
-    }
+    // One update for the whole folder: it can hold thousands of files.
+    const running = latestTransfers(get).filter(
+      (tx) => tx.groupId === groupId && (tx.status === 'transferring' || tx.status === 'paused')
+    );
+    setTransfers(set, (state) => ({
+      transfers: state.transfers.map((tx) =>
+        tx.groupId === groupId && !isFinishedStatus(tx.status) ? { ...tx, status: 'cancelled', speedBps: 0 } : tx
+      ),
+    }));
+    for (const tx of running) requestCancel(tx.id);
+    get().processTransferQueue();
   },
 
   retryTransferGroup: (groupId) => {
     const group = get().transferGroups.find((g) => g.id === groupId);
     if (!group || group.phase !== 'ready') return;
-    set((state) => ({
+    setTransfers(set, (state) => ({
       transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, paused: false } : g)),
       transfers: state.transfers.map((t) => (t.groupId === groupId && canRetry(t) ? prepareRetry(t) : t)),
       isTransferDrawerOpen: true,
@@ -1835,17 +1926,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     const pausedGroupIds = new Set(
       get().transferGroups.filter((g) => g.paused).map((g) => g.id)
     );
-    const toStart = pickTransfersToStart(get().transfers, MAX_CONCURRENT_TRANSFERS, pausedGroupIds);
-    if (toStart.length === 0) return;
-    set((state) => ({
-      transfers: state.transfers.map((tx) =>
-        toStart.includes(tx.id) ? { ...tx, status: 'transferring' as const, inFlight: true } : tx
-      ),
-    }));
-    for (const id of toStart) {
-      const tx = get().transfers.find((t) => t.id === id);
-      if (tx) void runTransfer(set, get, tx);
-    }
+    const started = live.start(MAX_CONCURRENT_TRANSFERS, pausedGroupIds);
+    if (started.length === 0) return;
+    schedulePublish();
+    for (const tx of started) void runTransfer(get, tx);
   },
 
   activeDrag: null,
@@ -2173,6 +2257,16 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set({ updateSnooze: null, dismissedUpdateVersion: null });
   },
 }));
+
+/**
+ * Subscribes a component to these fields only. Prefer it to `useOrbitStore()`, which redraws the
+ * component on every change of the store, i.e. continuously while files are transferred.
+ */
+export function useOrbitFields<K extends keyof OrbitState>(...keys: K[]): Pick<OrbitState, K> {
+  return useOrbitStore(
+    useShallow((state) => Object.fromEntries(keys.map((key) => [key, state[key]])) as Pick<OrbitState, K>)
+  );
+}
 
 // Every change of the transfers may settle an action of the history.
 useOrbitStore.subscribe((state, prev) => {

@@ -28,6 +28,16 @@ describe('formatDate', () => {
     assert.equal(formatDate(d.toISOString(), now), dateOf(d));
   });
 
+  it('matches the native formatting in each language, in winter and in summer', () => {
+    for (const locale of ['fr', 'en', undefined]) {
+      for (const d of [new Date(2026, 0, 5, 7, 3, 9), new Date(2026, 6, 14, 23, 59, 1)]) {
+        const options = { month: 'short', day: 'numeric', year: 'numeric' } as const;
+        assert.equal(formatDate(d.toISOString(), now, locale), d.toLocaleDateString(locale, options));
+        assert.equal(formatDateTimeFull(d.toISOString(), locale), d.toLocaleString(locale));
+      }
+    }
+  });
+
   it('renders a placeholder for missing or invalid values', () => {
     assert.equal(formatDate('', now), '--');
     assert.equal(formatDate(undefined, now), '--');

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CloudAlert, CloudCheck, CloudUpload, FilePen, Loader2, RotateCw, X } from 'lucide-react';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields, useOrbitStore } from '../../store/useOrbitStore';
 import { unsyncedLocalEdits } from '../../lib/localEdits';
 import type { LocalEditInfo } from '../../types';
 import { formatDate } from '../../lib/utils';
@@ -23,7 +23,21 @@ function StatusIcon({ status }: { status: LocalEditInfo['status'] }) {
 
 /** Header pill listing the files opened in a local editor. */
 export const LocalEditsIndicator: React.FC = () => {
-  const { localEdits, profiles, openLocalEdit, resolveLocalEdit, closeLocalEdit, activeProfileId } = useOrbitStore();
+  const {
+    localEdits,
+    profiles,
+    openLocalEdit,
+    resolveLocalEdit,
+    closeLocalEdit,
+    activeProfileId,
+  } = useOrbitFields(
+    'localEdits',
+    'profiles',
+    'openLocalEdit',
+    'resolveLocalEdit',
+    'closeLocalEdit',
+    'activeProfileId',
+  );
   const locale = useOrbitStore((s) => s.resolvedLanguage);
   const { t } = useTranslation('transfers');
   const [open, setOpen] = useState(false);

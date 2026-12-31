@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyProgress, canRetry, generateTransferId, pickTransfersToStart, prepareRetry } from './transferQueue.ts';
+import { applyProgress, canRetry, generateTransferId, prepareRetry } from './transferQueue.ts';
+import { LiveTransfers } from './liveTransfers.ts';
 import type { TransferItem } from '../types/index.ts';
+
+/** Ids of the transfers started from this list, which is ordered newest first. */
+const pickTransfersToStart = (transfers: TransferItem[], maxConcurrent: number, pausedGroupIds?: Set<string>) =>
+  new LiveTransfers(transfers).start(maxConcurrent, pausedGroupIds).map((tx) => tx.id);
 
 const item = (id: string, status: TransferItem['status']): TransferItem => ({
   id,

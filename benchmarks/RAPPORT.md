@@ -113,6 +113,19 @@ fois par fichier, et `App`, `Header`, `Sidebar`, `ExplorerView` et `TransferDraw
 `useOrbitStore()` sans sélecteur, donc se redessinent à chaque fois.
 Ce plafond ne se voit qu'en réseau rapide : à 30 ms, la latence limite déjà à 10 à 15 fichiers/s.
 
+**Mise à jour : corrigé depuis.** Même scénario (5 000 × 10 Ko, 0 ms, vraie interface), sur une autre machine
+de 4 cœurs sans carte graphique, médiane de 3 exécutions (une seule avant correction) :
+
+| Sens | Avant | Après | CPU avant | CPU après |
+|---|---|---|---|---|
+| envoi | 84 fichiers/s | **1 180** | 159 s | 9 s |
+| réception | 81 fichiers/s | **1 066** | 177 s | 10 s |
+
+Le profil de WebKit confirme la cause : 90 % du fil JavaScript partait dans des rendus React. Une seconde
+cause était cachée derrière : deux animations permanentes (pulsation du compteur, glissement des barres)
+faisaient redessiner la fenêtre sans arrêt et limitaient à 650 fichiers/s. Ce qui limite maintenant est
+l'aller-retour entre l'interface et le code Rust, fait pour chaque fichier.
+
 ## 4. CPU et mémoire pendant les transferts
 
 Sur 1 Gio à 0 ms ; les autres cas sont en annexe. PSS de tous les processus du client.

@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields, useOrbitStore } from '../../store/useOrbitStore';
 import { isK8sPodOrBelow, isReadOnlyListing } from '../../lib/k8sPaths';
 import {
   ChevronRight,
@@ -37,7 +37,6 @@ export const Header: React.FC = () => {
     setSearchQuery,
     isDualPane,
     toggleDualPane,
-    transfers,
     toggleTransferDrawer,
     toggleHistory,
     isTransferDrawerOpen,
@@ -57,7 +56,36 @@ export const Header: React.FC = () => {
     openExternalTerminal,
     profiles,
     activeProfileId,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'currentPath',
+    'setCurrentPath',
+    'localPath',
+    'setLocalPath',
+    'activePane',
+    'searchQuery',
+    'setSearchQuery',
+    'isDualPane',
+    'toggleDualPane',
+    'toggleTransferDrawer',
+    'toggleHistory',
+    'isTransferDrawerOpen',
+    'transferDrawerTab',
+    'refreshRemote',
+    'refreshLocal',
+    'isLoadingFiles',
+    'isLoadingLocalFiles',
+    'isConnecting',
+    'isElevated',
+    'connectionError',
+    'clearConnectionError',
+    'setNewFolderModalOpen',
+    'availableUpdate',
+    'setUpdateModalOpen',
+    'enqueueTransfers',
+    'openExternalTerminal',
+    'profiles',
+    'activeProfileId',
+  );
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';
@@ -134,9 +162,9 @@ export const Header: React.FC = () => {
     }
   };
 
-  const activeTransfersCount = transfers.filter(
-    (t) => t.status === 'transferring' || t.status === 'queued'
-  ).length;
+  const activeTransfersCount = useOrbitStore(
+    (s) => s.transfers.filter((t) => t.status === 'transferring' || t.status === 'queued').length
+  );
 
   return (
     <header
@@ -353,7 +381,7 @@ export const Header: React.FC = () => {
         {activeTransfersCount > 0 && (
           <button
             onClick={toggleTransferDrawer}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-all animate-pulse"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-all"
             title={t('header.openTransfers')}
           >
             <ArrowUpDown className="w-3.5 h-3.5" />

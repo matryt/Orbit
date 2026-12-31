@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useMemo } from 'react';
-import { useOrbitStore, TransferRequest } from '../../store/useOrbitStore';
+import { useOrbitFields, useOrbitStore, TransferRequest } from '../../store/useOrbitStore';
 import { FileIcon } from './FileIcon';
 import { formatBytes, formatDate, formatDateTimeFull } from '../../lib/utils';
 import { DirSize, FileEntry } from '../../types';
@@ -122,15 +122,55 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     createLocalFile,
     clipboard,
     copyToClipboard,
-    canPaste,
     pasteClipboard,
     duplicateItems,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'setQuickLookFile',
+    'activePane',
+    'setActivePane',
+    'profiles',
+    'setNewConnectionModalOpen',
+    'createRemoteFolder',
+    'renameRemoteItem',
+    'deleteRemoteItem',
+    'refreshRemote',
+    'createLocalFolder',
+    'renameLocalItem',
+    'deleteLocalItem',
+    'refreshLocal',
+    'downloadFile',
+    'uploadFile',
+    'enqueueTransfers',
+    'enqueueFolder',
+    'isDualPane',
+    'isNewFolderModalOpen',
+    'setNewFolderModalOpen',
+    'searchQuery',
+    'remoteNavigationError',
+    'localNavigationError',
+    'clearNavigationError',
+    'elevateActiveSession',
+    'sudoCapability',
+    'selectedRemotePaths',
+    'selectedLocalPaths',
+    'activeDrag',
+    'setActiveDrag',
+    'openExternalTerminal',
+    'openK8sTerminal',
+    'activeProfileId',
+    'openLocalEdit',
+    'isElevated',
+    'createRemoteFile',
+    'createLocalFile',
+    'clipboard',
+    'copyToClipboard',
+    'pasteClipboard',
+    'duplicateItems',
+  );
   const locale = useOrbitStore((s) => s.resolvedLanguage);
 
   const pane = isLocal ? 'local' : 'remote';
-  // `clipboard` is read so the menu re-renders when it changes.
-  const pasteAvailable = Boolean(clipboard) && canPaste(pane);
+  const pasteAvailable = useOrbitStore((s) => s.canPaste(pane));
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';

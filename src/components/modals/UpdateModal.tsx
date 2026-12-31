@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields, useOrbitStore } from '../../store/useOrbitStore';
 import { APP_VERSION } from '../../version';
 import { isTauri, storageApi } from '../../services/storageApi';
 import { SnoozeDuration, isUpdateSnoozed, normalizeVersion } from '../../lib/updateSnooze';
@@ -59,7 +59,22 @@ export const UpdateModal: React.FC = () => {
     updateInstallPhase: phase,
     setUpdateInstallPhase: setPhase,
     isInstallingUpdate: isBusy,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'isUpdateModalOpen',
+    'setUpdateModalOpen',
+    'availableUpdate',
+    'isCheckingUpdate',
+    'updateCheckError',
+    'checkForUpdates',
+    'dismissUpdate',
+    'snoozeUpdate',
+    'updateSnooze',
+    'clearUpdateSnooze',
+    'transfers',
+    'updateInstallPhase',
+    'setUpdateInstallPhase',
+    'isInstallingUpdate',
+  );
 
   const [isSnoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
 

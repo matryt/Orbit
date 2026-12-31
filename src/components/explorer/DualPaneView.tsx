@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useShallow } from 'zustand/react/shallow';
+import { useOrbitFields, useOrbitStore } from '../../store/useOrbitStore';
 import { ExplorerView } from './ExplorerView';
 import { DragFloatingBadge } from './DragFloatingBadge';
 import { useTranslation } from 'react-i18next';
@@ -8,8 +9,6 @@ export const DualPaneView: React.FC = () => {
   const { t } = useTranslation('explorer');
   const {
     isDualPane,
-    getRemoteFiles,
-    getLocalFiles,
     currentPath,
     setCurrentPath,
     selectedRemotePath,
@@ -19,10 +18,22 @@ export const DualPaneView: React.FC = () => {
     selectedLocalPath,
     selectLocalFile,
     refreshLocal,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'isDualPane',
+    'currentPath',
+    'setCurrentPath',
+    'selectedRemotePath',
+    'selectRemoteFile',
+    'localPath',
+    'setLocalPath',
+    'selectedLocalPath',
+    'selectLocalFile',
+    'refreshLocal',
+  );
 
-  const remoteFiles = getRemoteFiles();
-  const localFiles = getLocalFiles();
+  // Shallow comparison: a search returns a new array each time.
+  const remoteFiles = useOrbitStore(useShallow((s) => s.getRemoteFiles()));
+  const localFiles = useOrbitStore(useShallow((s) => s.getLocalFiles()));
   const hasAttemptedInitialLoad = useRef(false);
 
   useEffect(() => {

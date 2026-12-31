@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields } from '../../store/useOrbitStore';
 import { storageApi } from '../../services/storageApi';
 import {
   X,
@@ -22,7 +22,12 @@ import { logger } from '../../lib/logger';
 type ImportTab = 'ssh' | 'json';
 
 export const ImportProfilesModal: React.FC = () => {
-  const { isImportModalOpen, setImportModalOpen, importProfiles, profiles: existingProfiles } = useOrbitStore();
+  const { isImportModalOpen, setImportModalOpen, importProfiles, profiles: existingProfiles } = useOrbitFields(
+    'isImportModalOpen',
+    'setImportModalOpen',
+    'importProfiles',
+    'profiles',
+  );
   const { t } = useTranslation('modals');
 
   const [activeTab, setActiveTab] = useState<ImportTab>('ssh');

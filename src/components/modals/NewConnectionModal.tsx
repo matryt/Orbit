@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields } from '../../store/useOrbitStore';
 import { StorageType, ConnectionProfile, SshAuthType } from '../../types';
 import { storageApi } from '../../services/storageApi';
 import i18n from '../../i18n';
@@ -63,7 +63,18 @@ export const NewConnectionModal: React.FC = () => {
     updateProfile,
     profiles,
     newConnectionFolder,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'isNewConnectionModalOpen',
+    'setNewConnectionModalOpen',
+    'addProfile',
+    'editingProfile',
+    'setEditingProfile',
+    'duplicatingProfile',
+    'setDuplicatingProfile',
+    'updateProfile',
+    'profiles',
+    'newConnectionFolder',
+  );
   const { t } = useTranslation('connection');
 
   const [type, setType] = useState<StorageType>('sftp');
