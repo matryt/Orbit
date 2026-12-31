@@ -88,10 +88,17 @@ async fn listings_and_simultaneous_transfers_work_on_one_or_two_channels() {
 #[tokio::test]
 #[ignore = "needs the servers of tests/docker-compose.yml"]
 async fn the_loss_of_the_transfer_channel_is_noticed() {
-    // No other test starts sftp-server on the bastion.
-    let provider = connect_sftp(config(22823)).await.unwrap();
+    // With sudo, each channel has its own sftp-server process, whereas the SFTP subsystem of
+    // Alpine runs inside sshd. No other test starts one on the bastion.
+    let provider = connect_sftp(SftpConnectConfig {
+        username: "orbit-admin".into(),
+        use_sudo: true,
+        ..config(22823)
+    })
+    .await
+    .unwrap();
     let local = LocalDir::new();
-    let remote = format!("{SFTP_HOME}/{}", unique_name("lost"));
+    let remote = format!("/root/{}", unique_name("lost"));
     put(&provider, &local, &remote, b"x").await;
     assert!(provider.has_transfer_channel());
     assert!(provider.health_check().await);
