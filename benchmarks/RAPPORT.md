@@ -255,8 +255,7 @@ de 2 à 100 listages par case, les cas les plus lents en ayant le moins.
   derrière un bastion il faut aussi une deuxième connexion au bastion. La clé d'hôte, elle, peut être
   comparée à celle de la première connexion, sans nouvelle question.
 - **Piste sans nouvelle authentification** : adapter les données en route à la vitesse du lien. Le
-  prototype les limite à 4 écritures et 1 lecture par fichier. Ces valeurs fixes ne conviennent pas à Orbit :
-  à 100 ms, 4 écritures plafonnent l'envoi d'un fichier à environ 1,2 Mio/s (calcul).
+  prototype les limitait à des valeurs fixes, trop basses pour un serveur éloigné. Voir la section suivante.
 
 **Débit**, avant et après, sur la même machine (plus lente que celle du reste du rapport), médianes de 5 :
 
@@ -276,6 +275,44 @@ Exception : la réception de 300 petits fichiers à 30 ms perd 1,4 s, dans la di
 Le relais (`slow_relay.rs`) partage le lien entre les connexions avec une file de 128 Kio. Une box qui met
 bien plus de données en attente ralentirait aussi une deuxième connexion. Mesures : `results/browse.jsonl` et
 `results/sftp-channel.jsonl`.
+
+## Après le troisième correctif : données en route adaptées au lien
+
+Un régulateur (`src-tauri/src/sftp/pacing.rs`) chronomètre les réponses du serveur aux lectures et aux écritures
+des transferts. Quand elles s'allongent, une file se forme : il retient les demandes suivantes pour viser
+environ 100 ms d'attente. Toutes les 30 s, il laisse le lien se vider un instant pour mesurer de nouveau
+son temps de réponse à vide, au cas où le réseau aurait changé.
+
+**Ouvrir un dossier pendant trois transferts** (secondes, médiane [min - max] de 2 exécutions, 30 ms) :
+
+| Connexion, sens des transferts | Une session (à l'origine) | Deux canaux | **Deux canaux et régulateur (Orbit)** | Lien occupé, sans → avec régulateur |
+|---|---|---|---|---|
+| 8 Mbit/s, envoi | 20,7 | 8,7 | **0,7** [0,6 - 0,8] | 93 → 94 % |
+| 8 Mbit/s, réception | 41,9 | 12,8 | **1,2** [0,3 - 1,8] | 93 → 89 % |
+| 20 Mbit/s, envoi | 9,4 | 3,5 | **0,6** [0,4 - 0,6] | 92 → 92 % |
+| 20 Mbit/s, réception | 20,4 | 5,2 | **0,8** [0,6 - 1,2] | 92 → 92 % |
+
+C'est proche d'une deuxième connexion SSH (0,35 à 0,7 s), sans ses inconvénients.
+
+**Débit**, sans et avec régulateur, exécutions alternées, médianes de 5 :
+
+| | Envoi sans | Envoi avec | Réception sans | Réception avec |
+|---|---|---|---|---|
+| Gros fichier, 0 ms (Mio/s) | 407 | 420 | 429 | 449 |
+| Gros fichier, 30 ms (Mio/s) | 47,9 | 47,4 | 86,9 | 84,3 |
+| Gros fichier, 100 ms (Mio/s) | 15,3 | 15,2 | 29,1 | 28,1 |
+| 5 000 petits fichiers, 0 ms (fichiers/s) | 2 579 | 2 577 | 2 136 | 2 038 |
+| 300 petits fichiers, 30 ms (fichiers/s) | 9,9 | 9,9 | 12,2 | 11,8 |
+| 100 petits fichiers, 100 ms (fichiers/s) | 5,3 | 5,3 | 5,7 | 5,6 |
+
+- La perte de 3 % en réception d'un gros fichier vient au moins en partie de la montée en régime, qui part
+  de 512 Kio en route. Elle pèse moins sur un transfert plus long.
+- **Si le serveur n'accepte qu'un canal** (`MaxSessions 1`), le régulateur ne sert pas : l'attente est celle
+  de la colonne « Une session ».
+- Le relais ne simule ni pertes ni variations de latence (Wi-Fi, 4G) : à vérifier sur une vraie connexion.
+  Le changement de débit et de latence en cours de transfert n'est testé qu'en simulation (tests unitaires).
+
+Mesures : `results/browse.jsonl` (`paced` et `channel-rerun`) et `results/sftp-paced.jsonl`.
 
 ## Ce qu'on peut dire en public
 

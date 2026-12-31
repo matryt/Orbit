@@ -25,6 +25,7 @@ use crate::sftp::host_key::{
     HostCertCheck, HostKeyPromptHandler, HostKeyPromptManager, check_host_certificate,
     is_key_revoked, replace_known_hosts_entry_atomic, validate_ssh_host, validate_ssh_username,
 };
+use crate::sftp::pacing::PacedStream;
 use crate::timestamp::rfc3339_from_secs;
 use crate::transfer::{
     LocalFileStamp, ResumePoint, TransferHandle, download_resume_offset, finalize_partial_download,
@@ -60,6 +61,19 @@ fn sftp_config() -> russh_sftp::client::Config {
         max_write_packet_len: MAX_WRITE_PACKET_LEN,
         request_timeout_secs: REQUEST_TIMEOUT_SECS,
         ..Default::default()
+    }
+}
+
+/// Starts SFTP on a channel. The one of the transfers is paced (see [`PacedStream`]).
+async fn start_sftp(
+    channel: russh::Channel<client::Msg>,
+    transfers: bool,
+) -> Result<SftpSession, russh_sftp::client::error::Error> {
+    let stream = channel.into_stream();
+    if transfers {
+        SftpSession::new_with_config(PacedStream::new(stream), sftp_config()).await
+    } else {
+        SftpSession::new_with_config(stream, sftp_config()).await
     }
 }
 
@@ -1571,7 +1585,8 @@ impl SftpProvider {
         .await?;
 
         // 4. SFTP channel
-        let sftp_session = Self::open_sftp_session(&handle, config.use_sudo, &mut logs).await?;
+        let sftp_session =
+            Self::open_sftp_session(&handle, config.use_sudo, false, &mut logs).await?;
 
         // Persist the approved target host key once the session works.
         Self::persist_host_key(
@@ -1607,9 +1622,11 @@ impl SftpProvider {
     }
 
     /// Opens a channel on the SSH connection and starts SFTP on it, through sudo if asked.
+    /// `transfers` tells the channel of the transfers from the one of the navigation.
     async fn open_sftp_session(
         handle: &Handle<SshHandler>,
         use_sudo: bool,
+        transfers: bool,
         logs: &mut Logs,
     ) -> Result<SftpSession, (AppError, Logs)> {
         logs.push(LogLine::info("sftp.opening_channel"));
@@ -1652,7 +1669,7 @@ impl SftpProvider {
                 }
             }
 
-            match SftpSession::new_with_config(channel.into_stream(), sftp_config()).await {
+            match start_sftp(channel, transfers).await {
                 Ok(s) => {
                     logs.push(LogLine::ok("sftp.sudo_ready"));
                     Ok(s)
@@ -1692,7 +1709,7 @@ impl SftpProvider {
                 }
             }
 
-            match SftpSession::new_with_config(channel.into_stream(), sftp_config()).await {
+            match start_sftp(channel, transfers).await {
                 Ok(s) => {
                     logs.push(LogLine::ok("sftp.ready"));
                     Ok(s)
@@ -1718,7 +1735,8 @@ impl SftpProvider {
         self.transfer_session
             .get_or_init(|| async {
                 let mut logs = Logs::new();
-                let opening = Self::open_sftp_session(&self.handle, self.is_elevated, &mut logs);
+                let opening =
+                    Self::open_sftp_session(&self.handle, self.is_elevated, true, &mut logs);
                 match tokio::time::timeout(TRANSFER_CHANNEL_TIMEOUT, opening).await {
                     Ok(Ok(session)) => Some(session),
                     Ok(Err((err, _))) => {
