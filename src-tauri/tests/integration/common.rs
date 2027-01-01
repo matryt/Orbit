@@ -21,6 +21,7 @@ use tauri::ipc::Channel;
 
 pub const SFTP_PORT: u16 = 22822;
 pub const S3_PORT: u16 = 22833;
+pub const RCLONE_PORT: u16 = 22834;
 pub const SFTP_HOME: &str = "/home/orbit";
 pub const S3_BUCKET: &str = "orbit-tests";
 
@@ -127,6 +128,9 @@ pub fn s3_config(secret_key: &str) -> S3ConnectConfig {
         access_key: "orbit-access".into(),
         secret_key: Some(secret_key.into()),
         force_path_style: None,
+        rclone_crypt: false,
+        crypt_password: None,
+        crypt_salt: None,
         proxy: None,
     }
 }

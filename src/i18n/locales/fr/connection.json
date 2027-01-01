@@ -117,7 +117,10 @@
       "buckets_listed_one": "{{count}} bucket accessible : {{buckets}}",
       "buckets_listed_other": "{{count}} buckets accessibles : {{buckets}}",
       "checking_bucket": "Envoi d'une requête de vérification (HeadBucket / ListObjects)…",
-      "bucket_ok": "Accès au bucket « {{bucket}} » validé."
+      "bucket_ok": "Accès au bucket « {{bucket}} » validé.",
+      "checking_crypt": "Déchiffrement des noms (rclone crypt)…",
+      "crypt_ok": "Noms déchiffrés : le mot de passe rclone est correct.",
+      "crypt_empty": "Le bucket est vide : le mot de passe rclone n'a pas pu être vérifié."
     },
     "validation": {
       "host_required": "Erreur de validation : le champ Hôte est obligatoire.",
@@ -125,7 +128,8 @@
       "bastion_host_required": "Erreur de validation : le champ Hôte du Bastion est obligatoire lorsque le bastion est activé.",
       "proxy_host_required": "Erreur de validation : le champ Hôte du Proxy est obligatoire lorsque le proxy réseau est activé.",
       "bucket_required": "Erreur de validation : le champ Bucket est obligatoire sauf en mode « Tous les buckets ».",
-      "access_key_required": "Erreur de validation : le champ Access Key est obligatoire."
+      "access_key_required": "Erreur de validation : le champ Access Key est obligatoire.",
+      "crypt_password_required": "Le mot de passe de chiffrement rclone est requis."
     },
     "unexpected_error": "Erreur inattendue : {{detail}}",
     "k8s": {
@@ -175,7 +179,13 @@
     "allBuckets": "Tous les buckets",
     "allBucketsHint": "Affiche à la racine tous les buckets accessibles avec ces identifiants (droit <code>s3:ListAllMyBuckets</code> requis).",
     "bucketLabel": "Nom du bucket",
-    "regionLabel": "Région"
+    "regionLabel": "Région",
+    "rcloneCrypt": "Chiffré avec rclone (crypt)",
+    "rcloneCryptHint": "Affiche et télécharge les fichiers déchiffrés, en lecture seule. Réglages crypt par défaut, sur un bucket entier.",
+    "cryptPasswordLabel": "Mot de passe de chiffrement (password)",
+    "cryptSaltLabel": "Second mot de passe (password2)",
+    "cryptSaltPlaceholder": "Vide si vous n'en avez pas défini",
+    "cryptPasswordHint": "Saisissez les mots de passe en clair : ceux de rclone.conf sont masqués et ne fonctionneront pas tels quels. Pour en modifier un, saisissez les deux."
   },
   "sftp": {
     "hostLabel": "Hôte ou adresse IP",
@@ -236,6 +246,7 @@
   "validation": {
     "bucketRequired": "Veuillez saisir un nom de bucket S3, ou activer « Tous les buckets ».",
     "accessKeyRequired": "Veuillez renseigner votre Access Key ID.",
+    "cryptPasswordRequired": "Veuillez saisir le mot de passe de chiffrement rclone.",
     "hostRequired": "Veuillez saisir une adresse d'hôte valide.",
     "usernameRequired": "Veuillez renseigner un nom d'utilisateur SSH.",
     "bastionHostRequired": "Veuillez renseigner l'hôte du Bastion SSH.",

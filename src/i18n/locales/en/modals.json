@@ -163,7 +163,8 @@
     "copyContent": "Copy content",
     "closeTitle": "Close (Esc or Space)",
     "loading": "Loading preview...",
-    "imagePreview": "Image preview (max 2 MB)",
+    "imageTooLarge": "Image too large to preview (max {{max}}). Download it to open it.",
+    "imageUnsupported": "This image is damaged, or your system does not support its format. Download it to open it.",
     "pressSpaceToClose": "Press Space to close"
   }
 }

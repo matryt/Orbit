@@ -179,6 +179,16 @@
     "share_link_failed": "Cannot create the share link of \"{{path}}\": {{detail}}",
     "permissions_unsupported": "S3 storage has no POSIX permissions or owners."
   },
+  "crypt": {
+    "read_only": "Buckets encrypted with rclone are read-only in Orbit.",
+    "wrong_password": "No name in this folder could be decrypted. Check both rclone passwords; only the default crypt settings are supported, on a whole bucket.",
+    "password_missing": "The rclone encryption password is missing: enter it in the connection settings.",
+    "single_bucket": "rclone decryption is only possible on a single bucket.",
+    "not_encrypted": "This file was not encrypted by rclone.",
+    "decrypt_failed": "Cannot decrypt the content: wrong password, or damaged or truncated file.",
+    "name_too_long": "Name too long to be encrypted: \"{{name}}\".",
+    "share_unsupported": "A share link would give access to the encrypted file, unreadable without rclone."
+  },
   "remote": {
     "not_found": "Remote file not found: \"{{path}}\".",
     "is_directory": "\"{{path}}\" is a folder.",

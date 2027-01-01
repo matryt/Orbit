@@ -113,7 +113,8 @@
     "missingSecret": {
       "main": "The secret of the original connection was not found in the keychain.",
       "bastion": "The bastion secret of the original connection was not found in the keychain.",
-      "proxy": "The proxy secret of the original connection was not found in the keychain."
+      "proxy": "The proxy secret of the original connection was not found in the keychain.",
+      "crypt": "The rclone password of the original connection was not found in the keychain."
     }
   },
   "folders": {

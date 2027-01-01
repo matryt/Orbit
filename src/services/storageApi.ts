@@ -381,15 +381,20 @@ export const storageApi = {
       );
     }
 
-    const bytes = await invoke<number[]>('storage_read_preview', {
+    const bytes = await invoke<ArrayBuffer>('storage_read_preview', {
       profileId: profileId || null,
       path,
       maxBytes,
     });
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  },
 
-    const uint8 = new Uint8Array(bytes);
-    const decoder = new TextDecoder('utf-8', { fatal: false });
-    return decoder.decode(uint8);
+  /** First `maxBytes` bytes of a file, on this computer when `profileId` is `null`. */
+  async readPreviewBytes(profileId: string | null, path: string, maxBytes: number): Promise<ArrayBuffer> {
+    if (!isTauri()) return new ArrayBuffer(0);
+    return profileId === null
+      ? await invoke<ArrayBuffer>('local_read_preview', { path, maxBytes })
+      : await invoke<ArrayBuffer>('storage_read_preview', { profileId: profileId || null, path, maxBytes });
   },
 
   async uploadFile(
@@ -502,13 +507,11 @@ export const storageApi = {
     if (!isTauri()) {
       return `// Mock preview of ${path}`;
     }
-    const bytes = await invoke<number[]>('local_read_preview', {
+    const bytes = await invoke<ArrayBuffer>('local_read_preview', {
       path,
       maxBytes,
     });
-    const uint8 = new Uint8Array(bytes);
-    const decoder = new TextDecoder('utf-8', { fatal: false });
-    return decoder.decode(uint8);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   },
 
   async createLocalDir(path: string): Promise<void> {

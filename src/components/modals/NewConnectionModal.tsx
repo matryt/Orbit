@@ -89,6 +89,9 @@ export const NewConnectionModal: React.FC = () => {
   const [region, setRegion] = useState('eu-west-3');
   const [accessKey, setAccessKey] = useState('');
   const [secretKey, setSecretKey] = useState('');
+  const [rcloneCrypt, setRcloneCrypt] = useState(false);
+  const [cryptPassword, setCryptPassword] = useState('');
+  const [cryptSalt, setCryptSalt] = useState('');
 
   // Kubernetes Fields
   const [kubeContext, setKubeContext] = useState('');
@@ -148,6 +151,7 @@ export const NewConnectionModal: React.FC = () => {
   const [storedSecret, setStoredSecret] = useState(false);
   const [storedBastionSecret, setStoredBastionSecret] = useState(false);
   const [storedProxySecret, setStoredProxySecret] = useState(false);
+  const [storedCryptSecret, setStoredCryptSecret] = useState(false);
   const STORED_SECRET_PLACEHOLDER = t('form.storedSecretPlaceholder');
 
   // Shared profiles only accept local customisations (credentials, key, user...): the rest is
@@ -198,6 +202,14 @@ export const NewConnectionModal: React.FC = () => {
   // here; an unusable one is refused at connection time with an explicit error.
   const BASTION_UNAVAILABLE_MESSAGE = t('bastion.unavailableError');
 
+  // One bucket only: each bucket could have its own passwords.
+  const cryptEnabled = type === 's3' && rcloneCrypt && !allBuckets;
+  // The password and the salt go together: typing one of them replaces both.
+  const canReuseCryptSecret =
+    storedCryptSecret && (Boolean(editingProfile) || bucket.trim() === (duplicatingProfile?.bucket ?? '').trim());
+  const keepsCryptSecret = canReuseCryptSecret && !cryptPassword && !cryptSalt;
+  const cryptPasswordMissing = cryptEnabled && !cryptPassword && !keepsCryptSecret;
+
   // Test state & logs
   const [isTesting, setIsTesting] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
@@ -231,6 +243,15 @@ export const NewConnectionModal: React.FC = () => {
       setEndpoint(target.endpoint || '');
       setBucket(target.bucket || '');
       setAllBuckets(Boolean(target.allBuckets));
+      setRcloneCrypt(Boolean(target.rcloneCrypt));
+      setCryptPassword('');
+      setCryptSalt('');
+      setStoredCryptSecret(false);
+      if (target.type === 's3' && target.rcloneCrypt) {
+        storageApi.hasSecret(`${target.id}:crypt`).then((has) => {
+          if (!cancelled) setStoredCryptSecret(has);
+        });
+      }
       setRegion(target.region || 'eu-west-3');
       setAccessKey(target.accessKey || '');
       setKubeContext(target.kubeContext || '');
@@ -325,6 +346,10 @@ export const NewConnectionModal: React.FC = () => {
       setEndpoint('');
       setBucket('');
       setAllBuckets(false);
+      setRcloneCrypt(false);
+      setCryptPassword('');
+      setCryptSalt('');
+      setStoredCryptSecret(false);
       setRegion('eu-west-3');
       setAccessKey('');
       setSecretKey('');
@@ -517,11 +542,23 @@ export const NewConnectionModal: React.FC = () => {
         return;
       }
 
+      if (cryptPasswordMissing) {
+        setTestResult({
+          type: 'error',
+          message: t('validation.cryptPasswordRequired'),
+          logs: [localLogLine('error', 'validation.crypt_password_required')],
+        });
+        return;
+      }
+
       setIsTesting(true);
       try {
+        // The backend reads every blank secret of that profile: never let it use a secret key
+        // saved for another endpoint.
+        const reusesDuplicatedSecret = secretKey.trim() ? cryptEnabled && keepsCryptSecret : canReuseMainSecret;
         const testProfileId =
           editingProfile?.id ||
-          (duplicatingProfile && !secretKey.trim() && canReuseMainSecret ? duplicatingProfile.id : undefined) ||
+          (duplicatingProfile && reusesDuplicatedSecret ? duplicatingProfile.id : undefined) ||
           `test-${Date.now()}`;
         const res = await storageApi.testS3Connection({
           profile_id: testProfileId,
@@ -531,6 +568,9 @@ export const NewConnectionModal: React.FC = () => {
           region: region.trim() || undefined,
           accessKey: accessKey.trim(),
           secretKey: secretKey.trim() || undefined,
+          rcloneCrypt: cryptEnabled,
+          cryptPassword: cryptEnabled ? cryptPassword || undefined : undefined,
+          cryptSalt: cryptEnabled ? cryptSalt || undefined : undefined,
         });
 
         setTestResult({
@@ -719,6 +759,12 @@ export const NewConnectionModal: React.FC = () => {
       return;
     }
 
+    // An existing profile (shared, imported) can be edited before its password is known.
+    if (cryptPasswordMissing && (!editingProfile || cryptSalt)) {
+      setTestResult({ type: 'error', message: t('validation.cryptPasswordRequired') });
+      return;
+    }
+
     if (type === 'sftp') {
       if (!isShared && bastionEnabled && bastionProfileUnavailable) {
         setShowNetworkSettings(true);
@@ -819,6 +865,8 @@ export const NewConnectionModal: React.FC = () => {
       }
     }
 
+    const cryptSecrets = cryptEnabled && cryptPassword ? { password: cryptPassword, salt: cryptSalt } : undefined;
+
     if (editingProfile) {
       // The sidebar may have moved the profile while the form was open: keep that move unless
       // the folder field itself was edited.
@@ -835,6 +883,7 @@ export const NewConnectionModal: React.FC = () => {
             endpoint: undefined,
             bucket: undefined,
             allBuckets: undefined,
+            rcloneCrypt: undefined,
             region: undefined,
             accessKey: undefined,
             host: undefined,
@@ -856,6 +905,7 @@ export const NewConnectionModal: React.FC = () => {
             endpoint: endpoint.trim() || undefined,
             bucket: allBuckets ? undefined : bucket.trim() || undefined,
             allBuckets: allBuckets || undefined,
+            rcloneCrypt: cryptEnabled || undefined,
             region: region.trim() || undefined,
             accessKey: accessKey.trim() || undefined,
             host: undefined,
@@ -880,6 +930,7 @@ export const NewConnectionModal: React.FC = () => {
             endpoint: undefined,
             bucket: undefined,
             allBuckets: undefined,
+            rcloneCrypt: undefined,
             region: undefined,
             accessKey: undefined,
             kubeContext: undefined,
@@ -892,7 +943,15 @@ export const NewConnectionModal: React.FC = () => {
       // password/passphrase left in the OS keyring.
       const secretUpdate = (type === 'sftp' && authType === 'agent') || type === 'k8s' ? '' : secret || undefined;
       try {
-        await updateProfile(updatedProfile, secretUpdate, bastionSecretToSave, proxySecretToSave);
+        // Decryption turned off: its passwords are of no use anymore.
+        const dropsCryptSecrets = Boolean(editingProfile.rcloneCrypt) && !cryptEnabled;
+        await updateProfile(
+          updatedProfile,
+          secretUpdate,
+          bastionSecretToSave,
+          proxySecretToSave,
+          dropsCryptSecrets ? { password: '', salt: '' } : cryptSecrets
+        );
         handleClose();
       } catch (err: any) {
         setTestResult({
@@ -915,6 +974,7 @@ export const NewConnectionModal: React.FC = () => {
             endpoint: endpoint.trim() || undefined,
             bucket: allBuckets ? undefined : bucket.trim() || undefined,
             allBuckets: allBuckets || undefined,
+            rcloneCrypt: cryptEnabled || undefined,
             region: region.trim() || undefined,
             accessKey: accessKey.trim() || undefined,
           }
@@ -944,10 +1004,11 @@ export const NewConnectionModal: React.FC = () => {
               proxyEnabled && proxyHost.trim() && proxySecretToSave === undefined && canReuseProxySecret
                 ? `${duplicatingProfile.id}:proxy`
                 : undefined,
+            cryptProfileId: cryptEnabled && keepsCryptSecret ? duplicatingProfile.id : undefined,
           }
         : undefined;
       try {
-        await addProfile(newProfile, secret || undefined, bastionSecretToSave, proxySecretToSave, copySecretsFrom);
+        await addProfile(newProfile, secret || undefined, bastionSecretToSave, proxySecretToSave, copySecretsFrom, cryptSecrets);
         handleClose();
       } catch (err: any) {
         setTestResult({
@@ -1350,6 +1411,78 @@ export const NewConnectionModal: React.FC = () => {
                   className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
                 />
               </div>
+
+              {!allBuckets && (
+                <div className="rounded-md border border-border-subtle bg-surface-muted/50 px-3 py-2 space-y-3">
+                  <fieldset disabled={isShared} className="flex items-start justify-between gap-3 min-w-0 disabled:opacity-60">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-fg-secondary">
+                        <Lock className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
+                        <span id="rclone-crypt-label">{t('s3.rcloneCrypt')}</span>
+                      </div>
+                      <p className="text-[11px] text-fg-subtle mt-0.5">{t('s3.rcloneCryptHint')}</p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={rcloneCrypt}
+                      aria-labelledby="rclone-crypt-label"
+                      onClick={() => {
+                        setRcloneCrypt((v) => !v);
+                        invalidateTest();
+                      }}
+                      className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${rcloneCrypt ? 'bg-indigo-600' : 'bg-zinc-300 dark:bg-zinc-700'}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${rcloneCrypt ? 'translate-x-4' : 'translate-x-0.5'}`}
+                      />
+                    </button>
+                  </fieldset>
+                  {rcloneCrypt && (
+                    <>
+                    <div>
+                      <label htmlFor="crypt-password" className="block text-xs font-medium text-fg-secondary mb-1.5">
+                        {t('s3.cryptPasswordLabel')}
+                      </label>
+                      <input
+                        id="crypt-password"
+                        type="password"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={cryptPassword}
+                        onChange={(e) => {
+                          setCryptPassword(e.target.value);
+                          invalidateTest();
+                        }}
+                        placeholder={keepsCryptSecret ? STORED_SECRET_PLACEHOLDER : ''}
+                        className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="crypt-salt" className="block text-xs font-medium text-fg-secondary mb-1.5">
+                        {t('s3.cryptSaltLabel')}
+                      </label>
+                      <input
+                        id="crypt-salt"
+                        type="password"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={cryptSalt}
+                        onChange={(e) => {
+                          setCryptSalt(e.target.value);
+                          invalidateTest();
+                        }}
+                        placeholder={keepsCryptSecret ? STORED_SECRET_PLACEHOLDER : t('s3.cryptSaltPlaceholder')}
+                        className="w-full bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50 font-mono"
+                      />
+                    </div>
+                      <p className="text-[11px] text-fg-subtle">{t('s3.cryptPasswordHint')}</p>
+                    </>
+                  )}
+                </div>
+              )}
             </>
           ) : (
             <>

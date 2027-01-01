@@ -121,6 +121,13 @@ macro_rules! app_error {
                     $(AppError::$variant(detail) => detail,)+
                 }
             }
+
+            /// Same error with its detail changed by `f`.
+            pub fn map_detail(self, f: impl FnOnce(ErrorDetail) -> ErrorDetail) -> Self {
+                match self {
+                    $(AppError::$variant(detail) => AppError::$variant(f(detail)),)+
+                }
+            }
         }
     };
 }

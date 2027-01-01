@@ -15,6 +15,13 @@ pub struct ConnectionProfile {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub all_buckets: bool,
+    /// S3 only: the bucket holds an rclone `crypt` remote, browsed decrypted and read-only.
+    #[serde(
+        rename = "rcloneCrypt",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub rclone_crypt: bool,
     pub region: Option<String>,
     #[serde(rename = "accessKey", default)]
     pub access_key: Option<String>,
@@ -260,6 +267,14 @@ pub struct S3ConnectConfig {
     pub secret_key: Option<String>,
     #[serde(rename = "forcePathStyle", default)]
     pub force_path_style: Option<bool>,
+    /// Decrypt the bucket as an rclone `crypt` remote.
+    #[serde(rename = "rcloneCrypt", default)]
+    pub rclone_crypt: bool,
+    /// rclone's `password`, and its optional `password2`. Read from the keyring when absent.
+    #[serde(rename = "cryptPassword", default, skip_serializing)]
+    pub crypt_password: Option<String>,
+    #[serde(rename = "cryptSalt", default, skip_serializing)]
+    pub crypt_salt: Option<String>,
     /// HTTP proxy for the S3 requests. Filled in by the backend from the global network
     /// settings, never taken from the frontend.
     #[serde(skip)]
