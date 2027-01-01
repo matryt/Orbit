@@ -9,6 +9,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### 🚀 Nouveautés
 
+* **Nouveau logo** : Orbit a sa propre icône sur macOS, Windows et Linux, à la place de celle de Tauri.
+
 * **Buckets S3 chiffrés avec rclone (`crypt`)** :
   - Nouvelle option « Chiffré avec rclone (crypt) » des connexions S3 : les noms et les contenus sont déchiffrés sur l'ordinateur pour la navigation, l'aperçu, le calcul de taille et le téléchargement (avec pause et reprise).
   - Lecture seule : envoi, création, renommage, copie, suppression, édition locale et liens de partage sont désactivés.
