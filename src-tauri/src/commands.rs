@@ -662,15 +662,17 @@ pub async fn storage_presigned_url(
     provider.presigned_url(&path, expires_in_secs).await
 }
 
+/// Answers with raw bytes: as JSON, an image would be several times larger and slow to parse.
 #[tauri::command]
 pub async fn storage_read_preview(
     profile_id: Option<String>,
     path: String,
     max_bytes: usize,
     state: State<'_, SessionManager>,
-) -> Result<Vec<u8>, AppError> {
+) -> Result<tauri::ipc::Response, AppError> {
     let provider = state.get_provider(profile_id.as_deref()).await?;
-    provider.read_preview(&path, max_bytes).await
+    let data = provider.read_preview(&path, max_bytes).await?;
+    Ok(tauri::ipc::Response::new(data))
 }
 
 /// Consecutive failed attempts (without progress) after which a transfer gives up.
@@ -1182,10 +1184,15 @@ pub async fn local_list_dir(path: Option<String>) -> Result<LocalDirResult, AppE
 }
 
 #[tauri::command]
-pub async fn local_read_preview(path: String, max_bytes: usize) -> Result<Vec<u8>, AppError> {
-    tokio::task::spawn_blocking(move || crate::local_fs::read_local_preview(&path, max_bytes))
-        .await
-        .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))?
+pub async fn local_read_preview(
+    path: String,
+    max_bytes: usize,
+) -> Result<tauri::ipc::Response, AppError> {
+    let data =
+        tokio::task::spawn_blocking(move || crate::local_fs::read_local_preview(&path, max_bytes))
+            .await
+            .map_err(|e| AppError::Io(internal(format!("Task execution failed: {e}"))))??;
+    Ok(tauri::ipc::Response::new(data))
 }
 
 #[tauri::command]

@@ -6,6 +6,7 @@ import { formatBytes, formatDate } from '../../lib/utils';
 import { storageApi } from '../../services/storageApi';
 import { X, Copy, Loader2, Folder } from 'lucide-react';
 import { errorMessage } from '../../i18n/errors';
+import { imageMimeType, MAX_IMAGE_PREVIEW_BYTES } from '../../lib/imagePreview';
 
 export const QuickLookModal: React.FC = () => {
   const { quickLookFile, setQuickLookFile, activeProfileId, activePane } = useOrbitFields(
@@ -18,6 +19,9 @@ export const QuickLookModal: React.FC = () => {
   const { t } = useTranslation('modals');
   const [content, setContent] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  /** Why an image is not shown. */
+  const [imageError, setImageError] = useState<string | null>(null);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -31,6 +35,9 @@ export const QuickLookModal: React.FC = () => {
   }, [quickLookFile, setQuickLookFile]);
 
   useEffect(() => {
+    setImageUrl(null);
+    setImageError(null);
+    setIsLoading(false);
     if (!quickLookFile) {
       setContent('');
       return;
@@ -48,6 +55,41 @@ export const QuickLookModal: React.FC = () => {
     }
 
     let isCancelled = false;
+
+    const mimeType = imageMimeType(quickLookFile.name);
+    if (mimeType) {
+      const tooLarge = t('quickLook.imageTooLarge', { max: formatBytes(MAX_IMAGE_PREVIEW_BYTES) });
+      if (quickLookFile.size > MAX_IMAGE_PREVIEW_BYTES) {
+        setImageError(tooLarge);
+        return;
+      }
+      let url: string | null = null;
+      setIsLoading(true);
+      storageApi
+        .readPreviewBytes(activePane === 'local' ? null : activeProfileId, quickLookFile.path, MAX_IMAGE_PREVIEW_BYTES)
+        .then((bytes) => {
+          if (isCancelled) return;
+          // The listed size may be that of a link: a full buffer means the image was cut.
+          if (bytes.byteLength >= MAX_IMAGE_PREVIEW_BYTES) {
+            setImageError(tooLarge);
+          } else {
+            // Only ever shown by an <img>, where an SVG can neither run scripts nor load anything.
+            url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+            setImageUrl(url);
+          }
+          setIsLoading(false);
+        })
+        .catch((err) => {
+          if (isCancelled) return;
+          setImageError(errorMessage(err));
+          setIsLoading(false);
+        });
+      return () => {
+        isCancelled = true;
+        if (url) URL.revokeObjectURL(url);
+      };
+    }
+
     setIsLoading(true);
 
     const readPromise =
@@ -77,7 +119,7 @@ export const QuickLookModal: React.FC = () => {
 
   if (!quickLookFile) return null;
 
-  const isImage = /\.(png|jpe?g|svg|webp|gif)$/i.test(quickLookFile.name);
+  const isImage = !quickLookFile.is_dir && imageMimeType(quickLookFile.name) !== null;
 
   return (
     <div
@@ -139,13 +181,20 @@ export const QuickLookModal: React.FC = () => {
           <p className="text-fg-secondary text-sm font-sans font-medium">{quickLookFile.name}</p>
           <span className="text-[11px] text-fg-subtle font-mono mt-1">{quickLookFile.path}</span>
         </div>
+        ) : isImage && imageUrl && !imageError ? (
+        <img
+          src={imageUrl}
+          alt={quickLookFile.name}
+          onError={() => setImageError(t('quickLook.imageUnsupported'))}
+          className="block mx-auto max-w-full max-h-[calc(80vh-7rem)] object-contain"
+        />
         ) : isImage ? (
         <div className="flex flex-col items-center justify-center p-8 bg-surface-elevated/70 dark:bg-black/30 rounded-lg border border-border-subtle">
           <div className="w-32 h-32 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-500 dark:text-indigo-400 font-sans mb-3">
             <FileIcon name={quickLookFile.name} isDir={false} className="w-12 h-12" />
           </div>
           <p className="text-fg-muted text-xs font-sans">{quickLookFile.name}</p>
-          <span className="text-[11px] text-fg-subtle mt-1">{t('quickLook.imagePreview')}</span>
+          <span className="text-[11px] text-fg-subtle mt-1 font-sans text-center">{imageError}</span>
         </div>
         ) : (
         <pre className="whitespace-pre-wrap leading-relaxed select-text font-mono text-[12px] text-fg-secondary">

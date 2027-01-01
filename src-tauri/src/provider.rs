@@ -5,9 +5,9 @@ use crate::walk::WalkEntry;
 use async_trait::async_trait;
 use std::path::PathBuf;
 
-/// Largest preview the webview may request (the UI asks for 2 MiB). The size comes from the
+/// Largest preview the webview may request (the UI asks for 2 MiB of text, or a whole image). The size comes from the
 /// IPC caller: unbounded, a huge value would allocate gigabytes or abort the app.
-pub const MAX_PREVIEW_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_PREVIEW_BYTES: usize = 32 * 1024 * 1024;
 
 /// Deletes the local partial file a resume point holds, if any.
 pub async fn discard_local_partial(point: &ResumePoint) {

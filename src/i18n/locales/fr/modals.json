@@ -163,7 +163,8 @@
     "copyContent": "Copier le contenu",
     "closeTitle": "Fermer (Échap ou Espace)",
     "loading": "Chargement du flux d'aperçu...",
-    "imagePreview": "Aperçu image (max 2 Mo)",
+    "imageTooLarge": "Image trop volumineuse pour l'aperçu (max {{max}}). Téléchargez-la pour l'ouvrir.",
+    "imageUnsupported": "Cette image est endommagée, ou son format n'est pas pris en charge par votre système. Téléchargez-la pour l'ouvrir.",
     "pressSpaceToClose": "Appuyez sur Espace pour fermer"
   }
 }
