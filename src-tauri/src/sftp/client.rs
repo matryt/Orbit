@@ -2714,23 +2714,25 @@ impl StorageProvider for SftpProvider {
         };
 
         // Check pre-existing destination metadata to preserve permissions upon atomic replace
-        let existing_dest_meta = session.metadata(&remote_path).await.ok();
+        let dest_meta = session.metadata(&remote_path);
 
-        let (tmp_path, open_res, offset) = match resumed {
-            Some((tmp_path, remote_file, offset)) => (tmp_path, Ok(remote_file), offset),
+        let (existing_dest_meta, tmp_path, open_res, offset) = match resumed {
+            Some((tmp_path, remote_file, offset)) => {
+                (dest_meta.await.ok(), tmp_path, Ok(remote_file), offset)
+            }
             None => {
                 let tmp_path = Self::tmp_upload_path(&remote_path, transfer.id());
                 // Attempt atomic upload via an unpredictable temporary file with exclusive open
                 // (CREATE | EXCLUDE) to prevent symlink and pre-creation attacks.
-                let open_res = session
-                    .open_with_flags(
-                        &tmp_path,
-                        russh_sftp::protocol::OpenFlags::CREATE
-                            | russh_sftp::protocol::OpenFlags::EXCLUDE
-                            | russh_sftp::protocol::OpenFlags::WRITE,
-                    )
-                    .await;
-                (tmp_path, open_res, 0)
+                let open = session.open_with_flags(
+                    &tmp_path,
+                    russh_sftp::protocol::OpenFlags::CREATE
+                        | russh_sftp::protocol::OpenFlags::EXCLUDE
+                        | russh_sftp::protocol::OpenFlags::WRITE,
+                );
+                // Sent together: small files take one round trip less.
+                let (dest_meta, open_res) = tokio::join!(dest_meta, open);
+                (dest_meta.ok(), tmp_path, open_res, 0)
             }
         };
 

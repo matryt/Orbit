@@ -436,8 +436,20 @@ correctifs SFTP ci-dessus (`4b66ba3`) et son réglage par défaut ; FileZilla 3.
 - Ces étapes ne sont pas du gaspillage : Orbit écrit dans un fichier temporaire puis le renomme, et garde les
   permissions du fichier remplacé. FileZilla ouvre la destination avec `TRUNCATE` : un envoi coupé laisse un
   fichier incomplet à la place de l'ancien.
-- **Piste** : `stat` et `open` du fichier temporaire ne dépendent pas l'un de l'autre. Les envoyer ensemble
-  ramènerait Orbit à 4 allers-retours sans rien perdre. Non mesuré.
+- **Corrigé depuis** : `stat` et `open` du fichier temporaire ne dépendent pas l'un de l'autre. Orbit les envoie
+  maintenant ensemble, soit 4 allers-retours, avec les mêmes protections. Voir ci-dessous.
+
+**Après ce correctif**, envoi de petits fichiers (fichiers/s) :
+
+| | Orbit avant | Orbit après | FileZilla réglé sur 8 |
+|---|---|---|---|
+| Vraie interface, 300 fichiers, 30 ms | 46,5 | **57,3** | 53,2 |
+| Vraie interface, 5 000 fichiers, 0 ms | 1 378 | 1 368 | 1 271 |
+| Moteur seul, 300 fichiers, 30 ms | 49,2 | **61,1** | |
+| Moteur seul, 100 fichiers, 100 ms | 14,1 | **17,3** | |
+
+Exécutions alternées, médianes de 4 pour l'interface et de 3 pour le moteur. Ces mesures ne sont pas dans
+`versus.jsonl`.
 
 Données : `results/versus.jsonl`. Pour rejouer : `versus.py` (voir [README.md](README.md)).
 
@@ -461,8 +473,8 @@ Données : `results/versus.jsonl`. Pour rejouer : `versus.py` (voir [README.md](
 - « Le binaire fait environ 25 Mo », en précisant qu'il s'appuie sur WebKitGTK.
 
 **À éviter**
-- « Plus rapide que FileZilla », sans précision : vrai pour recevoir un gros fichier d'un serveur éloigné, faux pour l'envoi de
-  petits fichiers à 30 ms (46,6 contre 52,9 fichiers/s, à 8 transferts chacun).
+- « Plus rapide que FileZilla », sans précision : vrai pour recevoir un gros fichier d'un serveur éloigné, faux pour
+  l'envoi d'un gros fichier (à égalité). Pour les petits fichiers, l'avance est faible à 8 transferts chacun.
 - « Plus rapide que rclone » en SFTP : à 100 ms, il reçoit un gros fichier à 37 Mio/s avec ses réglages par défaut.
 - « Navigation plus fluide que FileZilla » pendant les transferts : pas comparée. FileZilla ouvre une
   connexion par transfert, donc il n'a probablement pas ce problème.
