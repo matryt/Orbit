@@ -147,8 +147,9 @@ impl StorageProvider for CryptProvider {
             })
             .collect();
         // rclone hides the names it cannot decrypt, so a wrong password looks like an empty
-        // folder. Here it is an error as soon as nothing can be read.
-        if decrypted.is_empty() && total > 0 {
+        // bucket. Here it is an error when nothing can be read at the root. Further down, the
+        // password is right: the encrypted path of the folder would not exist otherwise.
+        if parent.is_empty() && decrypted.is_empty() && total > 0 {
             return Err(wrong_password());
         }
         if decrypted.len() < total {
@@ -186,8 +187,11 @@ impl StorageProvider for CryptProvider {
 
     async fn dir_size(&self, path: &str) -> Result<DirSize, AppError> {
         let encrypted = self.cipher.encrypt_path(path)?;
+        // Like the listing, leaves out what cannot be decrypted.
         self.inner
-            .measure(&encrypted, shown_size)
+            .measure(&encrypted, |relative, size| {
+                self.cipher.decrypt_path(relative).map(|_| shown_size(size))
+            })
             .await
             .map_err(|e| with_plain_path(e, &encrypted, path))
     }
@@ -254,6 +258,11 @@ impl StorageProvider for CryptProvider {
     }
 
     async fn create_dir(&self, _path: &str) -> Result<(), AppError> {
+        Err(read_only())
+    }
+
+    // The default one takes the empty listing of a missing S3 folder for an existing folder.
+    async fn ensure_dir(&self, _path: &str) -> Result<(), AppError> {
         Err(read_only())
     }
 

@@ -975,8 +975,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   updateProfile: async (profile, secret, bastionSecret, proxySecret, cryptSecrets) => {
     // Compare with the definition the live session was opened with, before it is replaced.
     const previous = get().profiles.find((p) => p.id === profile.id);
-    const staleSession = editInvalidatesSession(previous, profile, elevatedProfileIds);
     const wasConnected = previous?.status === 'connected';
+    // A live session keeps decrypting with the rclone passwords it was opened with.
+    const staleSession =
+      editInvalidatesSession(previous, profile, elevatedProfileIds) || (wasConnected && Boolean(cryptSecrets));
     try {
       await storageApi.saveProfile(profile);
     } catch (err) {

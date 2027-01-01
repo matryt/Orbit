@@ -759,8 +759,8 @@ export const NewConnectionModal: React.FC = () => {
       return;
     }
 
-    // An existing profile (shared, imported) can be edited before its password is known.
-    if (cryptPasswordMissing && (!editingProfile || cryptSalt)) {
+    // An encrypted profile (shared, imported) can be edited before its password is known.
+    if (cryptPasswordMissing && (!editingProfile?.rcloneCrypt || cryptSalt)) {
       setTestResult({ type: 'error', message: t('validation.cryptPasswordRequired') });
       return;
     }

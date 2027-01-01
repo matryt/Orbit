@@ -41,8 +41,10 @@ async fn crypt_bucket_is_browsed_decrypted() {
     // `stray.txt`, which is not encrypted, is hidden.
     assert_eq!(
         names(storage, "/").await,
-        ["hello.txt", "sizes/", "été 2024/"]
+        ["hello.txt", "sizes/", "strays/", "été 2024/"]
     );
+    // Not taken for a wrong password below the root.
+    assert!(names(storage, "/strays").await.is_empty());
     assert_eq!(names(storage, "/été 2024/sub folder").await, ["big.txt"]);
 
     let hello = storage.fingerprint("/hello.txt").await.unwrap();
@@ -57,6 +59,15 @@ async fn crypt_bucket_is_browsed_decrypted() {
     assert_eq!(paths, ["sub folder", "sub folder/big.txt"]);
     let size = storage.dir_size("/été 2024").await.unwrap();
     assert_eq!(size.total_bytes, big_content().len() as u64);
+
+    // Hidden files are not counted.
+    let size = storage.dir_size("/strays").await.unwrap();
+    assert_eq!((size.file_count, size.total_bytes), (0, 0));
+    let walked = storage.walk("/").await.unwrap();
+    let files = walked.iter().filter(|e| !e.is_dir);
+    let size = storage.dir_size("/").await.unwrap();
+    assert_eq!(size.file_count, files.clone().count() as u64);
+    assert_eq!(size.total_bytes, files.map(|e| e.size).sum::<u64>());
 
     let err = storage.fingerprint("/missing").await.unwrap_err();
     assert!(err.message().contains("/missing"), "{err:?}");
@@ -134,6 +145,7 @@ async fn crypt_bucket_is_read_only() {
     assert!(storage.is_read_only());
     for result in [
         storage.create_dir("/new").await,
+        storage.ensure_dir("/new").await,
         storage.create_file("/new").await,
         storage.delete("/hello.txt", false).await,
         storage.rename("/hello.txt", "/new").await,

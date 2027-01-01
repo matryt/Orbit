@@ -941,11 +941,12 @@ impl S3Provider {
         }
     }
 
-    /// Recursive size of the folder at `path`; `size_of` converts the size of each object.
+    /// Recursive size of the folder at `path`. `size_of` gets the path of each object in that
+    /// folder and its size: it returns the size to count, or `None` to leave the object out.
     pub(super) async fn measure(
         &self,
         path: &str,
-        size_of: fn(u64) -> u64,
+        size_of: impl Fn(&str, u64) -> Option<u64> + Send + Sync,
     ) -> Result<DirSize, AppError> {
         let loc = self.locate(path).await?;
         let prefix = Self::normalize_prefix(&loc.path);
@@ -976,6 +977,10 @@ impl S3Provider {
                     continue;
                 }
                 let trimmed = relative.trim_end_matches('/');
+                let size = obj.size().unwrap_or(0).max(0) as u64;
+                let Some(size) = size_of(trimmed, size) else {
+                    continue;
+                };
                 let segments: Vec<&str> = trimmed.split('/').collect();
                 for depth in 1..segments.len() {
                     dirs.insert(segments[..depth].join("/"));
@@ -984,7 +989,7 @@ impl S3Provider {
                     dirs.insert(trimmed.to_string());
                 } else {
                     total.file_count += 1;
-                    total.total_bytes += size_of(obj.size().unwrap_or(0).max(0) as u64);
+                    total.total_bytes += size;
                 }
             }
             match resp.next_continuation_token() {
@@ -1719,7 +1724,7 @@ impl StorageProvider for S3Provider {
     }
 
     async fn dir_size(&self, path: &str) -> Result<DirSize, AppError> {
-        self.measure(path, |size| size).await
+        self.measure(path, |_, size| Some(size)).await
     }
 
     async fn fingerprint(&self, path: &str) -> Result<RemoteFingerprint, AppError> {

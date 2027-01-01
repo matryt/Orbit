@@ -30,5 +30,9 @@ zeros 131072 sizes/131072
 # About 22 MB, every line different: a block out of place cannot go unnoticed.
 seq 1 3000000 | rclone rcat "crypt:été 2024/sub folder/big.txt"
 printf 'not encrypted' > "$bucket/stray.txt"
+# Encrypted folder whose only file is not encrypted.
+strays=$bucket/$(rclone cryptdecode --reverse crypt: strays | awk '{print $2}')
+mkdir -p "$strays"
+printf 'not encrypted' > "$strays/stray.txt"
 
 exec rclone serve s3 "$data" --addr "0.0.0.0:$port" --auth-key orbit-access,orbit-secret
