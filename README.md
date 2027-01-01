@@ -296,8 +296,9 @@ docker build -t orbit-ci .
 
 Orbit is developed as an open-source project to solve the daily frustration of slow, outdated file transfer clients.
 
+- **Built for my own needs first**: I add what I actually use, and I don't maintain features I have no use for. That is how it will stay. If Orbit fits your needs too, great; if not, the MIT license lets you fork it and take it wherever you like.
 - **Zero Feature Creep**: Orbit focuses strictly on being fast, beautiful, and rock-solid for SFTP, S3 and Kubernetes containers. We intentionally avoid legacy protocols (FTP, WebDAV, etc.).
-- **Pull Requests Welcome**: Contributions that fix bugs, improve performance, or refine UX are warmly welcomed! Please open an issue first to discuss substantial additions.
+- **Pull Requests Welcome**: Contributions that fix bugs, improve performance, or refine UX are warmly welcomed! Please open an issue first to discuss substantial additions. Suggestions are open too, but only what fits this simple, fast tool gets in.
 
 See the [changelog](CHANGELOG.md) (in French) for what each version brought and what is coming in the next one.
 
