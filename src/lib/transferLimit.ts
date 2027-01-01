@@ -10,6 +10,12 @@ export const TRANSFER_LIMIT_OPTIONS = Array.from(
   (_, i) => MIN_TRANSFER_LIMIT + i
 );
 
+/**
+ * Each transfer with a Kubernetes container runs its own `kubectl exec`, which weighs on the
+ * cluster's API server. More at once has not been tried on a real cluster.
+ */
+export const KUBERNETES_TRANSFER_LIMIT = 3;
+
 type LimitStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 function defaultStorage(): LimitStorage | null {

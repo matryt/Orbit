@@ -9,16 +9,18 @@ const formatters = new Map<string, Intl.DateTimeFormat>();
 /**
  * Same result as `date.toLocaleString()`, which builds a formatter on each call: most of the time
  * spent drawing a folder of a thousand files.
+ *
+ * A formatter keeps the time zone it was created in, which the user can change while Orbit runs.
+ * These all work in UTC, on a date shifted by the local offset.
  */
 function format(date: Date, style: keyof typeof FORMATS, locale?: string): string {
-  // A formatter keeps the time zone it was created in: the offset follows a change of time zone.
-  const key = `${style}|${locale ?? ''}|${date.getTimezoneOffset()}`;
+  const key = `${style}|${locale ?? ''}`;
   let formatter = formatters.get(key);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, FORMATS[style]);
+    formatter = new Intl.DateTimeFormat(locale, { ...FORMATS[style], timeZone: 'UTC' });
     formatters.set(key, formatter);
   }
-  return formatter.format(date);
+  return formatter.format(date.getTime() - date.getTimezoneOffset() * 60_000);
 }
 
 /**

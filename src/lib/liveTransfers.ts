@@ -21,6 +21,7 @@ export class LiveTransfers {
   /** Queued transfers, in the order they start. */
   private queued = new Map<string, TransferItem>();
   private occupiedSlots = 0;
+  private occupiedByProfile = new Map<string, number>();
   /** Number of transfers holding each destination (see `holdsDestination`). */
   private held = new Map<string, number>();
   private folders = new Map<string, FolderCounts>();
@@ -40,6 +41,7 @@ export class LiveTransfers {
     this.changed.clear();
     this.queued.clear();
     this.occupiedSlots = 0;
+    this.occupiedByProfile.clear();
     this.held.clear();
     this.folders.clear();
     // The list is ordered newest first and the oldest transfer starts first.
@@ -70,13 +72,20 @@ export class LiveTransfers {
    * Marks as running and returns the queued transfers that can start, in FIFO order.
    * A transfer whose destination is held by another one (active, or cancelled but still stopping
    * on the backend) waits for it: there is never more than one writer per destination.
+   * `profileLimit` gives a lower limit for the transfers of some connections.
    */
-  start(maxConcurrent: number, pausedGroupIds?: Set<string>): TransferItem[] {
+  start(
+    maxConcurrent: number,
+    pausedGroupIds?: Set<string>,
+    profileLimit: (profileId: string) => number = () => Infinity
+  ): TransferItem[] {
     const started: TransferItem[] = [];
     if (this.occupiedSlots >= maxConcurrent) return started;
     for (const tx of this.queued.values()) {
       if (pausedGroupIds && tx.groupId && pausedGroupIds.has(tx.groupId)) continue;
       if (this.held.has(destinationKey(tx))) continue;
+      const profileId = tx.profileId ?? '';
+      if ((this.occupiedByProfile.get(profileId) ?? 0) >= profileLimit(profileId)) continue;
       this.update(tx.id, (t) => ({ ...t, status: 'transferring', inFlight: true }));
       started.push(this.items.get(tx.id)!);
       if (this.occupiedSlots >= maxConcurrent) break;
@@ -108,9 +117,12 @@ export class LiveTransfers {
       else this.queued.delete(tx.id);
     }
     // A paused transfer keeps its slot: on the Rust side it still holds its resources (SFTP
-    // handle, S3 stream), and resuming it must never exceed the limit.
-    if (tx.status === 'transferring' || tx.status === 'paused') this.occupiedSlots += sign;
+    // handle, S3 stream), and resuming it must never exceed the limit. So does a cancelled one
+    // until the backend has stopped it.
     if (holdsDestination(tx)) {
+      this.occupiedSlots += sign;
+      const profileId = tx.profileId ?? '';
+      this.occupiedByProfile.set(profileId, (this.occupiedByProfile.get(profileId) ?? 0) + sign);
       const key = destinationKey(tx);
       const holders = (this.held.get(key) ?? 0) + sign;
       if (holders > 0) this.held.set(key, holders);

@@ -14,7 +14,7 @@
   "transferLimit": {
     "label": "Simultaneous transfers",
     "default": "{{value}} (default)",
-    "hint": "A higher value speeds up folders with many small files. Lower it if a server refuses or cuts transfers. SFTP transfers share a single connection to the server."
+    "hint": "A higher value speeds up folders with many small files. Lower it if a server refuses or cuts transfers. SFTP transfers share a single connection to the server. Kubernetes connections never run more than 3 at once."
   },
   "editor": {
     "label": "Editor for “Edit locally”",

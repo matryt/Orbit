@@ -35,6 +35,7 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
 * **Transferts simultanés réglables** :
   - Orbit transfère maintenant 8 fichiers à la fois au lieu de 3. Vers un serveur à 30 ms de latence, un dossier de petits fichiers s'envoie environ 2,6 fois plus vite et se reçoit environ 1,6 fois plus vite.
+  - Une connexion Kubernetes reste à 3 au plus, car chaque transfert y lance son propre `kubectl`.
   - Le nombre se choisit de 1 à 10 dans Réglages > Général, à baisser si un serveur refuse ou coupe des transferts. Le changement s'applique tout de suite ; les fichiers en cours vont à leur terme.
 
 * **Erreurs d'interface contenues** :

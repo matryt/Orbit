@@ -69,6 +69,26 @@ describe('LiveTransfers', () => {
     assert.deepEqual(live.start(2).map((t) => t.id), ['d']);
   });
 
+  it('keeps the slot of a cancelled transfer until the backend has stopped it', () => {
+    const live = new LiveTransfers([item('c'), item('b'), item('a')]);
+    live.start(2);
+    live.update('a', (t) => ({ ...t, status: 'cancelled' }));
+    assert.deepEqual(live.start(2), []);
+    live.update('a', (t) => ({ ...t, inFlight: false }));
+    assert.deepEqual(live.start(2).map((t) => t.id), ['c']);
+  });
+
+  it('applies the lower limit of a connection without holding back the others', () => {
+    const ids = ['s2', 's1', 'k4', 'k3', 'k2', 'k1'];
+    const live = new LiveTransfers(ids.map((id) => item(id, { profileId: id[0] })));
+    const limit = (profileId: string) => (profileId === 'k' ? 2 : Infinity);
+    assert.deepEqual(live.start(8, undefined, limit).map((t) => t.id), ['k1', 'k2', 's1', 's2']);
+    live.update('s1', finish);
+    assert.deepEqual(live.start(8, undefined, limit), []);
+    live.update('k1', finish);
+    assert.deepEqual(live.start(8, undefined, limit).map((t) => t.id), ['k3']);
+  });
+
   it('is idle only once the backend calls have returned', () => {
     const live = new LiveTransfers([item('a')]);
     live.start(1);
@@ -97,7 +117,7 @@ describe('LiveTransfers', () => {
       // Reference: what the list alone allows to start.
       const expected: string[] = [];
       const busy = new Set(model.filter(holdsDestination).map(destinationKey));
-      let free = 3 - model.filter((t) => t.status === 'transferring' || t.status === 'paused').length;
+      let free = 3 - model.filter(holdsDestination).length;
       for (const tx of [...model].reverse()) {
         if (free <= 0) break;
         if (tx.status !== 'queued' || (tx.groupId && paused?.has(tx.groupId)) || busy.has(destinationKey(tx))) continue;

@@ -59,7 +59,12 @@ import {
   prepareRetry,
 } from '../lib/transferQueue';
 import { LiveTransfers } from '../lib/liveTransfers';
-import { loadTransferLimit, saveTransferLimit } from '../lib/transferLimit';
+import {
+  KUBERNETES_TRANSFER_LIMIT,
+  loadTransferLimit,
+  parseTransferLimit,
+  saveTransferLimit,
+} from '../lib/transferLimit';
 import {
   ConflictDecision,
   ConflictPrompt,
@@ -376,7 +381,11 @@ type StoreGet = () => OrbitState;
 /** Cancellations requested before the backend registered the transfer. */
 const pendingCancels = new Set<string>();
 
+/** Pauses requested before the backend registered the transfer: asked again once it progresses. */
+const pendingPauses = new Set<string>();
+
 function requestCancel(id: string) {
+  pendingPauses.delete(id);
   // The transfer may not be registered on the Rust side yet: retry as soon
   // as the first progress event arrives.
   pendingCancels.add(id);
@@ -588,6 +597,7 @@ async function runTransfer(get: StoreGet, tx: TransferItem) {
       storageApi.cancelTransfer(tx.id).catch(() => {});
     }
     updateLiveTransfer(tx.id, (t) => applyProgress(t, p));
+    if (pendingPauses.delete(tx.id)) get().pauseTransfer(tx.id);
   };
 
   try {
@@ -608,6 +618,7 @@ async function runTransfer(get: StoreGet, tx: TransferItem) {
     }
   }
   pendingCancels.delete(tx.id);
+  pendingPauses.delete(tx.id);
   updateLiveTransfer(tx.id, (t) => ({ ...t, ...outcome, speedBps: 0, reconnecting: false, inFlight: false }));
   get().processTransferQueue();
   // Nothing left to group the last updates with: show the final state at once.
@@ -1635,10 +1646,15 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     if (!tx || tx.status !== 'transferring') return;
     updateTransfer(set, id, { status: 'paused', speedBps: 0 });
     storageApi.pauseTransfer(id).catch((err) => {
+      // Not if it was resumed, cancelled or finished meanwhile.
+      const stillWanted = live.get(id)?.status === 'paused';
       updateTransfer(set, id, { status: 'transferring' }, ['paused']);
-      // Small files often end before the pause reaches the backend: nothing went wrong, and the
-      // folder must stay paused.
-      if (isBackendError(err) && err.code === 'transfer.not_found') return;
+      // Either the file has just ended, as small ones often do, or the backend is about to start
+      // it. Nothing went wrong, and the folder must stay paused.
+      if (isBackendError(err) && err.code === 'transfer.not_found') {
+        if (stillWanted) pendingPauses.add(id);
+        return;
+      }
       logger.error('Pause failed:', err);
       if (tx.groupId) {
         set((state) => ({
@@ -1652,6 +1668,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
 
   resumeTransfer: (id) => {
+    pendingPauses.delete(id);
     const tx = latestTransfers(get).find((t) => t.id === id);
     if (!tx || tx.status !== 'paused') return;
     updateTransfer(set, id, { status: 'transferring' });
@@ -1870,7 +1887,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }));
     // Paused transfers kept their slots: all of them can go on, even if the limit was lowered.
     for (const tx of latestTransfers(get)) {
-      if (tx.groupId === groupId && tx.status === 'paused') get().resumeTransfer(tx.id);
+      if (tx.groupId === groupId) get().resumeTransfer(tx.id);
     }
     get().processTransferQueue();
   },
@@ -1921,7 +1938,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
 
   transferLimit: loadTransferLimit(),
-  setTransferLimit: (limit) => {
+  setTransferLimit: (value) => {
+    const limit = parseTransferLimit(String(value));
     saveTransferLimit(limit);
     set({ transferLimit: limit });
     get().processTransferQueue();
@@ -1931,7 +1949,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     const pausedGroupIds = new Set(
       get().transferGroups.filter((g) => g.paused).map((g) => g.id)
     );
-    const started = live.start(get().transferLimit, pausedGroupIds);
+    const kubernetes = new Set(get().profiles.filter((p) => p.type === 'k8s').map((p) => p.id));
+    const started = live.start(get().transferLimit, pausedGroupIds, (profileId) =>
+      kubernetes.has(profileId) ? KUBERNETES_TRANSFER_LIMIT : Infinity
+    );
     if (started.length === 0) return;
     schedulePublish();
     for (const tx of started) void runTransfer(get, tx);

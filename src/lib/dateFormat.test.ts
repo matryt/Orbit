@@ -38,6 +38,22 @@ describe('formatDate', () => {
     }
   });
 
+  it('follows a change of time zone, even between zones that share an offset in winter', () => {
+    const initial = process.env.TZ;
+    try {
+      process.env.TZ = 'America/New_York';
+      formatDateTimeFull('2026-01-05T05:30:00Z', 'en');
+      process.env.TZ = 'America/Lima';
+      const summer = new Date('2026-07-14T04:30:00Z');
+      assert.equal(summer.getDate(), 13, 'the time zone did not change');
+      assert.equal(formatDateTimeFull(summer.toISOString(), 'en'), summer.toLocaleString('en'));
+      assert.equal(formatDate(summer.toISOString(), now, 'en'), 'Jul 13, 2026');
+    } finally {
+      if (initial === undefined) delete process.env.TZ;
+      else process.env.TZ = initial;
+    }
+  });
+
   it('renders a placeholder for missing or invalid values', () => {
     assert.equal(formatDate('', now), '--');
     assert.equal(formatDate(undefined, now), '--');
