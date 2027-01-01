@@ -1,5 +1,6 @@
 import React, { useRef, useEffect } from 'react';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields, useOrbitStore } from '../../store/useOrbitStore';
+import { isK8sPodOrBelow, isReadOnlyListing } from '../../lib/k8sPaths';
 import {
   ChevronRight,
   Search,
@@ -15,12 +16,14 @@ import {
   Sparkles,
   ShieldAlert,
   Terminal,
+  History,
 } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '../../services/storageApi';
 import { LocalEditsIndicator } from '../localEdit/LocalEditsIndicator';
 import { useTranslation } from 'react-i18next';
 import { MOD_KEY } from '../../lib/platform';
+import { logger } from '../../lib/logger';
 
 export const Header: React.FC = () => {
   const { t } = useTranslation();
@@ -34,8 +37,10 @@ export const Header: React.FC = () => {
     setSearchQuery,
     isDualPane,
     toggleDualPane,
-    transfers,
     toggleTransferDrawer,
+    toggleHistory,
+    isTransferDrawerOpen,
+    transferDrawerTab,
     refreshRemote,
     refreshLocal,
     isLoadingFiles,
@@ -51,10 +56,43 @@ export const Header: React.FC = () => {
     openExternalTerminal,
     profiles,
     activeProfileId,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'currentPath',
+    'setCurrentPath',
+    'localPath',
+    'setLocalPath',
+    'activePane',
+    'searchQuery',
+    'setSearchQuery',
+    'isDualPane',
+    'toggleDualPane',
+    'toggleTransferDrawer',
+    'toggleHistory',
+    'isTransferDrawerOpen',
+    'transferDrawerTab',
+    'refreshRemote',
+    'refreshLocal',
+    'isLoadingFiles',
+    'isLoadingLocalFiles',
+    'isConnecting',
+    'isElevated',
+    'connectionError',
+    'clearConnectionError',
+    'setNewFolderModalOpen',
+    'availableUpdate',
+    'setUpdateModalOpen',
+    'enqueueTransfers',
+    'openExternalTerminal',
+    'profiles',
+    'activeProfileId',
+  );
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';
+  // Kubernetes: kubectl shell from a pod or container downwards.
+  const canOpenK8sShell = isK8sPodOrBelow(activeProfile, currentPath);
+  // Nothing can be created at the root of an all-buckets S3 connection nor above a container.
+  const remoteReadOnly = isReadOnlyListing(activeProfile, currentPath);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -120,13 +158,13 @@ export const Header: React.FC = () => {
         }
       }
     } catch (err) {
-      console.error('Failed to open file dialog for upload:', err);
+      logger.error('Failed to open file dialog for upload:', err);
     }
   };
 
-  const activeTransfersCount = transfers.filter(
-    (t) => t.status === 'transferring' || t.status === 'queued'
-  ).length;
+  const activeTransfersCount = useOrbitStore(
+    (s) => s.transfers.filter((t) => t.status === 'transferring' || t.status === 'queued').length
+  );
 
   return (
     <header
@@ -228,7 +266,7 @@ export const Header: React.FC = () => {
         )}
 
         {/* Upload File button */}
-        {!isLocalActive && (
+        {!isLocalActive && !remoteReadOnly && (
           <button
             onClick={handleUploadClick}
             className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
@@ -239,13 +277,15 @@ export const Header: React.FC = () => {
         )}
 
         {/* New Folder button */}
-        <button
-          onClick={() => setNewFolderModalOpen(true)}
-          className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
-          title={isLocalActive ? t('header.newFolderLocal') : t('header.newFolderRemote')}
-        >
-          <FolderPlus className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
-        </button>
+        {(isLocalActive || !remoteReadOnly) && (
+          <button
+            onClick={() => setNewFolderModalOpen(true)}
+            className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
+            title={isLocalActive ? t('header.newFolderLocal') : t('header.newFolderRemote')}
+          >
+            <FolderPlus className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
+          </button>
+        )}
 
         {/* Refresh button */}
         <button
@@ -259,8 +299,8 @@ export const Header: React.FC = () => {
           />
         </button>
 
-        {/* External Terminal button (SFTP distant only) */}
-        {!isLocalActive && isSftp && (
+        {/* External Terminal button (remote SFTP, Kubernetes pod or container) */}
+        {!isLocalActive && (isSftp || canOpenK8sShell) && (
           <button
             type="button"
             onClick={() => openExternalTerminal(currentPath)}
@@ -324,11 +364,24 @@ export const Header: React.FC = () => {
           <kbd className="text-[9px] text-fg-subtle bg-fill-subtle px-1 rounded">{MOD_KEY}B</kbd>
         </button>
 
+        {/* Action history: always reachable, even with no transfer in the drawer */}
+        <button
+          onClick={toggleHistory}
+          className={`p-1.5 rounded-md border transition-all ${
+            isTransferDrawerOpen && transferDrawerTab === 'history'
+              ? 'bg-accent-brand/15 dark:bg-accent-brand/20 border-indigo-500/40 text-indigo-700 dark:text-indigo-300'
+              : 'bg-surface-muted hover:bg-surface-hover border-border-subtle text-fg-muted hover:text-fg-secondary'
+          }`}
+          title={t('header.openHistory')}
+        >
+          <History className="w-3.5 h-3.5" />
+        </button>
+
         {/* Active transfers drawer trigger */}
         {activeTransfersCount > 0 && (
           <button
             onClick={toggleTransferDrawer}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-all animate-pulse"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-all"
             title={t('header.openTransfers')}
           >
             <ArrowUpDown className="w-3.5 h-3.5" />

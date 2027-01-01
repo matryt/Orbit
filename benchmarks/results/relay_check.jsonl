@@ -1,0 +1,4 @@
+{"relay": "none", "rtt_median_ms": 0.03, "rtt_max_ms": 0.04, "throughput_MiB_s": 5764}
+{"relay": "0 ms", "rtt_median_ms": 0.08, "rtt_max_ms": 0.1, "throughput_MiB_s": 3430}
+{"relay": "30 ms", "rtt_median_ms": 30.42, "rtt_max_ms": 30.6, "throughput_MiB_s": 3077}
+{"relay": "100 ms", "rtt_median_ms": 100.52, "rtt_max_ms": 100.62, "throughput_MiB_s": 2641}

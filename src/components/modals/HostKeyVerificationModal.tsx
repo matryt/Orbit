@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { listen } from '@tauri-apps/api/event';
 import { HostKeyPromptRequest, HostKeyDecision } from '../../types';
 import { storageApi, isTauri } from '../../services/storageApi';
 import { ShieldCheck, ShieldAlert, Copy, Check, X, AlertTriangle, KeyRound, AlertCircle } from 'lucide-react';
 import { errorMessage } from '../../i18n/errors';
+import { answerPrompt, queuePrompts, removePrompt } from '../../lib/hostKeyPrompts';
+import { logger } from '../../lib/logger';
 
 export const HostKeyVerificationModal: React.FC = () => {
+  const { t } = useTranslation('connection');
   const [prompts, setPrompts] = useState<HostKeyPromptRequest[]>([]);
   const [copied, setCopied] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -25,18 +29,13 @@ export const HostKeyVerificationModal: React.FC = () => {
         const [cleanupPrompt, cleanupExpired] = await Promise.all([
           listen<HostKeyPromptRequest>('ssh:host-key-prompt', (event) => {
             if (!isMounted) return;
-            setPrompts((prev) => {
-              if (prev.some((p) => p.request_id === event.payload.request_id)) {
-                return prev;
-              }
-              return [...prev, event.payload];
-            });
+            setPrompts((prev) => queuePrompts(prev, [event.payload]));
             setCopied(false);
             setSubmitError(null);
           }),
           listen<{ request_id: string }>('ssh:host-key-expired', (event) => {
             if (!isMounted) return;
-            setPrompts((prev) => prev.filter((p) => p.request_id !== event.payload.request_id));
+            setPrompts((prev) => removePrompt(prev, event.payload.request_id));
           }),
         ]);
 
@@ -52,14 +51,10 @@ export const HostKeyVerificationModal: React.FC = () => {
         // Query pending prompts only after listeners are guaranteed to be registered
         const pending = await storageApi.getPendingHostKeyPrompts();
         if (isMounted && pending && pending.length > 0) {
-          setPrompts((prev) => {
-            const existingIds = new Set(prev.map((p) => p.request_id));
-            const newPrompts = pending.filter((p) => !existingIds.has(p.request_id));
-            return [...prev, ...newPrompts];
-          });
+          setPrompts((prev) => queuePrompts(prev, pending));
         }
       } catch (err) {
-        console.error('Failed to setup host key prompt listeners:', err);
+        logger.error('Failed to setup host key prompt listeners:', err);
       }
     };
 
@@ -93,19 +88,13 @@ export const HostKeyVerificationModal: React.FC = () => {
     setSubmitError(null);
 
     try {
-      const delivered = await storageApi.respondHostKeyPrompt(currentPrompt.request_id, decision);
-      if (delivered) {
-        // Enlève uniquement la requête dont la décision a abouti
-        setPrompts((prev) => prev.filter((p) => p.request_id !== currentPrompt.request_id));
-        setCopied(false);
-      } else {
-        setSubmitError("La requête a expiré ou n'a pas pu être délivrée. Veuillez réessayer.");
-      }
-    } catch (err: any) {
-      console.error('Failed to respond to host key prompt:', err);
-      setSubmitError(
-        errorMessage(err, "Échec de l'envoi de la décision. La fenêtre reste ouverte pour vous permettre de réessayer.")
+      await answerPrompt(currentPrompt.request_id, decision, storageApi.respondHostKeyPrompt, (id) =>
+        setPrompts((prev) => removePrompt(prev, id))
       );
+      setCopied(false);
+    } catch (err: any) {
+      logger.error('Failed to respond to host key prompt:', err);
+      setSubmitError(errorMessage(err, t('hostKey.submitFailed')));
     } finally {
       setIsSubmitting(false);
     }
@@ -161,11 +150,11 @@ export const HostKeyVerificationModal: React.FC = () => {
                       : 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/30'
                   }`}
                 >
-                  {isNew ? 'Nouvel hôte SSH détecté' : 'Alerte de sécurité critique'}
+                  {isNew ? t('hostKey.badgeNew') : t('hostKey.badgeChanged')}
                 </span>
                 {prompts.length > 1 && (
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-fill-hover text-fg-secondary">
-                    1 sur {prompts.length}
+                    {t('hostKey.queuePosition', { current: 1, total: prompts.length })}
                   </span>
                 )}
               </div>
@@ -173,24 +162,22 @@ export const HostKeyVerificationModal: React.FC = () => {
                 disabled={isSubmitting}
                 onClick={() => handleDecision('reject')}
                 className="p-1 rounded-md text-fg-muted hover:text-fg hover:bg-fill-hover transition-colors"
-                title="Refuser et fermer (Échap)"
+                title={t('hostKey.rejectAndClose')}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <h3 className="text-base font-semibold text-fg mt-1.5 leading-snug">
-              {isNew
-                ? "L'authenticité de cet hôte ne peut être établie"
-                : "La clé d'hôte a changé (Possible attaque MITM) !"}
+              {isNew ? t('hostKey.titleNew') : t('hostKey.titleChanged')}
             </h3>
 
             <p className="text-xs text-fg-muted mt-1 leading-relaxed">
               {isNew
-                ? "Ce serveur n'est pas encore enregistré dans votre fichier known_hosts. Vérifiez l'empreinte avant d'envoyer vos identifiants."
-                : `La clé présentée par le serveur diffère de celle enregistrée à la ligne ${
-                    currentPrompt.changed_line ?? 'inconnue'
-                  } dans ~/.ssh/known_hosts. Quelqu'un tente peut-être d'intercepter votre connexion ou la machine a été réinstallée.`}
+                ? t('hostKey.descriptionNew')
+                : t('hostKey.descriptionChanged', {
+                    line: currentPrompt.changed_line ?? t('hostKey.unknownLine'),
+                  })}
             </p>
           </div>
         </div>
@@ -206,14 +193,14 @@ export const HostKeyVerificationModal: React.FC = () => {
 
           <div className="bg-surface-inset border border-border-subtle rounded-xl p-4 space-y-3 font-mono text-xs">
             <div className="flex items-center justify-between pb-2.5 border-b border-border-subtle">
-              <span className="text-fg-subtle font-sans font-medium text-[11px]">Serveur distant</span>
+              <span className="text-fg-subtle font-sans font-medium text-[11px]">{t('hostKey.remoteServer')}</span>
               <span className="text-fg-secondary font-semibold font-mono">
                 {currentPrompt.host}:{currentPrompt.port}
               </span>
             </div>
 
             <div className="flex items-center justify-between pb-2.5 border-b border-border-subtle">
-              <span className="text-fg-subtle font-sans font-medium text-[11px]">Algorithme de clé</span>
+              <span className="text-fg-subtle font-sans font-medium text-[11px]">{t('hostKey.keyAlgorithm')}</span>
               <span className="text-sky-600 dark:text-sky-400 font-mono font-medium flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5" />
                 {currentPrompt.key_type}
@@ -223,7 +210,7 @@ export const HostKeyVerificationModal: React.FC = () => {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-fg-subtle font-sans font-medium text-[11px]">
-                  Empreinte SHA-256
+                  {t('hostKey.fingerprint')}
                 </span>
                 <button
                   type="button"
@@ -233,12 +220,12 @@ export const HostKeyVerificationModal: React.FC = () => {
                   {copied ? (
                     <>
                       <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                      <span className="text-emerald-600 dark:text-emerald-400 font-medium">Copié</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-medium">{t('hostKey.copied')}</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-3 h-3" />
-                      <span>Copier</span>
+                      <span>{t('hostKey.copy')}</span>
                     </>
                   )}
                 </button>
@@ -254,9 +241,11 @@ export const HostKeyVerificationModal: React.FC = () => {
             <div className="flex items-start gap-2.5 p-3.5 bg-rose-500/10 dark:bg-rose-950/20 border border-rose-500/20 rounded-xl text-xs text-rose-700 dark:text-rose-300">
               <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                Si vous ne savez pas précisément pourquoi cette clé a changé,{' '}
-                <strong className="text-rose-800 dark:text-rose-200 font-semibold">annulez immédiatement la connexion</strong> et
-                contactez l'administrateur de ce serveur.
+                <Trans
+                  t={t}
+                  i18nKey="hostKey.changedWarning"
+                  components={{ strong: <strong className="text-rose-800 dark:text-rose-200 font-semibold" /> }}
+                />
               </p>
             </div>
           )}
@@ -274,7 +263,7 @@ export const HostKeyVerificationModal: React.FC = () => {
                 : 'text-fg-muted hover:text-fg hover:bg-fill-subtle border border-border-subtle'
             }`}
           >
-            {!isNew ? 'Annuler la connexion (Recommandé)' : 'Refuser et annuler'}
+            {!isNew ? t('hostKey.cancelRecommended') : t('hostKey.rejectAndCancel')}
           </button>
 
           {isNew && (
@@ -284,7 +273,7 @@ export const HostKeyVerificationModal: React.FC = () => {
               onClick={() => handleDecision('accept_once')}
               className="w-full sm:w-auto px-4 py-2 text-xs font-medium rounded-lg text-fg-secondary hover:text-fg bg-fill-subtle hover:bg-fill-hover border border-border-light transition-colors"
             >
-              Cette session uniquement
+              {t('hostKey.acceptOnce')}
             </button>
           )}
 
@@ -298,9 +287,7 @@ export const HostKeyVerificationModal: React.FC = () => {
                 : 'bg-amber-600 hover:bg-amber-500 text-white border border-amber-500/30'
             }`}
           >
-            {isNew
-              ? 'Toujours approuver et mémoriser'
-              : "Remplacer l'ancienne clé et continuer"}
+            {isNew ? t('hostKey.acceptAndRemember') : t('hostKey.replaceAndContinue')}
           </button>
         </div>
       </div>

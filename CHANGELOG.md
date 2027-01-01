@@ -5,6 +5,79 @@ Toutes les modifications notables apportées au projet Orbit sont documentées d
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [0.8.0] - 2027-01-01
+
+### 🚀 Nouveautés
+
+* **Interface en anglais** :
+  - Orbit est entièrement disponible en français et en anglais, y compris les erreurs SFTP, S3 et terminal, les avertissements des sources partagées et de l'import `~/.ssh/config`.
+  - La langue suit celle du système (anglais si elle n'est ni l'une ni l'autre) et se choisit dans les Réglages, section « Général ».
+
+* **Connexions Kubernetes (via `kubectl`)** :
+  - Nouveau type de connexion « Kubernetes » qui s'appuie sur le `kubectl` et le kubeconfig de l'utilisateur (contexte, namespace, fichier kubeconfig et chemin de `kubectl` facultatifs) : les plugins d'authentification (EKS, GKE, OIDC...) fonctionnent comme dans un terminal.
+  - Le cluster se parcourt comme des dossiers : namespaces, pods, conteneurs, puis le système de fichiers de chaque conteneur. Aperçu, envoi, téléchargement, édition locale, création, renommage, copie, suppression et permissions fonctionnent dans les conteneurs (shell `sh` requis : GNU coreutils et BusyBox sont pris en charge, pas les images « distroless »).
+  - Menu clic droit sur un pod ou un conteneur : terminal (`kubectl exec`), suivi des logs (`kubectl logs -f`) et port-forward (`kubectl port-forward`, lié à `127.0.0.1`), ouverts dans le terminal externe.
+  - Message dédié quand la session Teleport (`tsh`) a expiré ou que le proxy Teleport est injoignable ; plus généralement, l'échec d'un plugin d'identifiants du kubeconfig n'est plus présenté comme un serveur injoignable.
+  - Terminal Windows (repli PowerShell) : les apostrophes typographiques des arguments sont échappées, pour les connexions SSH comme Kubernetes.
+  - Les chemins kubectl et kubeconfig d'un profil Kubernetes ne sont jamais repris d'un fichier partagé ni d'un import JSON, car ils désignent des programmes exécutés sur l'ordinateur. Ils restent modifiables localement, y compris sur un profil partagé.
+  - Sans contexte indiqué, le contexte courant du kubeconfig est lu à la connexion et gardé pour toute la session. Le kubeconfig effectif est aussi passé explicitement, y compris aux commandes ouvertes dans le terminal. Le shell, les logs et le port-forward réutilisent la session ouverte.
+  - Fichiers des conteneurs : les très grands dossiers sont listés en entier ; un dossier contenant un nom avec un retour à la ligne affiche une erreur explicite au lieu d'être listé incomplet ; un envoi écrit à travers un lien symbolique (fichier temporaire créé à côté de la cible), refuse un dossier comme destination, n'aboutit que si les droits du fichier remplacé ont pu être conservés, et son fichier temporaire est privé dès sa création.
+
+* **Fenêtre Réglages** :
+  - Le thème, le réseau, l'historique et les mises à jour sont réunis dans une seule fenêtre, ouverte par l'engrenage en bas de la barre latérale ou par `Cmd/Ctrl + ,`.
+  - Le numéro de version ouvre la section « Mises à jour », et l'engrenage de l'onglet Historique ouvre la section « Historique ».
+  - Choix de l'éditeur utilisé par « Modifier localement » (section « Général ») : éditeur du système, un des éditeurs détectés sur l'ordinateur (VS Code, Zed, Sublime Text, Notepad++, Kate...) ou une autre application. Si l'éditeur choisi a été désinstallé ou si le réglage est illisible, un message l'indique au lieu d'ouvrir le fichier avec un autre programme.
+
+* **Proxy global (réglages « Réseau »)** :
+  - Section « Réseau » des Réglages pour définir un proxy HTTP ou SOCKS5 applicable à toute l'application ; le mot de passe est conservé dans le trousseau du système (`network.json` ne contient aucun secret).
+  - La vérification des mises à jour et le téléchargement des mises à jour intégrées passent par ce proxy (le téléchargement est désormais piloté par le backend).
+  - Option pour y faire passer aussi les connexions SFTP et S3 qui n'ont pas leur propre proxy, avec une liste d'hôtes joints directement (`localhost`, `.intranet.fr`, `*.lan`...). Un proxy défini dans une connexion reste prioritaire ; S3 n'accepte qu'un proxy HTTP.
+
+* **Historique des actions (facultatif)** :
+  - Orbit demande au premier lancement s'il doit garder un historique des transferts, suppressions, renommages, copies, changements de permissions et éditions locales. Rien n'est enregistré sans accord.
+  - Nouvel onglet à côté des transferts : filtre sur les problèmes, détail des fichiers en échec, nouvelle tentative pour les transferts échoués, rapport à copier et export JSON.
+  - De 10 à 1000 actions conservées (100 par défaut), uniquement sur l'ordinateur et sans aucun secret. L'historique peut être désactivé ou effacé dans les Réglages.
+
+* **Transferts simultanés réglables** :
+  - Orbit transfère maintenant 8 fichiers à la fois au lieu de 3. Vers un serveur à 30 ms de latence, un dossier de petits fichiers s'envoie environ 2,6 fois plus vite et se reçoit environ 1,6 fois plus vite.
+  - Une connexion Kubernetes reste à 3 au plus, car chaque transfert y lance son propre `kubectl`.
+  - Le nombre se choisit de 1 à 10 dans Réglages > Général, à baisser si un serveur refuse ou coupe des transferts. Le changement s'applique tout de suite ; les fichiers en cours vont à leur terme.
+
+* **Erreurs d'interface contenues** :
+  - Une erreur d'affichage ne vide plus la fenêtre : seule la partie touchée (barre latérale, en-tête, explorateur, transferts ou modale) est remplacée par un message, avec un bouton pour réessayer ou fermer. Si toute l'interface est touchée, un écran de secours propose de réessayer, de recharger ou de fermer Orbit.
+  - Les détails techniques peuvent être relus puis copiés pour signaler le problème ; rien n'est envoyé automatiquement.
+  - Si la demande de vérification d'une clé de serveur SSH ne peut pas s'afficher, les connexions en attente sont refusées.
+
+* **Journaux sur disque** :
+  - Les erreurs de l'application et de l'interface sont enregistrées dans le dossier de journaux standard du système (`orbit.log`, 5 fichiers de 2 Mo au plus). Un plantage du backend laisse une trace dans `crash.log`, dans le même dossier.
+  - Bouton « Ouvrir le dossier des journaux » dans Réglages > Général, avec un avertissement si d'autres comptes de l'ordinateur peuvent lire ce dossier.
+  - Les secrets, URL, chemins, serveurs, utilisateurs et buckets sont masqués avant l'écriture ; rien n'est envoyé automatiquement.
+
+### 🐛 Corrections
+
+* **Transferts SFTP lents vers les serveurs éloignés** : Orbit garde davantage de données en route. À 100 ms de latence, l'envoi d'un gros fichier est environ 5 fois plus rapide et la réception environ 3 fois. Sur une connexion lente, plusieurs téléchargements simultanés n'échouent plus parce que le serveur tarde à répondre.
+* **Petits fichiers en SFTP** : le système retenait les petits paquets envoyés au serveur, car le réglage prévu pour l'éviter n'avait pas d'effet. À 30 ms de latence, un dossier de petits fichiers s'envoie environ 1,6 fois plus vite et se reçoit environ 1,7 fois plus vite. Chaque envoi demande aussi un aller-retour de moins : 23 % de gain en plus à l'envoi.
+* **Mémoire des envois S3** : chaque partie de 8 Mio d'un gros fichier n'est plus gardée en double pendant son envoi. Avec 8 gros envois simultanés, Orbit prend environ 40 à 55 Mio de moins.
+* **Navigation SFTP pendant les transferts** : les transferts passent par un second canal SFTP de la même connexion SSH, sans nouvelle authentification. Orbit adapte aussi les données en route à la vitesse de la connexion. Sur une connexion lente (8 à 20 Mbit/s), un dossier s'ouvre en environ 1 s pendant trois transferts, au lieu de 9 à 42 s. Si le serveur n'accepte qu'un canal (`MaxSessions 1`), Orbit garde une seule session, comme avant.
+* **Envoi et réception de nombreux petits fichiers** : l'interface ne freine plus les transferts. En réseau local, un dossier de 5 000 fichiers de 10 Ko passe d'environ 85 à plus de 1 000 fichiers/s. La progression s'affiche par lots, au plus 10 fois par seconde, et les animations permanentes pendant un transfert (pulsation du compteur, glissement des barres) sont supprimées. Pendant l'envoi de fichiers séparés, la liste du dossier se rafraîchit au plus toutes les 2 secondes, puis à la fin.
+* **Pause d'un dossier de petits fichiers** : la pause pouvait être annulée et le transfert rester bloqué quand un fichier se terminait au même moment.
+* **Aperçu SFTP tronqué** : les fichiers de plus de 255 Kio n'étaient affichés qu'en partie ; l'aperçu lit maintenant jusqu'à la limite demandée.
+* **Dossiers sur SeaweedFS (S3)** : copier ou renommer un dossier créé explicitement échouait (`NoSuchKey`), et un dossier supprimé ou renommé restait affiché vide.
+* **Envoi vers un conteneur Kubernetes** : sur certains clusters (constaté avec k3s 1.36), l'envoi d'un fichier de plus de quelques dizaines de Kio échouait (« incomplete upload »).
+* **Accès au réseau local sur macOS** : les connexions vers des serveurs du réseau local échouaient même après avoir accordé l'autorisation. L'application est maintenant signée en entier (signature ad hoc), ce qui permet à macOS de la reconnaître.
+* **Clés PuTTY (`.ppk`) dans le terminal externe sous Windows** : la copie OpenSSH de la clé n'est plus accessible qu'à l'utilisateur courant. Sur certains postes gérés par une entreprise, elle héritait de droits trop larges et OpenSSH la refusait (« bad permissions »).
+
+### 🔒 Sécurité
+
+* **Dépendances** : `zbus` 5.19.3 (RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0752) et `zvariant` 5.15.2 (RUSTSEC-2026-0741). `chrono`, qui n'est plus maintenu (RUSTSEC-2026-0543), est remplacé par `jiff`.
+
+### 📦 Distribution
+
+* **WinGet** : Orbit s'installe sous Windows avec `winget install Matryt.Orbit`. Chaque nouvelle version est proposée automatiquement au dépôt WinGet lors de sa publication.
+* **Politique de confidentialité** : `PRIVACY.md` décrit les données gardées sur l'ordinateur et celles envoyées aux services choisis.
+
+---
+
 ## [0.7.0] - 2026-12-12
 
 ### 🚀 Nouveautés majeures

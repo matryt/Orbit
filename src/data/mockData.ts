@@ -32,22 +32,22 @@ export const MOCK_PREVIEWS: Record<string, string> = {
   }, null, 2),
   '/README.md': `# Orbit Storage Documentation
 
-Orbit est une application desktop ultra-rapide conçue pour gérer vos fichiers distants S3 et serveurs SFTP avec une esthétique native soignée.
+Orbit is a fast desktop application to manage remote S3 files and SFTP servers.
 
-## Fonctionnalités
-- Support complet AWS S3, Cloudflare R2, Scaleway et MinIO
-- SFTP 100% Rust sans dépendance externe
-- Trousseau sécurisé macOS Keychain & Windows Credential Manager
-- Navigation fluide et Quick Look natif (Espace)
+## Features
+- AWS S3, Cloudflare R2, Scaleway and MinIO
+- Pure Rust SFTP without external dependency
+- macOS Keychain & Windows Credential Manager
+- Quick Look (Space)
 `,
   '/deploy.sh': `#!/usr/bin/env bash
 set -euo pipefail
 
-echo "🚀 Déploiement de la version 2.4.0..."
+echo "🚀 Deploying version 2.4.0..."
 export AWS_REGION="eu-west-3"
 aws s3 sync ./dist s3://orbit-production-assets/ --delete
 
-echo "✨ Déploiement terminé avec succès !"
+echo "✨ Deployment complete!"
 `,
   '/access.log': `[2026-11-13 19:20:01] GET /api/v1/health HTTP/1.1 - 200 OK (2ms)
 [2026-11-13 19:20:03] POST /api/v1/sync HTTP/1.1 - 200 OK (45ms)

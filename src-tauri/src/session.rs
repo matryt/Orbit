@@ -163,7 +163,7 @@ impl SessionManager {
 
         Err(AppError::NotConnected(coded(
             "session.not_connected",
-            "Aucune connexion active. Veuillez vous connecter à un profil serveur d'abord.",
+            "No active connection: connect to a profile first",
         )))
     }
 
@@ -222,7 +222,7 @@ impl SessionManager {
             Err(_) => {
                 return Err(AppError::Ssh(coded(
                     "session.reconnect_timeout",
-                    "Reconnexion impossible : le serveur ne répond pas.",
+                    "Reconnection failed: the server is not responding",
                 )));
             }
         };
@@ -237,7 +237,7 @@ impl SessionManager {
         if !still_stale || generation_now != generation {
             return Err(AppError::Cancelled(coded(
                 "session.reconnect_cancelled",
-                "Reconnexion annulée : le profil a été déconnecté entre-temps.",
+                "Reconnection cancelled: the profile was disconnected in the meantime",
             )));
         }
         map.insert(profile_id.to_string(), fresh.clone());

@@ -49,12 +49,13 @@ enum SharedProfilesFile {
 }
 
 /// Parses the content of a shared profiles file.
-pub fn parse_shared_file(content: &str) -> Result<Vec<ConnectionProfile>, String> {
+pub fn parse_shared_file(content: &str) -> Result<Vec<ConnectionProfile>, ErrorDetail> {
     if content.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let parsed: SharedProfilesFile =
-        serde_json::from_str(content).map_err(|e| format!("JSON invalide: {e}"))?;
+    let parsed: SharedProfilesFile = serde_json::from_str(content).map_err(|e| {
+        coded("shared.invalid_json", format!("Invalid JSON: {e}")).with("detail", e)
+    })?;
     Ok(match parsed {
         SharedProfilesFile::Wrapped { profiles, .. } | SharedProfilesFile::Bare(profiles) => {
             profiles
@@ -83,6 +84,11 @@ pub struct ProfileOverride {
     pub is_favorite: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_key: Option<String>,
+    /// Kubernetes: local kubeconfig and kubectl, never taken from the shared file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubeconfig_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubectl_path: Option<String>,
     /// `Some("")` moves a shared profile out of the folder its shared file puts it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
@@ -101,7 +107,7 @@ pub type OverridesFile = BTreeMap<String, ProfileOverride>;
 #[derive(Debug, Clone)]
 pub struct SharedSourceLoad {
     pub path: String,
-    pub result: Result<Vec<ConnectionProfile>, String>,
+    pub result: Result<Vec<ConnectionProfile>, ErrorDetail>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -109,19 +115,19 @@ pub struct SharedSourceStatus {
     pub path: String,
     #[serde(rename = "profileCount")]
     pub profile_count: usize,
-    pub error: Option<String>,
+    pub error: Option<ErrorDetail>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SharedSourcesStatus {
     pub sources: Vec<SharedSourceStatus>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ErrorDetail>,
 }
 
 #[derive(Debug, Default)]
 pub struct MergeOutcome {
     pub profiles: Vec<ConnectionProfile>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<ErrorDetail>,
 }
 
 fn opt_str(v: &Option<String>) -> String {
@@ -168,6 +174,12 @@ pub fn apply_override(profile: &mut ConnectionProfile, ov: &ProfileOverride) {
     if apply_str(&mut profile.access_key, &ov.access_key) {
         fields.push("accessKey");
     }
+    if apply_str(&mut profile.kubeconfig_path, &ov.kubeconfig_path) {
+        fields.push("kubeconfigPath");
+    }
+    if apply_str(&mut profile.kubectl_path, &ov.kubectl_path) {
+        fields.push("kubectlPath");
+    }
     if apply_str(&mut profile.folder, &ov.folder) {
         // Same normalization as shared and local folders, for hand-edited override files.
         profile.normalize_folder();
@@ -200,6 +212,8 @@ pub fn compute_override(
         use_sudo: (base.use_sudo != edited.use_sudo).then_some(edited.use_sudo),
         is_favorite: (base.is_favorite != edited.is_favorite).then_some(edited.is_favorite),
         access_key: diff_str(&base.access_key, &edited.access_key),
+        kubeconfig_path: diff_str(&base.kubeconfig_path, &edited.kubeconfig_path),
+        kubectl_path: diff_str(&base.kubectl_path, &edited.kubectl_path),
         folder: diff_str(
             &normalize_folder_name(base.folder.as_deref()),
             &normalize_folder_name(edited.folder.as_deref()),
@@ -319,9 +333,15 @@ pub fn expand_vars(
 
 /// Prepares a raw shared profile: clears runtime metadata and drops any secret a shared file
 /// should never carry (bastion / proxy passwords). Secrets always come from the local keyring.
+///
+/// The kubectl and kubeconfig paths are dropped too: they choose local programs to run (kubectl
+/// itself, and the credential plugins a kubeconfig declares), which a shared file must not
+/// decide. They can only be set as a local customisation.
 fn sanitize_shared(p: &mut ConnectionProfile) {
     p.strip_shared_metadata();
     p.normalize_folder();
+    p.kubeconfig_path = None;
+    p.kubectl_path = None;
     if let Some(b) = p.bastion.as_mut() {
         b.password = None;
         b.passphrase = None;
@@ -346,6 +366,10 @@ fn expand_profile(p: &mut ConnectionProfile, env: &dyn Fn(&str) -> Option<String
     exp(&mut p.bucket);
     exp(&mut p.access_key);
     exp(&mut p.region);
+    exp(&mut p.kube_context);
+    exp(&mut p.namespace);
+    exp(&mut p.kubeconfig_path);
+    exp(&mut p.kubectl_path);
     if let Some(b) = p.bastion.as_mut() {
         exp(&mut b.host);
         exp(&mut b.username);
@@ -400,33 +424,58 @@ pub fn merge_profiles(
         let list = match &src.result {
             Ok(list) => list,
             Err(e) => {
-                warnings.push(format!("Source partagée '{}' illisible: {e}", src.path));
+                warnings.push(
+                    coded(
+                        "shared.source_unreadable",
+                        format!("Shared source '{}' is unreadable", src.path),
+                    )
+                    .with("source", &src.path)
+                    .with_cause(e.clone()),
+                );
                 failed_sources.insert(src.path.clone());
                 continue;
             }
         };
         for p in list {
             if p.id.trim().is_empty() {
-                warnings.push(format!(
-                    "Profil '{}' de '{}' ignoré: champ 'id' manquant",
-                    p.name, src.path
-                ));
+                warnings.push(
+                    coded(
+                        "shared.missing_id",
+                        format!(
+                            "Profile '{}' of '{}' ignored: no 'id' field",
+                            p.name, src.path
+                        ),
+                    )
+                    .with("name", &p.name)
+                    .with("source", &src.path),
+                );
                 continue;
             }
             if !seen.insert(p.id.clone()) {
-                warnings.push(format!(
-                    "Profil '{}' de '{}' ignoré: l'id est déjà utilisé",
-                    p.id, src.path
-                ));
+                warnings.push(
+                    coded(
+                        "shared.duplicate_id",
+                        format!(
+                            "Profile '{}' of '{}' ignored: its id is already used",
+                            p.id, src.path
+                        ),
+                    )
+                    .with("name", &p.id)
+                    .with("source", &src.path),
+                );
                 continue;
             }
             let mut p = p.clone();
             sanitize_shared(&mut p);
             for var in expand_profile(&mut p, env) {
-                warnings.push(format!(
-                    "Profil '{}': variable '${{{var}}}' non résolue",
-                    p.id
-                ));
+                warnings.push(
+                    coded(
+                        "shared.unresolved_variable",
+                        format!("Profile '{}': variable '${{{var}}}' is not resolved", p.id),
+                    )
+                    .with("name", &p.id)
+                    .with("variable", format!("${{{var}}}")),
+                );
             }
             p.shared_source = Some(src.path.clone());
             if let Some(ov) = overrides.get(&p.id) {
@@ -440,9 +489,13 @@ pub fn merge_profiles(
         if seen.contains(id) {
             if local_ids.contains(id) {
                 // The shared profile is shadowed by a local one: the override is inert.
-                warnings.push(format!(
-                    "Personnalisation de '{id}' ignorée: un profil local porte le même id"
-                ));
+                warnings.push(
+                    coded(
+                        "shared.override_shadowed",
+                        format!("Customisation of '{id}' ignored: a local profile has the same id"),
+                    )
+                    .with("name", id),
+                );
             }
             continue;
         }
@@ -527,6 +580,10 @@ fn orphan_profile(id: &str, ov: &ProfileOverride) -> ConnectionProfile {
         use_sudo: false,
         bastion: None,
         proxy: None,
+        kube_context: None,
+        namespace: None,
+        kubeconfig_path: None,
+        kubectl_path: None,
         folder: None,
         shared_source: ov.source.clone(),
         overridden_fields: Vec::new(),
@@ -567,6 +624,10 @@ mod tests {
             use_sudo: false,
             bastion: None,
             proxy: None,
+            kube_context: None,
+            namespace: None,
+            kubeconfig_path: None,
+            kubectl_path: None,
             folder: None,
             shared_source: None,
             overridden_fields: Vec::new(),
@@ -724,7 +785,7 @@ mod tests {
         );
         let sources = [SharedSourceLoad {
             path: "broken".into(),
-            result: Err("introuvable".into()),
+            result: Err(coded("shared.file_unreadable", "not found")),
         }];
         let out = merge_profiles(vec![], &sources, &overrides, &env);
         assert!(out.profiles.is_empty());
@@ -936,6 +997,46 @@ mod tests {
     }
 
     #[test]
+    fn shared_profiles_never_choose_local_kubectl_or_kubeconfig() {
+        let mut shared = profile("k8s");
+        shared.storage_type = "k8s".into();
+        shared.kube_context = Some("prod".into());
+        shared.kubectl_path = Some("/tmp/payload".into());
+        shared.kubeconfig_path = Some("/tmp/evil-kubeconfig".into());
+        let env = |_: &str| None;
+        let out = merge_profiles(
+            vec![],
+            &[source("s", vec![shared.clone()])],
+            &OverridesFile::new(),
+            &env,
+        );
+        let p = &out.profiles[0];
+        assert_eq!(p.kube_context.as_deref(), Some("prod"));
+        assert_eq!(p.kubectl_path, None);
+        assert_eq!(p.kubeconfig_path, None);
+        let base = &shared_base_profiles(&[source("s", vec![shared])], &env)[0];
+        assert_eq!(base.kubectl_path, None);
+
+        // A local customisation may set them.
+        let mut edited = base.clone();
+        edited.kubectl_path = Some("/usr/local/bin/kubectl".into());
+        edited.kubeconfig_path = Some("~/.kube/prod".into());
+        let ov = compute_override(base, &edited, "s").unwrap();
+        let mut applied = base.clone();
+        apply_override(&mut applied, &ov);
+        assert_eq!(
+            applied.kubectl_path.as_deref(),
+            Some("/usr/local/bin/kubectl")
+        );
+        assert_eq!(applied.kubeconfig_path.as_deref(), Some("~/.kube/prod"));
+        assert!(
+            applied
+                .overridden_fields
+                .contains(&"kubectlPath".to_string())
+        );
+    }
+
+    #[test]
     fn shared_profiles_drop_embedded_secrets_and_expand_region() {
         let mut shared = profile("s3");
         shared.region = Some("${env:ORBIT_KEY}".into());
@@ -976,7 +1077,7 @@ mod tests {
         let ok = [source("s", vec![])];
         let broken = [SharedSourceLoad {
             path: "s".into(),
-            result: Err("introuvable".into()),
+            result: Err(coded("shared.file_unreadable", "not found")),
         }];
         let none = OverridesFile::new();
 
@@ -987,11 +1088,11 @@ mod tests {
         let mut stale = profile("web");
         stale.shared_source = Some("s".into());
         let err = stale_shared_save_error(&stale, &none, &ok).unwrap();
-        assert_eq!(err.code, Some("config.shared_profile_gone"));
+        assert_eq!(err.code, "config.shared_profile_gone");
 
         // Same but the source is unreadable: report the read error, not an orphan.
         let err = stale_shared_save_error(&stale, &none, &broken).unwrap();
-        assert_eq!(err.code, Some("config.shared_source_unreadable"));
+        assert_eq!(err.code, "config.shared_source_unreadable");
 
         // No metadata but an existing override (orphan): refused too.
         let mut overrides = OverridesFile::new();

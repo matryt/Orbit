@@ -8,7 +8,8 @@
     "known_hosts_write_failed": "Could not save the host key of the {{role}} to ~/.ssh/known_hosts: {{detail}}",
     "bastion_tunnel_refused": "The bastion refused to open the tunnel to {{target}}: {{detail}}",
     "bastion_tunnel_timeout": "Timed out (15 s) while opening the bastion tunnel to {{target}}.",
-    "channel_open_failed": "Could not open the SSH channel: {{detail}}"
+    "channel_open_failed": "Could not open the SSH channel: {{detail}}",
+    "host_key_revoked": "the key of {{host}} is revoked in known_hosts (@revoked)."
   },
   "auth": {
     "agent_public_key_unreadable": "Could not read the public key {{path}} to select the SSH agent identity.",
@@ -57,7 +58,8 @@
     "http_read_failed": "Failed to read the HTTP proxy response: {{detail}}",
     "http_invalid_response": "Invalid HTTP proxy response ({{detail}}).",
     "http_auth_required": "The HTTP proxy requires authentication (407): check the proxy credentials.",
-    "http_rejected": "The HTTP proxy rejected the connection to {{addr}} ({{status}})."
+    "http_rejected": "The HTTP proxy rejected the connection to {{addr}} ({{status}}).",
+    "s3_socks_unsupported": "S3 connections cannot go through a SOCKS5 proxy: use an HTTP proxy, or add the endpoint to the direct connections."
   },
   "config": {
     "bastion_host_required": "The bastion host address is required.",
@@ -73,7 +75,11 @@
     "username_control_char": "Invalid username: control characters are not allowed.",
     "username_leading_dash": "Invalid username: it cannot start with “-”.",
     "shared_source_unreadable": "The shared source “{{source}}” is unreadable ({{detail}}): it cannot be edited for now.",
-    "shared_profile_gone": "The profile “{{name}}” no longer exists in its shared source and can no longer be edited."
+    "shared_profile_gone": "The profile “{{name}}” no longer exists in its shared source and can no longer be edited.",
+    "bastion_profile_not_found": "The profile used as bastion was not found.",
+    "profile_not_found": "This profile was not found.",
+    "read_failed": "Cannot read \"{{path}}\": {{detail}}",
+    "write_failed": "Cannot save \"{{path}}\": {{detail}}"
   },
   "sftp": {
     "sudo_exec_refused": "The SSH server refused to start sftp-server with sudo: {{detail}}",
@@ -94,7 +100,10 @@
     "source_not_found": "Source item not found: \"{{path}}\".",
     "invalid_destination": "Invalid destination: \"{{path}}\".",
     "copy_into_itself": "Cannot copy a folder into itself.",
-    "symlink_unreadable": "Unreadable symbolic link \"{{path}}\": {{detail}}"
+    "symlink_unreadable": "Unreadable symbolic link \"{{path}}\": {{detail}}",
+    "invalid_name": "Invalid name: \"{{name}}\".",
+    "move_into_itself": "Cannot move a folder into itself.",
+    "unsafe_path": "Path refused because it contains \"..\" or a forbidden character: \"{{path}}\"."
   },
   "permissions": {
     "chown_denied": "Permission denied to change the owner of \"{{path}}\" (administrator / sudo rights required).",
@@ -119,7 +128,10 @@
     "remote_modified": "The file was modified on the server since it was opened.",
     "reloaded": "Server version reloaded: reopen the file in your editor.",
     "watch_failed": "Cannot watch the file: {{detail}}",
-    "no_editor": "No text editor found. Install an editor (e.g. gedit, kate) or set the $VISUAL environment variable.",
+    "no_editor": "No text editor found. Install an editor (e.g. gedit, kate), choose one in the Settings or set the $VISUAL environment variable.",
+    "editor_invalid": "“{{path}}” is not an application that can be used as an editor.",
+    "editor_missing": "The chosen editor was not found ({{path}}). Choose another one in the Settings.",
+    "editor_unreadable": "The chosen editor cannot be read from the settings. Choose one again in the Settings.",
     "editor_failed": "Cannot open the editor: {{detail}}"
   },
   "session": {
@@ -136,7 +148,9 @@
     "partial_file_failed": "Cannot create the temporary file \"{{path}}\": {{detail}}",
     "finalize_failed": "Cannot finalize the download to \"{{path}}\": {{detail}}",
     "not_found": "Transfer not found (it may have already finished).",
-    "too_many_entries": "The folder contains more than {{max}} items: transfer refused."
+    "too_many_entries": "The folder contains more than {{max}} items: transfer refused.",
+    "local_read_failed": "Cannot read the local file \"{{path}}\": {{detail}}",
+    "stream_failed": "Transfer interrupted: {{detail}}"
   },
   "keyring": {
     "unavailable": "Could not access the system keychain: {{detail}}",
@@ -149,19 +163,133 @@
     "endpoint_metadata_host": "The S3 endpoint targets an instance metadata service ({{host}}): refused.",
     "bucket_required": "Enter a bucket, or enable the \"All buckets\" option.",
     "bucket_access_failed": "Could not access bucket \"{{bucket}}\": {{detail}}",
-    "list_buckets_failed": "Could not list buckets (s3:ListAllMyBuckets permission required): {{detail}}"
+    "list_buckets_failed": "Could not list buckets (s3:ListAllMyBuckets permission required): {{detail}}",
+    "root_action": "Open a bucket first: this action is not possible at the root of the connection.",
+    "bucket_root_action": "This action is not possible on the root of a bucket.",
+    "bucket_creation_unsupported": "Creating buckets is not supported: create it from your provider's console.",
+    "list_failed": "Cannot list \"{{path}}\": {{detail}}",
+    "metadata_failed": "Cannot read the metadata of \"{{path}}\": {{detail}}",
+    "copy_failed": "Cannot copy \"{{path}}\": {{detail}}",
+    "create_failed": "Cannot create \"{{path}}\": {{detail}}",
+    "delete_failed": "Cannot delete \"{{path}}\": {{detail}}",
+    "rename_cleanup_failed": "\"{{path}}\" was copied, but the original could not be deleted: {{detail}}",
+    "preview_failed": "Cannot preview \"{{path}}\": {{detail}}",
+    "download_failed": "Failed to download \"{{path}}\": {{detail}}",
+    "upload_failed": "Failed to upload to \"{{path}}\": {{detail}}",
+    "share_link_failed": "Cannot create the share link of \"{{path}}\": {{detail}}",
+    "permissions_unsupported": "S3 storage has no POSIX permissions or owners."
   },
   "remote": {
     "not_found": "Remote file not found: \"{{path}}\".",
-    "is_directory": "\"{{path}}\" is a folder."
+    "is_directory": "\"{{path}}\" is a folder.",
+    "not_a_regular_file": "\"{{path}}\" is not a regular file.",
+    "user_not_found": "Remote user \"{{name}}\" not found.",
+    "group_not_found": "Remote group \"{{name}}\" not found."
   },
   "share": {
-    "s3_only": "Share links are only available for S3 connections."
+    "s3_only": "Share links are only available for S3 connections.",
+    "folder": "\"{{path}}\" is a folder: only files can be shared.",
+    "invalid_duration": "The validity must be between 1 second and 7 days."
   },
   "update": {
     "network_error": "Cannot check for updates (network error): {{detail}}",
     "http_status": "Cannot check for updates: GitHub responded with status {{status}}.",
     "invalid_response": "Cannot check for updates: invalid response from GitHub ({{detail}}).",
-    "untrusted_link": "GitHub response rejected: unexpected release link ({{url}})."
+    "untrusted_link": "GitHub response rejected: unexpected release link ({{url}}).",
+    "install_failed": "The update could not be installed: {{detail}}"
+  },
+  "logs": {
+    "open_failed": "Cannot open the log folder: {{detail}}"
+  },
+  "network": {
+    "proxy_type_invalid": "Unsupported proxy type: use “http” or “socks5”.",
+    "proxy_host_missing": "The proxy host is required.",
+    "proxy_host_invalid": "The proxy host is not a valid host name or IP address.",
+    "bypass_invalid": "An entry of the direct connections list is not a valid host name.",
+    "bypass_too_long": "Too many entries in the direct connections list.",
+    "keychain_task_failed": "Cannot access the keychain for the proxy password: {{detail}}",
+    "proxy_invalid": "Invalid proxy configuration: {{detail}}"
+  },
+  "k8s": {
+    "already_exists": "The destination already exists.",
+    "bad_output": "Unexpected kubectl output: {{detail}}",
+    "command_failed": "kubectl failed: {{detail}}",
+    "container_not_found": "This container does not exist (anymore): {{detail}}",
+    "container_not_running": "This container is not running: its files cannot be reached ({{detail}}).",
+    "context_not_found": "This context does not exist in the kubeconfig: {{detail}}",
+    "copy_into_itself": "A folder cannot be copied into itself.",
+    "cross_container": "Both paths must be in the same container.",
+    "forbidden": "Your Kubernetes account is not allowed to do this: {{detail}}",
+    "invalid_account": "Invalid owner or group: \"{{name}}\".",
+    "invalid_namespace": "Invalid namespace: \"{{namespace}}\" (lowercase letters, digits, \"-\" and \".\").",
+    "invalid_path": "Invalid Kubernetes path: \"{{path}}\".",
+    "invalid_port": "Ports must be between 1 and 65535.",
+    "kubectl_not_found": "kubectl was not found. Install it, or set its path in the connection settings.",
+    "kubectl_path_invalid": "kubectl was not found at \"{{path}}\".",
+    "missing_tools": "This container lacks the basic commands Orbit needs (stat, cat, head...): {{detail}}",
+    "namespaces_forbidden": "Your account cannot list the namespaces of this cluster: set a namespace in the connection settings.",
+    "no_shell": "This container has no shell (sh), as with \"distroless\" images: its files cannot be browsed.",
+    "not_a_k8s_profile": "This action is only available for Kubernetes connections.",
+    "not_found": "This Kubernetes resource does not exist (anymore): {{detail}}",
+    "path_not_found": "This path does not exist in the container.",
+    "permission_denied": "Permission denied in the container: {{detail}}",
+    "pod_required": "Open a pod or a container first.",
+    "read_only": "This location is on a read-only file system: {{detail}}",
+    "spawn_failed": "Cannot run kubectl: {{detail}}",
+    "timeout": "kubectl did not answer in time.",
+    "unauthorized": "The cluster rejected the credentials of the kubeconfig (expired session?): {{detail}}",
+    "unreachable": "The Kubernetes API server cannot be reached: {{detail}}",
+    "virtual_level": "\"{{path}}\" is a namespace, a pod or a container: Orbit cannot create, rename or delete it.",
+    "teleport_login_required": "Your Teleport session has expired or is missing: run `tsh login` in a terminal (then `tsh kube login <cluster>` if needed), and reconnect. tsh said: {{detail}}",
+    "teleport_unreachable": "The Teleport proxy cannot be reached (network, VPN?): {{detail}}",
+    "no_current_context": "The kubeconfig has no current context: set a context in the connection.",
+    "newline_name": "This folder holds a file name with a line break, which Orbit cannot handle (rename it from the container shell): {{detail}}"
+  },
+  "internal": {
+    "unexpected": "Unexpected error: {{detail}}"
+  },
+  "io": {
+    "failed": "File access error: {{detail}}"
+  },
+  "host_cert": {
+    "invalid_signature": "invalid host certificate signature ({{detail}}).",
+    "user_certificate": "the server presented a user certificate instead of a host certificate.",
+    "expired": "host certificate expired or not valid yet.",
+    "wrong_host": "the host certificate is not valid for {{host}} (allowed names: {{names}}).",
+    "revoked": "the certificate authority or the key of this certificate is revoked (@revoked)."
+  },
+  "ssh_config": {
+    "not_found": "SSH config file not found: \"{{path}}\".",
+    "read_failed": "Cannot read \"{{path}}\": {{detail}}",
+    "host_skipped": "Host \"{{name}}\" skipped, address \"{{host}}\" refused. {{detail}}",
+    "user_skipped": "Host \"{{name}}\" skipped. {{detail}}",
+    "extra_keys": "Host \"{{name}}\": several IdentityFile lines, only \"{{key}}\" is kept.",
+    "multiple_jumps": "ProxyJump \"{{jump}}\" has several hops: only the first is imported for \"{{name}}\".",
+    "bastion_skipped": "Bastion \"{{jump}}\" skipped for \"{{name}}\". {{detail}}"
+  },
+  "shared": {
+    "invalid_json": "Invalid JSON: {{detail}}",
+    "file_unreadable": "Cannot read the file: {{detail}}",
+    "file_ignored": "{{file}} was ignored. {{detail}}",
+    "source_unreadable": "Shared source \"{{source}}\" is unreadable. {{detail}}",
+    "missing_id": "Profile \"{{name}}\" of \"{{source}}\" ignored: the \"id\" field is missing.",
+    "duplicate_id": "Profile \"{{name}}\" of \"{{source}}\" ignored: its id is already used.",
+    "unresolved_variable": "Profile \"{{name}}\": variable \"{{variable}}\" is not resolved.",
+    "override_shadowed": "Customization of \"{{name}}\" ignored: a local profile has the same id."
+  },
+  "terminal": {
+    "destination_invalid": "Connection refused ({{role}}). {{detail}}",
+    "bastion_unsafe": "The bastion user or host ({{target}}) contains characters refused with a bastion key: only letters, digits and . _ - + @ : [ ] are accepted.",
+    "sftp_only": "Only SFTP profiles can be opened in a terminal.",
+    "ppk_passphrase_required": "The PuTTY key (.ppk) is protected by a passphrase: save it in the profile to open a terminal.",
+    "ppk_unreadable": "Cannot read the PuTTY key (.ppk): {{detail}}",
+    "ppk_conversion_failed": "Cannot convert the PuTTY key (.ppk) to the OpenSSH format: {{detail}}",
+    "keys_folder_unsafe": "The converted keys folder is not safe (not a folder, or owned by another user): \"{{path}}\".",
+    "no_cache_folder": "No cache folder is available to convert the PuTTY key (.ppk).",
+    "script_failed": "Cannot prepare the terminal: {{detail}}",
+    "launch_failed_macos": "Cannot open the macOS terminal.",
+    "launch_failed_putty": "Cannot open a terminal: Windows Terminal, PuTTY or PowerShell is required.",
+    "launch_failed_windows": "Cannot open a terminal: Windows Terminal or PowerShell is required.",
+    "none_found": "No supported terminal emulator was found ({{terminals}}). Set the $TERMINAL variable."
   }
 }

@@ -109,8 +109,8 @@ describe('toWindowsSafeName', () => {
   it('strips trailing dots and spaces', () => {
     assert.equal(toWindowsSafeName('notes.'), 'notes');
     assert.equal(toWindowsSafeName('draft . '), 'draft');
-    assert.equal(toWindowsSafeName('...'), 'fichier');
-    assert.equal(toWindowsSafeName(''), 'fichier');
+    assert.equal(toWindowsSafeName('...'), 'file');
+    assert.equal(toWindowsSafeName(''), 'file');
   });
 
   it('prefixes reserved device names, with or without extension', () => {

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tauri::ipc::Channel;
 use tokio::sync::{Mutex, watch};
 
-use crate::error::{AppError, coded};
+use crate::error::{AppError, coded, internal};
 use crate::models::TransferProgress;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
@@ -33,7 +33,7 @@ pub enum TransferSignal {
 fn cancelled_error() -> AppError {
     AppError::Cancelled(coded(
         "transfer.cancelled",
-        "Transfert annulé par l'utilisateur.",
+        "Transfer cancelled by the user",
     ))
 }
 
@@ -356,13 +356,10 @@ pub async fn create_partial_download_file(path: &Path) -> Result<tokio::fs::File
             tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await
         {
             let _ = tokio::fs::remove_file(path).await;
-            return Err(AppError::Io(
-                format!(
-                    "Cannot enforce 0600 permissions on partial file {}: {e}",
-                    path.display()
-                )
-                .into(),
-            ));
+            return Err(AppError::Io(internal(format!(
+                "Cannot enforce 0600 permissions on partial file {}: {e}",
+                path.display()
+            ))));
         }
     }
 
@@ -511,9 +508,9 @@ impl TransferManager {
     ) -> Result<TransferControl, AppError> {
         let mut entries = self.entries.lock().await;
         if entries.contains_key(transfer_id) {
-            return Err(AppError::Transfer(
-                format!("A transfer with id {transfer_id} is already running").into(),
-            ));
+            return Err(AppError::Transfer(internal(format!(
+                "A transfer with id {transfer_id} is already running"
+            ))));
         }
         let (tx, rx) = watch::channel(TransferSignal::Running);
         entries.insert(transfer_id.to_string(), TransferEntry { profile_id, tx });

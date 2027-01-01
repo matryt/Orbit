@@ -145,7 +145,7 @@ pub fn candidate_endpoints(
         }
         return vec![AgentCandidate {
             endpoint: AgentEndpoint::Socket(expand_home(p, home)),
-            source: "socket du profil",
+            source: "profile socket",
         }];
     }
 
@@ -405,7 +405,7 @@ mod tests {
             cands[0].endpoint,
             AgentEndpoint::Socket(PathBuf::from("/home/dev/agent.sock"))
         );
-        assert_eq!(cands[0].source, "socket du profil");
+        assert_eq!(cands[0].source, "profile socket");
     }
 
     #[test]
@@ -431,7 +431,7 @@ mod tests {
         assert!(
             cands
                 .iter()
-                .all(|c| c.source != "socket du profil" && c.source != "SSH_AUTH_SOCK")
+                .all(|c| c.source != "profile socket" && c.source != "SSH_AUTH_SOCK")
         );
     }
 

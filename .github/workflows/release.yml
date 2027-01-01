@@ -118,7 +118,7 @@ jobs:
           releaseBody: |
             ### 🛸 Bienvenue dans Orbit v__VERSION__ !
 
-            Orbit est un client desktop moderne, rapide et esthétique pour **SFTP** et **S3**, conçu avec **Tauri v2**, **Rust** et **React 19**.
+            Orbit est un client desktop moderne, rapide et esthétique pour **SFTP**, **S3** et les **conteneurs Kubernetes**, conçu avec **Tauri v2**, **Rust** et **React 19**.
 
             #### 📦 Téléchargement & Installation
             * **macOS (Apple Silicon ARM64 - M1/M2/M3/M4)** : Téléchargez le fichier `.dmg`.
@@ -273,3 +273,32 @@ jobs:
           # 5. Update release with the combined notes
           gh release edit "$TAG" --notes-file final_release_notes.md
           echo "Release notes successfully updated!"
+
+  # Opens the pull request that adds this version to microsoft/winget-pkgs.
+  # Kept in this workflow: a release created with GITHUB_TOKEN does not trigger `on: release`.
+  publish-winget:
+    name: Publish to WinGet
+    needs: finalize-release
+    runs-on: ubuntu-latest
+    # Stable and public releases only: WinGet downloads the installer from the release.
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-') && !inputs.draft
+    permissions:
+      contents: read
+    steps:
+      - name: Check WinGet token
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$WINGET_TOKEN" ]; then
+            echo "::error::Missing WINGET_TOKEN repository secret (classic token with the public_repo and workflow scopes). The release itself is published: add the secret, then re-run this job."
+            exit 1
+          fi
+
+      - name: Submit the new version to winget-pkgs
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: Matryt.Orbit
+          installers-regex: '_x64-setup\.exe$'
+          release-tag: ${{ github.ref_name }}
+          release-notes-url: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+          token: ${{ secrets.WINGET_TOKEN }}

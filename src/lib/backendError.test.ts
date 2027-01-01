@@ -50,6 +50,23 @@ describe('backendError', () => {
       );
     });
 
+    it('replaces the detail param by the translated cause', () => {
+      const translateCause = (code: string, params: Record<string, string>) =>
+        code === 'ssh_config.user_skipped'
+          ? `Hôte ${params.name} ignoré. ${params.detail}`
+          : code === 'config.username_too_long'
+            ? 'Nom trop long.'
+            : null;
+      const cause = { message: 'username too long', code: 'config.username_too_long' };
+      const warning = {
+        message: 'raw',
+        code: 'ssh_config.user_skipped',
+        params: { name: 'web', detail: 'username too long' },
+      };
+      assert.equal(describeError({ ...warning, cause }, translateCause), 'Hôte web ignoré. Nom trop long.');
+      assert.equal(describeError(warning, translateCause), 'Hôte web ignoré. username too long');
+    });
+
     it('uses the fallback when there is no text at all', () => {
       assert.equal(describeError(undefined, translate, 'Erreur'), 'Erreur');
       assert.equal(describeError({ type: 'Io', message: '' }, translate, 'Erreur'), 'Erreur');

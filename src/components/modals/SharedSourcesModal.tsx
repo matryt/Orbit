@@ -1,17 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { X, FolderOpen, Plus, Trash2, RefreshCw, AlertTriangle, CheckCircle2, Loader2, GitBranch } from 'lucide-react';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields } from '../../store/useOrbitStore';
 import { storageApi } from '../../services/storageApi';
 import type { SharedSourcesStatus } from '../../types';
 import { errorMessage } from '../../i18n/errors';
+import { logger } from '../../lib/logger';
 
 /**
  * Configures the shared profile files (e.g. `orbit-servers.json` in a git repository the user
  * cloned). Orbit only reads them; pulling the repository stays the user's job.
  */
 export const SharedSourcesModal: React.FC = () => {
-  const { setSharedSourcesModalOpen, refreshProfiles } = useOrbitStore();
+  const { setSharedSourcesModalOpen, refreshProfiles } = useOrbitFields(
+    'setSharedSourcesModalOpen',
+    'refreshProfiles',
+  );
+  const { t } = useTranslation('modals');
   const [status, setStatus] = useState<SharedSourcesStatus | null>(null);
   const [newPath, setNewPath] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,12 +94,12 @@ export const SharedSourcesModal: React.FC = () => {
       const selected = await openFileDialog({
         multiple: false,
         directory: false,
-        title: 'Sélectionner un fichier de profils partagés',
+        title: t('sharedSources.dialogTitle'),
         filters: [{ name: 'JSON', extensions: ['json'] }],
       });
       if (selected && typeof selected === 'string') addPath(selected);
     } catch (err) {
-      console.warn('Dialog not available in browser mode:', err);
+      logger.warn('Dialog not available in browser mode:', err);
     }
   };
 
@@ -110,12 +116,12 @@ export const SharedSourcesModal: React.FC = () => {
         <div className="h-12 px-5 border-b border-border-subtle flex items-center justify-between bg-surface-muted/60 select-none flex-shrink-0">
           <h2 id="shared-sources-title" className="text-sm font-semibold text-fg flex items-center gap-2">
             <GitBranch className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
-            Sources partagées
+            {t('sharedSources.title')}
           </h2>
           <button
             type="button"
             onClick={close}
-            aria-label="Fermer"
+            aria-label={t('actions.close')}
             className="p-1.5 rounded-md hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors"
           >
             <X className="w-4 h-4" />
@@ -124,15 +130,12 @@ export const SharedSourcesModal: React.FC = () => {
 
         <div className="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
           <p className="text-fg-muted leading-relaxed">
-            Fichiers JSON de profils (même format que l'export, sans secrets) lus à chaque chargement, par exemple
-            dans un dépôt git cloné. Les champs <span className="font-mono">${'{USER}'}</span> et{' '}
-            <span className="font-mono">${'{env:NOM}'}</span> sont résolus localement. Vous pouvez personnaliser
-            chaque profil (clé, utilisateur, agent…) sans modifier le fichier partagé.
+            <Trans t={t} i18nKey="sharedSources.description" components={{ code: <span className="font-mono" /> }} />
           </p>
 
           <ul className="space-y-1.5">
             {status?.sources.length === 0 && (
-              <li className="text-fg-subtle italic">Aucune source configurée.</li>
+              <li className="text-fg-subtle italic">{t('sharedSources.empty')}</li>
             )}
             {status?.sources.map((src) => (
               <li
@@ -147,14 +150,16 @@ export const SharedSourcesModal: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="font-mono text-fg-secondary break-all">{src.path}</div>
                   <div className={`text-[11px] mt-0.5 ${src.error ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>
-                    {src.error ?? `${src.profileCount} profil${src.profileCount > 1 ? 's' : ''}`}
+                    {src.error
+                      ? errorMessage(src.error)
+                      : t('sharedSources.profileCount', { count: src.profileCount })}
                   </div>
                 </div>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => run(() => storageApi.setSharedSources(paths.filter((p) => p !== src.path)))}
-                  title="Retirer cette source (ses personnalisations deviendront orphelines)"
+                  title={t('sharedSources.remove')}
                   className="p-1 rounded hover:bg-red-500/10 text-fg-muted hover:text-red-600 dark:hover:text-red-400 disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -184,7 +189,7 @@ export const SharedSourcesModal: React.FC = () => {
               type="button"
               onClick={handleBrowse}
               disabled={busy || !status}
-              title="Parcourir"
+              title={t('actions.browse')}
               className="p-1.5 rounded-md bg-fill-subtle hover:bg-fill-hover border border-border-subtle text-fg-muted hover:text-fg disabled:opacity-50"
             >
               <FolderOpen className="w-3.5 h-3.5" />
@@ -195,7 +200,7 @@ export const SharedSourcesModal: React.FC = () => {
               className="px-2.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1 disabled:opacity-50"
             >
               <Plus className="w-3.5 h-3.5" />
-              Ajouter
+              {t('actions.add', { ns: 'common' })}
             </button>
           </form>
 
@@ -203,9 +208,9 @@ export const SharedSourcesModal: React.FC = () => {
 
           {status && status.warnings.length > 0 && (
             <div className="p-2.5 rounded-md bg-amber-500/10 border border-amber-500/25 space-y-1">
-              {status.warnings.map((w) => (
-                <p key={w} className="text-[11px] text-amber-700 dark:text-amber-300">
-                  {w}
+              {status.warnings.map((w, idx) => (
+                <p key={idx} className="text-[11px] text-amber-700 dark:text-amber-300">
+                  {errorMessage(w)}
                 </p>
               ))}
             </div>
@@ -217,18 +222,18 @@ export const SharedSourcesModal: React.FC = () => {
             type="button"
             disabled={busy}
             onClick={() => run(() => storageApi.getSharedSources())}
-            title="Relire les fichiers (après un git pull par exemple)"
+            title={t('sharedSources.reloadTitle')}
             className="px-3 py-1.5 rounded-md text-xs font-medium bg-fill-subtle hover:bg-fill-hover text-fg-secondary border border-border-subtle flex items-center gap-1.5 disabled:opacity-50"
           >
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            Recharger
+            {t('sharedSources.reload')}
           </button>
           <button
             type="button"
             onClick={close}
             className="px-3 py-1.5 rounded-md text-xs font-medium text-fg-muted hover:text-fg hover:bg-fill-subtle"
           >
-            Fermer
+            {t('actions.close')}
           </button>
         </div>
       </div>

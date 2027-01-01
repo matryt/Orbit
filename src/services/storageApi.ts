@@ -3,7 +3,7 @@ import i18n from '../i18n';
 import { errorMessage } from '../i18n/errors';
 import { rawErrorMessage } from '../lib/backendError';
 import { localLogLine } from '../lib/connectionLog';
-import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, FileEntry, HostKeyDecision, HostKeyPromptRequest, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
+import { BastionConfig, SshAuthType, ConnectionProfile, ConnectionTestResult, DirSize, EditorSettingsState, FileEntry, HistoryEntry, HistorySettings, HostKeyDecision, NetworkSettings, NetworkSettingsState, UpdateInstallEvent, HostKeyPromptRequest, K8sConnectParams, K8sTerminalAction, LocalEditAction, LocalEditInfo, ProxyConfig, S3ConnectParams, SftpSessionInfo, SharedSourcesStatus, SshConfigImportResult, UpdateCheckResult, WalkEntry } from '../types';
 import { APP_VERSION } from '../version';
 import { MOCK_REMOTE_FILES, MOCK_PREVIEWS } from '../data/mockData';
 
@@ -56,13 +56,37 @@ export { isCancelledError, isPermissionDeniedError } from '../lib/backendError';
 /** Replaces the raw message of a connection test with its translation. */
 function withTranslatedMessage(
   res: ConnectionTestResult,
-  successKey: 'connection:test.sftp_success' | 'connection:test.s3_success'
+  successKey: 'connection:test.sftp_success' | 'connection:test.s3_success' | 'connection:test.k8s_success'
 ): ConnectionTestResult {
   if (res.success) return { ...res, message: i18n.t(successKey) };
   return res.error ? { ...res, message: errorMessage(res.error, res.message) } : res;
 }
 
 /** Connection test result for a command that failed before producing one. */
+/** In-memory history used outside Tauri (browser dev mode). */
+const mockHistory: { settings: HistorySettings; entries: HistoryEntry[] } = {
+  settings: { enabled: null, maxEntries: 100 },
+  entries: [],
+};
+
+/** Browser mock of the network settings. */
+const mockNetwork: { settings: NetworkSettings; hasPassword: boolean } = {
+  settings: { proxy: { enabled: false, proxyType: 'http' }, useForUpdates: true, useForConnections: false, bypass: [] },
+  hasPassword: false,
+};
+
+const mockEditor: EditorSettingsState = {
+  path: null,
+  missing: false,
+  unreadable: false,
+  detected: [{ name: 'Visual Studio Code', path: '/Applications/Visual Studio Code.app' }],
+};
+
+/** Shown by the external terminal (macOS) when its command fails, before the window closes. */
+function terminalExitHint(): string {
+  return i18n.t('terminal.exitHint', { ns: 'explorer' });
+}
+
 function failedTest(err: unknown): ConnectionTestResult {
   return {
     success: false,
@@ -78,7 +102,7 @@ export const storageApi = {
       if (!params.host) {
         return {
           success: false,
-          message: 'Veuillez renseigner une adresse d\'hôte valide.',
+          message: i18n.t('connection:logs.validation.host_required'),
           logs: [localLogLine('error', 'validation.host_required')],
         };
       }
@@ -161,6 +185,45 @@ export const storageApi = {
     }
     // Errors keep their structure (type / code) for isCancelledError and errorMessage.
     return await invoke<SftpSessionInfo>('connect_s3', { config: params });
+  },
+
+  async testK8sConnection(params: K8sConnectParams): Promise<ConnectionTestResult> {
+    if (!isTauri()) {
+      return {
+        success: true,
+        message: i18n.t('connection:test.k8s_success'),
+        logs: [
+          localLogLine('info', 'k8s.kubectl_found', { path: '/usr/local/bin/kubectl' }),
+          localLogLine('ok', 'k8s.namespaces_listed', { count: '3' }),
+        ],
+      };
+    }
+    try {
+      return withTranslatedMessage(
+        await invoke<ConnectionTestResult>('test_k8s_connection', { config: params }),
+        'connection:test.k8s_success'
+      );
+    } catch (err: unknown) {
+      return failedTest(err);
+    }
+  },
+
+  async connectK8s(params: K8sConnectParams): Promise<SftpSessionInfo> {
+    if (!isTauri()) {
+      console.log('[Mock] Connecting Kubernetes:', params);
+      return { profile_id: params.profile_id, is_elevated: false, sudo_capability: 'none' };
+    }
+    // Errors keep their structure (type / code) for isCancelledError and errorMessage.
+    return await invoke<SftpSessionInfo>('connect_k8s', { config: params });
+  },
+
+  /** Opens a kubectl shell, log stream or port forward in an external terminal. */
+  async k8sOpenTerminal(profileId: string, remotePath: string, action: K8sTerminalAction): Promise<void> {
+    if (!isTauri()) {
+      console.log('[Mock] k8sOpenTerminal', profileId, remotePath, action);
+      return;
+    }
+    await invoke('k8s_open_terminal', { profileId, remotePath, action, exitHint: terminalExitHint() });
   },
 
   async getSessionInfo(profileId?: string): Promise<SftpSessionInfo | null> {
@@ -314,7 +377,7 @@ export const storageApi = {
     if (!isTauri()) {
       return (
         MOCK_PREVIEWS[path] ||
-        `// Mock aperçu pour ${path}\n// Connectez un vrai serveur SFTP pour lire le flux distant.`
+        `// Mock preview of ${path}\n// Connect to a real server to read the remote file.`
       );
     }
 
@@ -437,7 +500,7 @@ export const storageApi = {
 
   async readLocalPreview(path: string, maxBytes = 2 * 1024 * 1024): Promise<string> {
     if (!isTauri()) {
-      return `// Mock local aperçu pour ${path}`;
+      return `// Mock preview of ${path}`;
     }
     const bytes = await invoke<number[]>('local_read_preview', {
       path,
@@ -526,7 +589,7 @@ export const storageApi = {
   /** Downloads a remote file, opens it in a local text editor and uploads it back on each save. */
   async localEditOpen(profileId: string, remotePath: string): Promise<LocalEditInfo> {
     if (!isTauri()) {
-      throw new Error("L'édition locale n'est disponible que dans l'application.");
+      throw new Error('Local editing requires the desktop app');
     }
     return await invoke<LocalEditInfo>('local_edit_open', { profileId, remotePath });
   },
@@ -680,6 +743,102 @@ export const storageApi = {
     await invoke('open_in_external_terminal', {
       profileId,
       remotePath: remotePath || null,
+      exitHint: terminalExitHint(),
     });
+  },
+
+  /**
+   * Downloads and installs the available update in the backend (through the global proxy when
+   * configured). Resolves with the installed version, or null when the release has no signed
+   * updater manifest yet.
+   */
+  async installAppUpdate(onEvent: (event: UpdateInstallEvent) => void): Promise<string | null> {
+    const channel = new Channel<UpdateInstallEvent>();
+    channel.onmessage = onEvent;
+    return await invoke<string | null>('install_app_update', { onEvent: channel });
+  },
+
+  async networkGetSettings(): Promise<NetworkSettingsState> {
+    if (!isTauri()) return { settings: { ...mockNetwork.settings }, hasPassword: mockNetwork.hasPassword };
+    return await invoke<NetworkSettingsState>('network_get_settings');
+  },
+
+  /** `password`: undefined keeps the stored proxy password, '' deletes it. */
+  async networkSetSettings(settings: NetworkSettings, password?: string): Promise<NetworkSettingsState> {
+    if (!isTauri()) {
+      mockNetwork.settings = { ...settings, proxy: { ...settings.proxy, password: undefined } };
+      if (password !== undefined) mockNetwork.hasPassword = password !== '';
+      if (!settings.proxy.username) mockNetwork.hasPassword = false;
+      return { settings: { ...mockNetwork.settings }, hasPassword: mockNetwork.hasPassword };
+    }
+    return await invoke<NetworkSettingsState>('network_set_settings', { settings, password: password ?? null });
+  },
+
+  async editorGetSettings(): Promise<EditorSettingsState> {
+    if (!isTauri()) return { ...mockEditor };
+    return await invoke<EditorSettingsState>('editor_get_settings');
+  },
+
+  /** `path`: absolute path of the editor used by local edits, `null` for the system one. */
+  async editorSetSettings(path: string | null): Promise<EditorSettingsState> {
+    if (!isTauri()) {
+      mockEditor.path = path;
+      return { ...mockEditor };
+    }
+    return await invoke<EditorSettingsState>('editor_set_settings', { path });
+  },
+
+  async historyGetSettings(): Promise<HistorySettings> {
+    if (!isTauri()) return { ...mockHistory.settings };
+    return await invoke<HistorySettings>('history_get_settings');
+  },
+
+  /** Saves the settings; `clearExisting` also deletes the recorded entries. */
+  async historySetSettings(settings: HistorySettings, clearExisting = false): Promise<HistorySettings> {
+    if (!isTauri()) {
+      mockHistory.settings = { ...settings };
+      if (clearExisting) mockHistory.entries = [];
+      mockHistory.entries = mockHistory.entries.slice(0, settings.maxEntries);
+      return { ...mockHistory.settings };
+    }
+    return await invoke<HistorySettings>('history_set_settings', { settings, clearExisting });
+  },
+
+  /** Inserts or updates an entry; the backend ignores it unless the history is enabled. */
+  async historyRecord(entry: HistoryEntry): Promise<void> {
+    if (!isTauri()) {
+      if (mockHistory.settings.enabled !== true) return;
+      const others = mockHistory.entries.filter((e) => e.id !== entry.id);
+      mockHistory.entries = [...others, entry]
+        .sort((a, b) => b.startedAt - a.startedAt)
+        .slice(0, mockHistory.settings.maxEntries);
+      return;
+    }
+    await invoke('history_record', { entry });
+  },
+
+  async historyList(): Promise<HistoryEntry[]> {
+    if (!isTauri()) return [...mockHistory.entries];
+    return await invoke<HistoryEntry[]>('history_list');
+  },
+
+  async historyClear(): Promise<void> {
+    if (!isTauri()) {
+      mockHistory.entries = [];
+      return;
+    }
+    await invoke('history_clear');
+  },
+
+  /** Shows the directory of the log files in the file manager. */
+  async openLogsDir(): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('open_logs_dir');
+  },
+
+  /** False when other accounts of the computer may read the log files. */
+  async logsDirIsPrivate(): Promise<boolean> {
+    if (!isTauri()) return true;
+    return await invoke<boolean>('logs_dir_is_private');
   },
 };

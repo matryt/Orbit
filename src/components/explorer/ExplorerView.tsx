@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useMemo } from 'react';
-import { useOrbitStore, TransferRequest } from '../../store/useOrbitStore';
+import { useOrbitFields, useOrbitStore, TransferRequest } from '../../store/useOrbitStore';
 import { FileIcon } from './FileIcon';
 import { formatBytes, formatDate, formatDateTimeFull } from '../../lib/utils';
 import { DirSize, FileEntry } from '../../types';
@@ -33,11 +33,16 @@ import {
   FilePlus,
   Calculator,
   Link2,
+  ScrollText,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { PermissionsModal } from '../modals/PermissionsModal';
 import { ShareLinkModal } from '../modals/ShareLinkModal';
+import { DialogBoundary } from '../errors/CrashScreens';
+import { K8sPortForwardModal } from '../modals/K8sPortForwardModal';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { isTauri, storageApi } from '../../services/storageApi';
+import { recordOperation } from '../../services/historyRecorder';
 import {
   SortColumn,
   SortDirection,
@@ -45,9 +50,11 @@ import {
   getDefaultDirection,
 } from '../../lib/fileSort';
 import { localDownloadTarget } from '../../lib/transferGroups';
-import { isAllBucketsRoot } from '../../lib/s3Utils';
+import { isK8sPodOrBelow, isK8sVirtualListing, isReadOnlyListing, k8sPodPath } from '../../lib/k8sPaths';
 import { errorMessage } from '../../i18n/errors';
 import { MOD_KEY } from '../../lib/platform';
+import { Trans, useTranslation } from 'react-i18next';
+import { logger } from '../../lib/logger';
 
 interface ExplorerViewProps {
   files: FileEntry[];
@@ -74,6 +81,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   title,
   isLocal = false,
 }) => {
+  const { t } = useTranslation('explorer');
   const {
     setQuickLookFile,
     activePane,
@@ -106,6 +114,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     activeDrag,
     setActiveDrag,
     openExternalTerminal,
+    openK8sTerminal,
     activeProfileId,
     openLocalEdit,
     isElevated,
@@ -113,22 +122,69 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     createLocalFile,
     clipboard,
     copyToClipboard,
-    canPaste,
     pasteClipboard,
     duplicateItems,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'setQuickLookFile',
+    'activePane',
+    'setActivePane',
+    'profiles',
+    'setNewConnectionModalOpen',
+    'createRemoteFolder',
+    'renameRemoteItem',
+    'deleteRemoteItem',
+    'refreshRemote',
+    'createLocalFolder',
+    'renameLocalItem',
+    'deleteLocalItem',
+    'refreshLocal',
+    'downloadFile',
+    'uploadFile',
+    'enqueueTransfers',
+    'enqueueFolder',
+    'isDualPane',
+    'isNewFolderModalOpen',
+    'setNewFolderModalOpen',
+    'searchQuery',
+    'remoteNavigationError',
+    'localNavigationError',
+    'clearNavigationError',
+    'elevateActiveSession',
+    'sudoCapability',
+    'selectedRemotePaths',
+    'selectedLocalPaths',
+    'activeDrag',
+    'setActiveDrag',
+    'openExternalTerminal',
+    'openK8sTerminal',
+    'activeProfileId',
+    'openLocalEdit',
+    'isElevated',
+    'createRemoteFile',
+    'createLocalFile',
+    'clipboard',
+    'copyToClipboard',
+    'pasteClipboard',
+    'duplicateItems',
+  );
   const locale = useOrbitStore((s) => s.resolvedLanguage);
 
   const pane = isLocal ? 'local' : 'remote';
-  // `clipboard` is read so the menu re-renders when it changes.
-  const pasteAvailable = Boolean(clipboard) && canPaste(pane);
+  const pasteAvailable = useOrbitStore((s) => s.canPaste(pane));
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const isSftp = activeProfile?.type === 'sftp';
   const isS3 = activeProfile?.type === 's3';
-  // Root of an all-buckets S3 connection: its entries are buckets, which Orbit neither creates,
-  // renames nor deletes, and nothing can be stored next to them.
-  const isBucketList = !isLocal && isAllBucketsRoot(activeProfile, currentPath);
+  const isK8s = activeProfile?.type === 'k8s';
+  // Root of an all-buckets S3 connection (its entries are buckets) or a Kubernetes level above
+  // the containers' files (namespaces, pods, containers): Orbit neither creates, renames nor
+  // deletes these entries, and nothing can be stored next to them.
+  const isReadOnlyList = !isLocal && isReadOnlyListing(activeProfile, currentPath);
+  // Kubernetes namespaces, pods or containers: not downloadable either.
+  const isK8sVirtual = !isLocal && isK8sVirtualListing(activeProfile, currentPath);
+  // kubectl shell / logs / port-forward work from a pod downwards.
+  const canUseKubectl = (path: string) => !isLocal && isK8sPodOrBelow(activeProfile, path);
+  const [portForwardPod, setPortForwardPod] = useState<string | null>(null);
 
   const selectedPaths = isLocal ? selectedLocalPaths : selectedRemotePaths;
 
@@ -299,10 +355,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   // Keyboard navigation & shortcuts inside list
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // If a modal is open, let modal handle keys
-    if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget || shareTarget) return;
+    if (isNewFolderModalOpen || isNewFileOpen || renameTarget || deleteTarget || permissionsTarget || shareTarget || portForwardPod) return;
 
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === 'v' && pasteAvailable && !isBucketList) {
+    if (mod && e.key.toLowerCase() === 'v' && pasteAvailable && !isReadOnlyList) {
       e.preventDefault();
       handlePaste();
       return;
@@ -326,16 +382,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       if (selectedFile) {
         handleRowDoubleClick(selectedFile);
       }
-    } else if (mod && e.key.toLowerCase() === 'c' && selectedFile && !isBucketList) {
+    } else if (mod && e.key.toLowerCase() === 'c' && selectedFile && !isReadOnlyList) {
       e.preventDefault();
       handleCopy(selectedFile);
-    } else if (mod && e.key.toLowerCase() === 'd' && selectedFile && !isBucketList) {
+    } else if (mod && e.key.toLowerCase() === 'd' && selectedFile && !isReadOnlyList) {
       e.preventDefault();
       handleDuplicate(selectedFile);
-    } else if (e.key === 'F2' && selectedFile && !isBucketList) {
+    } else if (e.key === 'F2' && selectedFile && !isReadOnlyList) {
       e.preventDefault();
       setRenameTarget(selectedFile);
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedFile && !isBucketList) {
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedFile && !isReadOnlyList) {
       e.preventDefault();
       setDeleteTarget(selectedFile);
     }
@@ -365,7 +421,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     e.preventDefault();
     setActivePane(isLocal ? 'local' : 'remote');
     // Nothing can be created or pasted next to the buckets themselves.
-    if (isBucketList) return;
+    if (isReadOnlyList) return;
 
     const menuWidth = 200;
     const menuHeight = isLocal ? 170 : 230;
@@ -382,12 +438,12 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     if (file.is_dir) {
       try {
         if (!isTauri()) return;
-        const destDir = await open({ directory: true, multiple: false, title: `Télécharger « ${file.name} » dans…` });
+        const destDir = await open({ directory: true, multiple: false, title: t('dialogs.downloadFolderTitle', { name: file.name }) });
         if (typeof destDir === 'string') {
           await enqueueFolder({ direction: 'download', sourcePath: file.path, destDir, name: file.name });
         }
       } catch (err: any) {
-        console.error('Folder download prompt failed:', err);
+        logger.error('Folder download prompt failed:', err);
       }
       return;
     }
@@ -395,7 +451,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     try {
       let targetPath: string | null = null;
       if (isTauri()) {
-        targetPath = await save({ defaultPath: file.name });
+        targetPath = await save({ defaultPath: file.name, title: t('dialogs.downloadFileTitle', { name: file.name }) });
       } else {
         targetPath = `/Downloads/${file.name}`;
       }
@@ -408,7 +464,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         );
       }
     } catch (err: any) {
-      console.error('Download prompt failed:', err);
+      logger.error('Download prompt failed:', err);
     }
   };
 
@@ -420,6 +476,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         const selected = await open({
           multiple: true,
           directory: false,
+          title: t('dialogs.uploadTitle'),
         });
         if (selected) {
           const filePaths = Array.isArray(selected) ? selected : [selected];
@@ -436,7 +493,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         }
       }
     } catch (err: any) {
-      console.error('Upload prompt failed:', err);
+      logger.error('Upload prompt failed:', err);
     }
   };
 
@@ -445,10 +502,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     setContextMenu(null);
     const { currentPath: remoteCurrentPath, profiles: storeProfiles, activeProfileId: storeProfileId } = useOrbitStore.getState();
     const remoteProfile = storeProfiles.find((p) => p.id === storeProfileId);
-    if (isAllBucketsRoot(remoteProfile, remoteCurrentPath)) {
+    if (isReadOnlyListing(remoteProfile, remoteCurrentPath)) {
       setActionStatus({
         kind: 'error',
-        message: "Ouvrez d'abord un bucket avant d'envoyer un élément vers le serveur.",
+        message: remoteProfile?.type === 'k8s' ? t('actions.containerRequiredSend') : t('actions.bucketRequiredSend'),
       });
       return;
     }
@@ -505,7 +562,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     setContextMenu(null);
     const entries = actionEntries(file);
     runAction(
-      entries.length > 1 ? `Duplication de ${entries.length} éléments…` : `Duplication de « ${file.name} »…`,
+      entries.length > 1
+        ? t('actions.duplicateMany', { count: entries.length })
+        : t('actions.duplicateOne', { name: file.name }),
       () => duplicateItems(pane, entries)
     );
   };
@@ -514,7 +573,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     setContextMenu(null);
     const count = clipboard?.entries.length ?? 0;
     runAction(
-      `Copie de ${count} élément${count > 1 ? 's' : ''} sur ${isLocal ? 'le disque local' : 'le serveur'}…`,
+      isLocal ? t('actions.pasteLocal', { count }) : t('actions.pasteRemote', { count }),
       () => pasteClipboard(pane, destDir)
     );
   };
@@ -534,7 +593,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       if (generation !== dirSizesGeneration.current) return;
       setDirSizes((prev) => ({ ...prev, [path]: 'error' }));
       const msg = errorMessage(err);
-      setActionStatus({ kind: 'error', message: `Taille de « ${file.name} » : ${msg}` });
+      setActionStatus({ kind: 'error', message: t('size.error', { name: file.name, error: msg }) });
     }
   };
 
@@ -561,7 +620,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       setNewFileOpen(false);
       setNewFileNameInput('');
     } catch (err: any) {
-      const msg = errorMessage(err, 'Erreur lors de la création du fichier');
+      const msg = errorMessage(err, t('modals.newFile.error'));
       setModalError(msg);
     } finally {
       setIsSubmitting(false);
@@ -585,7 +644,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       setNewFolderModalOpen(false);
       setNewFolderNameInput('');
     } catch (err: any) {
-      const msg = errorMessage(err, 'Erreur lors de la création du dossier');
+      const msg = errorMessage(err, t('modals.newFolder.error'));
       setModalError(msg);
     } finally {
       setIsSubmitting(false);
@@ -612,7 +671,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       }
       setRenameTarget(null);
     } catch (err: any) {
-      const msg = errorMessage(err, 'Erreur lors du renommage');
+      const msg = errorMessage(err, t('modals.rename.error'));
       setModalError(msg);
     } finally {
       setIsSubmitting(false);
@@ -633,7 +692,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       }
       setDeleteTarget(null);
     } catch (err: any) {
-      const msg = errorMessage(err, 'Erreur lors de la suppression');
+      const msg = errorMessage(err, t('modals.delete.error'));
       setModalError(msg);
     } finally {
       setIsSubmitting(false);
@@ -658,17 +717,34 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       );
       await refreshLocal();
     } else {
-      await storageApi.setPermissions(
-        activeProfileId,
-        permissionsTarget.path,
-        mode,
-        owner,
-        group,
-        recursive
-      );
+      const record = (error?: unknown) =>
+        recordOperation({
+          kind: 'chmod',
+          profile: activeProfile ? { id: activeProfile.id, name: activeProfile.name, type: activeProfile.type } : null,
+          source: permissionsTarget.path,
+          isFolder: permissionsTarget.is_dir,
+          error,
+        });
+      try {
+        await storageApi.setPermissions(
+          activeProfileId,
+          permissionsTarget.path,
+          mode,
+          owner,
+          group,
+          recursive
+        );
+      } catch (err) {
+        record(err);
+        throw err;
+      }
+      record();
       await refreshRemote();
     }
   };
+
+  // Emphasis used by the irreversible-deletion warnings.
+  const dangerText = <span className="text-red-600 dark:text-red-400 font-medium" />;
 
   // Pointer-based Drag & Drop (supports multi-selection, Escape cancellation, and works without WebKit Cocoa conflicts)
   const handleRowPointerDown = (e: React.PointerEvent, file: FileEntry) => {
@@ -688,6 +764,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       onSelect(file.path, false);
       dragFiles = [file];
     }
+    // Namespaces, pods and containers cannot be dragged (a download would copy a whole cluster
+    // or file system).
+    if (isK8sVirtual) return;
 
     const cleanup = () => {
       window.removeEventListener('pointermove', handlePointerMove);
@@ -766,11 +845,11 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         // user may switch profiles.
         const profileId = store.activeProfileId;
         const remoteProfile = store.profiles.find((p) => p.id === profileId);
-        // Check the store's remote state: during a local -> remote drag, this component's `isBucketList` is false.
-        if (targetPane === 'remote' && !targetFolder && isAllBucketsRoot(remoteProfile, store.currentPath)) {
+        // Check the store's remote state: during a local -> remote drag, this component's `isReadOnlyList` is false.
+        if (targetPane === 'remote' && isReadOnlyListing(remoteProfile, targetFolder || store.currentPath)) {
           setActionStatus({
             kind: 'error',
-            message: "Ouvrez d'abord un bucket (ou déposez sur l'un d'eux) : rien ne peut être envoyé à la racine.",
+            message: remoteProfile?.type === 'k8s' ? t('actions.containerRequiredDrop') : t('actions.bucketRequiredDrop'),
           });
           return;
         }
@@ -830,7 +909,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               onClick={handleGoUp}
               disabled={currentPath === '/' || currentPath === '' || currentPath === '\\'}
               className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent transition-colors flex-shrink-0"
-              title="Dossier parent (..)"
+              title={t('toolbar.goUp')}
             >
               <FolderUp className="w-3.5 h-3.5" />
             </button>
@@ -844,7 +923,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 type="button"
                 onClick={() => handlePaneBreadcrumbClick(-1)}
                 className="hover:text-fg text-fg-muted transition-colors flex-shrink-0"
-                title="Racine"
+                title={t('toolbar.root')}
               >
                 {rootPrefix}
               </button>
@@ -866,16 +945,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           </div>
           <div className="flex items-center gap-1 flex-shrink-0 ml-2">
             <span className="text-[11px] text-fg-subtle">
-              {files.length} élément{files.length > 1 ? 's' : ''}
-              {searchQuery.trim() ? ' (filtré)' : ''}
+              {t('status.items', { count: files.length })}
+              {searchQuery.trim() ? ` ${t('status.filtered')}` : ''}
             </span>
-            {!isLocal && isSftp && (
+            {!isLocal && (isSftp || canUseKubectl(currentPath)) && (
               <button
                 type="button"
                 onKeyDown={(e) => e.stopPropagation()}
                 onClick={() => openExternalTerminal(currentPath)}
                 className="p-1 rounded hover:bg-fill-hover text-fg-muted hover:text-fg transition-colors ml-1"
-                title={`Ouvrir dans le terminal (${currentPath})`}
+                title={t('toolbar.openTerminal', { path: currentPath })}
               >
                 <Terminal className="w-3.5 h-3.5 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors" />
               </button>
@@ -893,9 +972,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           type="button"
           onClick={() => handleSort('name')}
           className="col-span-5 flex items-center gap-1.5 hover:text-fg transition-colors text-left group"
-          title="Trier par nom"
+          title={t('sortBy.name')}
         >
-          <span className={sortColumn === 'name' ? 'text-fg font-semibold' : ''}>Nom</span>
+          <span className={sortColumn === 'name' ? 'text-fg font-semibold' : ''}>{t('columns.name')}</span>
           {sortColumn === 'name' ? (
             sortDirection === 'asc' ? (
               <ArrowUp className="w-3 h-3 text-sky-500 dark:text-sky-400 flex-shrink-0" />
@@ -911,7 +990,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           type="button"
           onClick={() => handleSort('size')}
           className="col-span-2 flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
-          title="Trier par taille"
+          title={t('sortBy.size')}
         >
           {sortColumn === 'size' ? (
             sortDirection === 'asc' ? (
@@ -922,14 +1001,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           ) : (
             <ArrowUpDown className="w-3 h-3 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
           )}
-          <span className={sortColumn === 'size' ? 'text-fg font-semibold' : ''}>Taille</span>
+          <span className={sortColumn === 'size' ? 'text-fg font-semibold' : ''}>{t('columns.size')}</span>
         </button>
 
         <button
           type="button"
           onClick={() => handleSort('owner')}
           className="col-span-2 flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
-          title="Trier par propriétaire"
+          title={t('sortBy.owner')}
         >
           {sortColumn === 'owner' ? (
             sortDirection === 'asc' ? (
@@ -940,14 +1019,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           ) : (
             <ArrowUpDown className="w-3 h-3 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
           )}
-          <span className={sortColumn === 'owner' ? 'text-fg font-semibold' : ''}>Propriétaire</span>
+          <span className={sortColumn === 'owner' ? 'text-fg font-semibold' : ''}>{t('columns.owner')}</span>
         </button>
 
         <button
           type="button"
           onClick={() => handleSort('mtime')}
           className="col-span-2 flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
-          title="Trier par date de modification"
+          title={t('sortBy.mtime')}
         >
           {sortColumn === 'mtime' ? (
             sortDirection === 'asc' ? (
@@ -958,14 +1037,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           ) : (
             <ArrowUpDown className="w-3 h-3 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
           )}
-          <span className={sortColumn === 'mtime' ? 'text-fg font-semibold' : ''}>Modifié</span>
+          <span className={sortColumn === 'mtime' ? 'text-fg font-semibold' : ''}>{t('columns.mtime')}</span>
         </button>
 
         <button
           type="button"
           onClick={() => handleSort('permissions')}
           className="col-span-1 flex items-center justify-end gap-1 hover:text-fg transition-colors group text-right font-mono"
-          title="Trier par permissions"
+          title={t('sortBy.permissions')}
         >
           {sortColumn === 'permissions' ? (
             sortDirection === 'asc' ? (
@@ -976,7 +1055,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           ) : (
             <ArrowUpDown className="w-3 h-3 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
           )}
-          <span className={sortColumn === 'permissions' ? 'text-fg font-semibold' : ''}>Attr</span>
+          <span className={sortColumn === 'permissions' ? 'text-fg font-semibold' : ''}>{t('columns.permissions')}</span>
         </button>
       </div>
 
@@ -1006,7 +1085,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-800 dark:text-amber-200 text-[11px] font-medium transition-all shadow-sm"
                   >
                     <ShieldAlert className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                    <span>Ouvrir avec les privilèges Sudo</span>
+                    <span>{t('navigation.openWithSudo')}</span>
                   </button>
                 </div>
               )}
@@ -1016,7 +1095,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             type="button"
             onClick={() => clearNavigationError(isLocal ? 'local' : 'remote')}
             className="p-1 rounded text-fg-muted hover:text-fg hover:bg-fill-hover transition-colors flex-shrink-0"
-            title="Masquer l'alerte"
+            title={t('navigation.dismiss')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1043,7 +1122,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               type="button"
               onClick={() => setActionStatus(null)}
               className="p-1 rounded text-fg-muted hover:text-fg hover:bg-fill-hover transition-colors flex-shrink-0"
-              title="Masquer l'alerte"
+              title={t('navigation.dismiss')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1058,7 +1137,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             <div className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-surface-elevated/95 border border-indigo-500/40 text-fg text-xs font-medium shadow-2xl">
               <Upload className="w-4 h-4 text-indigo-500 dark:text-indigo-400 animate-bounce" />
               <span>
-                Déposer {activeDrag?.files.length} élément{activeDrag?.files.length! > 1 ? 's' : ''} pour {isLocal ? 'télécharger ici' : 'importer sur le serveur'}
+                {isLocal
+                  ? t('list.dropDownload', { count: activeDrag?.files.length ?? 0 })
+                  : t('list.dropUpload', { count: activeDrag?.files.length ?? 0 })}
               </span>
             </div>
           </div>
@@ -1073,7 +1154,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               <FolderUp className="w-4 h-4 text-fg-subtle" />
               <span className="font-mono text-fg-muted">..</span>
             </div>
-            <div className="col-span-2 text-right text-fg-subtle font-mono text-[11px]">Dossier parent</div>
+            <div className="col-span-2 text-right text-fg-subtle font-mono text-[11px]">{t('list.parentFolder')}</div>
             <div className="col-span-2 text-right text-fg-subtle font-mono text-[11px]">--</div>
             <div className="col-span-2 text-right text-fg-subtle text-[11px]">--</div>
             <div className="col-span-1 text-right text-fg-subtle font-mono text-[10px]">--</div>
@@ -1087,9 +1168,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <div className="w-10 h-10 rounded-full bg-fill-subtle border border-border-subtle flex items-center justify-center mb-2.5">
                   <Server className="w-5 h-5 text-fg-subtle" />
                 </div>
-                <p className="text-fg-secondary text-xs font-medium">Aucun serveur connecté</p>
+                <p className="text-fg-secondary text-xs font-medium">{t('empty.noServerTitle')}</p>
                 <p className="text-fg-subtle text-[11px] mt-1 mb-3">
-                  Créez ou sélectionnez une connexion pour explorer vos fichiers distants.
+                  {t('empty.noServerHint')}
                 </p>
                 <button
                   type="button"
@@ -1097,21 +1178,23 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-all flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Nouvelle connexion</span>
+                  <span>{t('empty.newConnection')}</span>
                 </button>
               </>
             ) : (
               <div className="flex flex-col items-center gap-2">
                 <p className="text-xs">
                   {searchQuery.trim()
-                    ? `Aucun fichier ne correspond à "${searchQuery}"`
-                    : isBucketList
-                      ? 'Aucun bucket accessible avec ces identifiants'
-                      : 'Dossier vide ou aucun fichier trouvé'}
+                    ? t('empty.noMatch', { query: searchQuery })
+                    : isK8sVirtual
+                      ? t('empty.noK8sEntries')
+                      : isReadOnlyList
+                      ? t('empty.noBuckets')
+                      : t('empty.emptyFolder')}
                 </p>
                 {!searchQuery.trim() && (
                   <div className="flex items-center gap-2">
-                    {!isBucketList && (
+                    {!isReadOnlyList && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1121,17 +1204,17 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                       className="px-2.5 py-1 rounded bg-fill-subtle hover:bg-fill-hover text-fg-secondary text-xs flex items-center gap-1.5 transition-colors"
                     >
                       <FolderPlus className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                      <span>Créer un dossier</span>
+                      <span>{t('empty.createFolder')}</span>
                     </button>
                     )}
-                    {!isLocal && !isBucketList && (
+                    {!isLocal && !isReadOnlyList && (
                       <button
                         type="button"
                         onClick={handleUploadDialog}
                         className="px-2.5 py-1 rounded bg-indigo-600/15 dark:bg-indigo-600/20 hover:bg-indigo-600/25 dark:hover:bg-indigo-600/30 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-xs flex items-center gap-1.5 transition-colors"
                       >
                         <Upload className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                        <span>Importer des fichiers...</span>
+                        <span>{t('menu.uploadFiles')}</span>
                       </button>
                     )}
                   </div>
@@ -1179,7 +1262,15 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   else if (dirSize) {
                     const partial = dirSize.skipped_entries > 0;
                     label = `${partial ? '≥ ' : ''}${dirSize.total_bytes === 0 ? '0 B' : formatBytes(dirSize.total_bytes)}`;
-                    tooltip = `${dirSize.total_bytes.toLocaleString()} octets · ${dirSize.file_count.toLocaleString()} fichier(s) · ${dirSize.dir_count.toLocaleString()} dossier(s)${partial ? ` · ${dirSize.skipped_entries} élément(s) illisible(s) ignoré(s)` : ''}`;
+                    const num = (n: number) => n.toLocaleString(locale);
+                    tooltip = [
+                      t('size.bytes', { count: dirSize.total_bytes, n: num(dirSize.total_bytes) }),
+                      t('size.files', { count: dirSize.file_count, n: num(dirSize.file_count) }),
+                      t('size.dirs', { count: dirSize.dir_count, n: num(dirSize.dir_count) }),
+                      ...(partial
+                        ? [t('size.skipped', { count: dirSize.skipped_entries, n: num(dirSize.skipped_entries) })]
+                        : []),
+                    ].join(' · ');
                   }
                   return (
                     <div
@@ -1225,18 +1316,21 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       <div className="h-6 px-3 bg-surface-muted/40 border-t border-border-subtle flex items-center justify-between text-[11px] text-fg-subtle font-mono">
         <div className="flex items-center gap-2">
           <span>
-            {files.length} élément{files.length > 1 ? 's' : ''}
-            {searchQuery.trim() ? ' (filtré)' : ''}
+            {t('status.items', { count: files.length })}
+            {searchQuery.trim() ? ` ${t('status.filtered')}` : ''}
           </span>
           <span className="text-fg-subtle">·</span>
           <span className="text-fg-muted">
-            Tri : {sortColumn === 'name' ? 'Nom' : sortColumn === 'size' ? 'Taille' : sortColumn === 'owner' ? 'Propriétaire' : sortColumn === 'mtime' ? 'Date' : 'Attr'} ({sortDirection === 'asc' ? 'croissant' : 'décroissant'})
+            {t('status.sort', {
+              column: t(`columns.${sortColumn}`),
+              direction: sortDirection === 'asc' ? t('status.asc') : t('status.desc'),
+            })}
           </span>
         </div>
         <div className="flex items-center gap-3">
-          <span>Clic droit : Menu</span>
+          <span>{t('status.hintMenu')}</span>
           <span>•</span>
-          <span>Espace : Aperçu</span>
+          <span>{t('status.hintPreview')}</span>
         </div>
       </div>
 
@@ -1262,9 +1356,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <Eye className="w-3.5 h-3.5 text-fg-muted" />
-                    <span>Aperçu rapide</span>
+                    <span>{t('menu.quickLook')}</span>
                   </div>
-                  <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">Espace</kbd>
+                  <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">{t('keys.space')}</kbd>
                 </button>
               )}
 
@@ -1281,12 +1375,12 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed"
                   title={
                     isElevated
-                      ? "Désactivé en mode sudo"
-                      : "Ouvrir dans l'éditeur de texte du système ; chaque enregistrement est renvoyé sur le serveur"
+                      ? t('menu.editLocallySudo')
+                      : t('menu.editLocallyHint')
                   }
                 >
                   <FilePen className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-                  <span>Modifier localement</span>
+                  <span>{t('menu.editLocally')}</span>
                 </button>
               )}
 
@@ -1298,30 +1392,30 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-indigo-600/15 dark:hover:bg-indigo-600/20 text-indigo-600 dark:text-indigo-300 hover:text-indigo-700 dark:hover:text-white transition-colors"
                 >
                   <ArrowRight className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                  <span>Envoyer vers le distant</span>
+                  <span>{t('menu.sendToRemote')}</span>
                 </button>
               )}
 
-              {isDualPane && !isLocal && (
+              {isDualPane && !isLocal && !isK8sVirtual && (
                 <button
                   type="button"
                   onClick={() => handleDownloadToLocal(contextMenu.file!)}
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-indigo-600/15 dark:hover:bg-indigo-600/20 text-indigo-600 dark:text-indigo-300 hover:text-indigo-700 dark:hover:text-white transition-colors"
                 >
                   <ArrowLeft className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                  <span>Télécharger dans le dossier local</span>
+                  <span>{t('menu.downloadToLocal')}</span>
                 </button>
               )}
 
               {/* Download (Remote only; folders need the native directory picker) */}
-              {!isLocal && (!contextMenu.file.is_dir || isTauri()) && (
+              {!isLocal && !isK8sVirtual && (!contextMenu.file.is_dir || isTauri()) && (
                 <button
                   type="button"
                   onClick={() => handleDownload(contextMenu.file!)}
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <Download className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                  <span>{contextMenu.file.is_dir ? 'Télécharger le dossier dans...' : 'Télécharger sous...'}</span>
+                  <span>{contextMenu.file.is_dir ? t('menu.downloadFolderTo') : t('menu.downloadAs')}</span>
                 </button>
               )}
 
@@ -1337,12 +1431,12 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <Link2 className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-                  <span>Partager un lien...</span>
+                  <span>{t('menu.shareLink')}</span>
                 </button>
               )}
 
-              {/* Ouvrir un terminal ici (Dossier distant SFTP) */}
-              {!isLocal && contextMenu.file.is_dir && isSftp && (
+              {/* Open a terminal here (remote SFTP folder, Kubernetes pod / container / folder) */}
+              {!isLocal && contextMenu.file.is_dir && (isSftp || canUseKubectl(contextMenu.file.path)) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1355,11 +1449,42 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <Terminal className="w-3.5 h-3.5 text-fg-muted" />
-                  <span>Ouvrir un terminal ici</span>
+                  <span>{t('menu.openTerminalHere')}</span>
                 </button>
               )}
 
-              {!isBucketList && (
+              {/* Kubernetes pod or container: follow its logs, forward a port */}
+              {isK8sVirtual && canUseKubectl(contextMenu.file.path) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = contextMenu.file?.path;
+                      setContextMenu(null);
+                      if (target) openK8sTerminal(target, { kind: 'logs' });
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <ScrollText className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>{t('k8s.menu.logs')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = contextMenu.file?.path;
+                      setContextMenu(null);
+                      const pod = target && activeProfile ? k8sPodPath(activeProfile, target) : null;
+                      if (pod) setPortForwardPod(pod);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>{t('k8s.menu.portForward')}</span>
+                  </button>
+                </>
+              )}
+
+              {!isReadOnlyList && (
                 <>
               {/* Rename */}
               <button
@@ -1373,7 +1498,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               >
                 <div className="flex items-center gap-2">
                   <Pencil className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
-                  <span>Renommer...</span>
+                  <span>{t('menu.rename')}</span>
                 </div>
                 <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">F2</kbd>
               </button>
@@ -1386,7 +1511,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               >
                 <div className="flex items-center gap-2">
                   <Copy className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                  <span>Copier</span>
+                  <span>{t('menu.copy')}</span>
                 </div>
                 <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">{MOD_KEY}C</kbd>
               </button>
@@ -1396,11 +1521,11 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 type="button"
                 onClick={() => handleDuplicate(contextMenu.file!)}
                 className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
-                title={!isLocal && isSftp ? 'Le protocole SFTP ne sait pas copier côté serveur : les données transitent par cette machine' : undefined}
+                title={!isLocal && isSftp ? t('menu.duplicateSftpHint') : undefined}
               >
                 <div className="flex items-center gap-2">
                   <CopyPlus className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                  <span>Dupliquer</span>
+                  <span>{t('menu.duplicate')}</span>
                 </div>
                 <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">{MOD_KEY}D</kbd>
               </button>
@@ -1409,31 +1534,31 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               )}
 
               {/* Paste into this folder */}
-              {contextMenu.file.is_dir && pasteAvailable && (
+              {contextMenu.file.is_dir && pasteAvailable && (isLocal || !isReadOnlyListing(activeProfile, contextMenu.file.path)) && (
                 <button
                   type="button"
                   onClick={() => handlePaste(contextMenu.file!.path)}
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <ClipboardPaste className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                  <span>Coller dans ce dossier</span>
+                  <span>{t('menu.pasteInto')}</span>
                 </button>
               )}
 
-              {/* Recursive folder size */}
-              {contextMenu.file.is_dir && (
+              {/* Recursive folder size (not for Kubernetes namespaces and pods) */}
+              {contextMenu.file.is_dir && (isLocal || !isK8sVirtualListing(activeProfile, contextMenu.file.path)) && (
                 <button
                   type="button"
                   onClick={() => handleComputeSize(contextMenu.file!)}
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <Calculator className="w-3.5 h-3.5 text-fg-muted" />
-                  <span>Calculer la taille</span>
+                  <span>{t('menu.computeSize')}</span>
                 </button>
               )}
 
               {/* Permissions (Local & SFTP) */}
-              {(isLocal || isSftp) && (
+              {(isLocal || isSftp || (isK8s && !isReadOnlyList)) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1445,12 +1570,12 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <KeyRound className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                    <span>Permissions...</span>
+                    <span>{t('menu.permissions')}</span>
                   </div>
                 </button>
               )}
 
-              {!isBucketList && (
+              {!isReadOnlyList && (
                 <>
               <div className="my-1 border-t border-border-subtle" />
 
@@ -1465,7 +1590,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <FolderPlus className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                <span>Nouveau dossier...</span>
+                <span>{t('menu.newFolder')}</span>
               </button>
 
               <button
@@ -1474,7 +1599,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <FilePlus className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-                <span>Nouveau fichier...</span>
+                <span>{t('menu.newFile')}</span>
               </button>
 
               <div className="my-1 border-t border-border-subtle" />
@@ -1491,7 +1616,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               >
                 <div className="flex items-center gap-2">
                   <Trash2 className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
-                  <span>Supprimer</span>
+                  <span>{t('menu.delete')}</span>
                 </div>
                 <kbd className="text-[10px] text-red-500/70 dark:text-red-400/60 bg-red-500/10 px-1 py-0.5 rounded font-mono">⌫</kbd>
               </button>
@@ -1501,19 +1626,19 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           ) : (
             <>
               {/* Context menu on empty area */}
-              {!isLocal && !isBucketList && (
+              {!isLocal && !isReadOnlyList && (
                 <button
                   type="button"
                   onClick={handleUploadDialog}
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <Upload className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                  <span>Importer des fichiers...</span>
+                  <span>{t('menu.uploadFiles')}</span>
                 </button>
               )}
 
-              {/* Ouvrir un terminal ici (Répertoire courant distant SFTP) */}
-              {!isLocal && isSftp && (
+              {/* Open a terminal here (current remote SFTP directory, Kubernetes pod or container) */}
+              {!isLocal && (isSftp || canUseKubectl(currentPath)) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1523,11 +1648,40 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
                 >
                   <Terminal className="w-3.5 h-3.5 text-fg-muted" />
-                  <span>Ouvrir un terminal ici</span>
+                  <span>{t('menu.openTerminalHere')}</span>
                 </button>
               )}
 
-              {!isBucketList && (
+              {/* Inside a Kubernetes pod or container: its logs and port forwarding */}
+              {canUseKubectl(currentPath) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenu(null);
+                      openK8sTerminal(currentPath, { kind: 'logs' });
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <ScrollText className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>{t('k8s.menu.logs')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenu(null);
+                      const pod = activeProfile ? k8sPodPath(activeProfile, currentPath) : null;
+                      if (pod) setPortForwardPod(pod);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>{t('k8s.menu.portForward')}</span>
+                  </button>
+                </>
+              )}
+
+              {!isReadOnlyList && (
                 <>
               <button
                 type="button"
@@ -1539,7 +1693,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <FolderPlus className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                <span>Nouveau dossier...</span>
+                <span>{t('menu.newFolder')}</span>
               </button>
 
               <button
@@ -1548,13 +1702,13 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <FilePlus className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-                <span>Nouveau fichier...</span>
+                <span>{t('menu.newFile')}</span>
               </button>
 
                 </>
               )}
 
-              {pasteAvailable && !isBucketList && (
+              {pasteAvailable && !isReadOnlyList && (
                 <button
                   type="button"
                   onClick={() => handlePaste()}
@@ -1563,7 +1717,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   <div className="flex items-center gap-2">
                     <ClipboardPaste className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
                     <span>
-                      Coller {clipboard!.entries.length > 1 ? `${clipboard!.entries.length} éléments` : `« ${clipboard!.entries[0]?.name} »`}
+                      {clipboard!.entries.length > 1
+                        ? t('menu.pasteMany', { count: clipboard!.entries.length })
+                        : t('menu.pasteOne', { name: clipboard!.entries[0]?.name ?? '' })}
                     </span>
                   </div>
                   <kbd className="text-[10px] text-fg-subtle bg-fill-subtle px-1 py-0.5 rounded font-mono">{MOD_KEY}V</kbd>
@@ -1583,14 +1739,14 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5 text-fg-muted" />
-                <span>Actualiser</span>
+                <span>{t('menu.refresh')}</span>
               </button>
             </>
           )}
         </div>
       )}
 
-      {/* MODAL 1: Nouveau Dossier */}
+      {/* MODAL 1: New folder */}
       {isModalActive && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
           <div
@@ -1603,9 +1759,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   <FolderPlus className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-fg">Nouveau dossier</h3>
+                  <h3 className="text-sm font-semibold text-fg">{t('modals.newFolder.title')}</h3>
                   <p className="text-[11px] text-fg-muted truncate max-w-[220px]">
-                    Dans : {currentPath}
+                    {t('modals.in', { path: currentPath })}
                   </p>
                 </div>
               </div>
@@ -1628,7 +1784,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             <form onSubmit={handleCreateFolderSubmit}>
               <div className="mb-4">
                 <label className="block text-xs font-medium text-fg-muted mb-1.5">
-                  Nom du dossier
+                  {t('modals.newFolder.label')}
                 </label>
                 <input
                   type="text"
@@ -1638,7 +1794,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   spellCheck={false}
                   value={newFolderNameInput}
                   onChange={(e) => setNewFolderNameInput(e.target.value)}
-                  placeholder="ex: assets, uploads, logs..."
+                  placeholder={t('modals.newFolder.placeholder')}
                   className="w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-mono"
                 />
               </div>
@@ -1650,7 +1806,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   disabled={isSubmitting}
                   className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
                 >
-                  Annuler
+                  {t('actions.cancel', { ns: 'common' })}
                 </button>
                 <button
                   type="submit"
@@ -1658,7 +1814,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Créer</span>
+                  <span>{t('modals.create')}</span>
                 </button>
               </div>
             </form>
@@ -1666,7 +1822,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         </div>
       )}
 
-      {/* MODAL: Nouveau fichier */}
+      {/* MODAL: New file */}
       {isNewFileOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
           <div
@@ -1683,9 +1839,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   <FilePlus className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-fg">Nouveau fichier</h3>
+                  <h3 className="text-sm font-semibold text-fg">{t('modals.newFile.title')}</h3>
                   <p className="text-[11px] text-fg-muted truncate max-w-[220px]">
-                    Dans : {currentPath}
+                    {t('modals.in', { path: currentPath })}
                   </p>
                 </div>
               </div>
@@ -1708,7 +1864,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             <form onSubmit={handleCreateFileSubmit}>
               <div className="mb-4">
                 <label className="block text-xs font-medium text-fg-muted mb-1.5">
-                  Nom du fichier
+                  {t('modals.newFile.label')}
                 </label>
                 <input
                   type="text"
@@ -1718,7 +1874,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   spellCheck={false}
                   value={newFileNameInput}
                   onChange={(e) => setNewFileNameInput(e.target.value)}
-                  placeholder="ex: README.md, .env, notes.txt..."
+                  placeholder={t('modals.newFile.placeholder')}
                   className="w-full px-3 py-1.5 rounded-lg bg-surface-muted border border-border-light text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 font-mono"
                 />
               </div>
@@ -1730,7 +1886,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   disabled={isSubmitting}
                   className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
                 >
-                  Annuler
+                  {t('actions.cancel', { ns: 'common' })}
                 </button>
                 <button
                   type="submit"
@@ -1738,7 +1894,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Créer</span>
+                  <span>{t('modals.create')}</span>
                 </button>
               </div>
             </form>
@@ -1746,7 +1902,21 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         </div>
       )}
 
-      {/* MODAL 2: Renommer */}
+      {/* MODAL 2: Rename */}
+      {portForwardPod && (
+        <DialogBoundary area="port-forward" onClose={() => setPortForwardPod(null)}>
+          <K8sPortForwardModal
+            podName={portForwardPod.split('/').filter(Boolean).pop() ?? portForwardPod}
+            onCancel={() => setPortForwardPod(null)}
+            onSubmit={(localPort, remotePort) => {
+              const pod = portForwardPod;
+              setPortForwardPod(null);
+              openK8sTerminal(pod, { kind: 'portForward', localPort, remotePort });
+            }}
+          />
+        </DialogBoundary>
+      )}
+
       {renameTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
           <div
@@ -1759,9 +1929,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   <Pencil className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-semibold text-fg">Renommer l'élément</h3>
+                  <h3 className="text-sm font-semibold text-fg">{t('modals.rename.title')}</h3>
                   <p className="text-[11px] text-fg-muted truncate max-w-[220px]">
-                    Actuel : {renameTarget.name}
+                    {t('modals.rename.current', { name: renameTarget.name })}
                   </p>
                 </div>
               </div>
@@ -1784,7 +1954,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             <form onSubmit={handleRenameSubmit}>
               <div className="mb-4">
                 <label className="block text-xs font-medium text-fg-muted mb-1.5">
-                  Nouveau nom
+                  {t('modals.rename.label')}
                 </label>
                 <input
                   type="text"
@@ -1805,7 +1975,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   disabled={isSubmitting}
                   className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
                 >
-                  Annuler
+                  {t('actions.cancel', { ns: 'common' })}
                 </button>
                 <button
                   type="submit"
@@ -1813,7 +1983,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   className="px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Renommer</span>
+                  <span>{t('modals.rename.submit')}</span>
                 </button>
               </div>
             </form>
@@ -1821,7 +1991,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         </div>
       )}
 
-      {/* MODAL 3: Confirmer Suppression */}
+      {/* MODAL 3: Confirm deletion */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
           <div
@@ -1833,7 +2003,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 <Trash2 className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-fg">Supprimer {deleteTarget.is_dir ? 'le dossier' : 'le fichier'} ?</h3>
+                <h3 className="text-sm font-semibold text-fg">{deleteTarget.is_dir ? t('modals.delete.titleFolder') : t('modals.delete.titleFile')}</h3>
                 <p className="text-xs text-fg-muted truncate max-w-[220px] font-mono mt-0.5">
                   {deleteTarget.name}
                 </p>
@@ -1844,26 +2014,35 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               <div className="mb-4 bg-amber-500/10 border border-amber-500/25 dark:border-amber-500/20 p-3 rounded-lg text-xs space-y-1.5">
                 <div className="flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-300">
                   <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-                  <span>Suppression récursive du dossier</span>
+                  <span>{t('modals.delete.recursive')}</span>
                 </div>
                 {deleteItemCount !== null && (
                   <p className="text-[11px] text-fg-secondary">
                     {deleteItemCount === 0 ? (
-                      <span className="text-fg-muted">Le dossier est actuellement vide.</span>
+                      <span className="text-fg-muted">{t('modals.delete.folderEmpty')}</span>
                     ) : (
                       <span className="text-amber-700 dark:text-amber-200">
-                        Ce dossier contient au moins <strong className="font-semibold text-fg">{deleteItemCount}</strong> élément{deleteItemCount > 1 ? 's' : ''}.
+                        <Trans
+                          t={t}
+                          i18nKey="modals.delete.folderContains"
+                          count={deleteItemCount}
+                          components={{ strong: <strong className="font-semibold text-fg" /> }}
+                        />
                       </span>
                     )}
                   </p>
                 )}
                 <p className="text-fg-muted text-[11px] leading-relaxed">
-                  Cette action est <span className="text-red-600 dark:text-red-400 font-medium">définitive et irréversible</span>. Le dossier ainsi que tous les fichiers et sous-dossiers qu'il contient seront définitivement supprimés.
+                  <Trans t={t} i18nKey="modals.delete.folderWarning" components={{ danger: dangerText }} />
                 </p>
               </div>
             ) : (
               <p className="text-xs text-fg-muted mb-4 bg-fill-subtle p-2.5 rounded-lg border border-border-subtle">
-                Cette action est <span className="text-red-600 dark:text-red-400 font-medium">définitive et irréversible</span>. Le fichier sera effacé du serveur distant.
+                <Trans
+                  t={t}
+                  i18nKey={isLocal ? 'modals.delete.fileWarningLocal' : 'modals.delete.fileWarningRemote'}
+                  components={{ danger: dangerText }}
+                />
               </p>
             )}
 
@@ -1881,7 +2060,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 disabled={isSubmitting}
                 className="px-3 py-1.5 rounded-md hover:bg-fill-hover text-xs text-fg-muted hover:text-fg transition-colors disabled:opacity-50"
               >
-                Annuler
+                {t('actions.cancel', { ns: 'common' })}
               </button>
               <button
                 type="button"
@@ -1890,7 +2069,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 className="px-3.5 py-1.5 rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-medium transition-colors flex items-center gap-1.5 disabled:opacity-50 shadow-sm shadow-red-500/20 dark:shadow-red-900/50"
               >
                 {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Supprimer définitivement</span>
+                <span>{t('modals.delete.submit')}</span>
               </button>
             </div>
           </div>
@@ -1898,21 +2077,25 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       )}
 
       {/* MODAL 4: Permissions */}
-      <PermissionsModal
-        file={permissionsTarget}
-        isOpen={Boolean(permissionsTarget)}
-        isLocal={isLocal}
-        profileId={activeProfileId}
-        directoryFiles={files}
-        onClose={() => setPermissionsTarget(null)}
-        onSave={handleSavePermissions}
-      />
-      <ShareLinkModal
-        file={shareTarget}
-        profileId={activeProfileId ?? undefined}
-        endpoint={activeProfile?.endpoint}
-        onClose={() => setShareTarget(null)}
-      />
+      <DialogBoundary area="permissions" onClose={() => setPermissionsTarget(null)}>
+        <PermissionsModal
+          file={permissionsTarget}
+          isOpen={Boolean(permissionsTarget)}
+          isLocal={isLocal}
+          profileId={activeProfileId}
+          directoryFiles={files}
+          onClose={() => setPermissionsTarget(null)}
+          onSave={handleSavePermissions}
+        />
+      </DialogBoundary>
+      <DialogBoundary area="share-link" onClose={() => setShareTarget(null)}>
+        <ShareLinkModal
+          file={shareTarget}
+          profileId={activeProfileId ?? undefined}
+          endpoint={activeProfile?.endpoint}
+          onClose={() => setShareTarget(null)}
+        />
+      </DialogBoundary>
     </div>
   );
 };

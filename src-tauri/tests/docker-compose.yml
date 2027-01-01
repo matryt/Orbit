@@ -1,0 +1,72 @@
+# Disposable servers for the integration tests (tests/integration/).
+# Published on 127.0.0.1 only: the credentials below are public.
+name: orbit-integration
+
+services:
+  sshd:
+    build: ./servers/sshd
+    ports:
+      - "127.0.0.1:22822:22"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "22"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  # SSH bastion in front of `sshd`, which itself refuses tunnels (Alpine's default).
+  bastion:
+    build: ./servers/sshd
+    command: ["-o", "AllowTcpForwarding=yes"]
+    ports:
+      - "127.0.0.1:22823:22"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "22"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  # Refuses a second channel on a connection.
+  sshd-one-channel:
+    build: ./servers/sshd
+    command: ["-o", "MaxSessions=1"]
+    ports:
+      - "127.0.0.1:22824:22"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "22"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  s3:
+    image: chrislusf/seaweedfs:4.59
+    command: ["server", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-ip.bind=0.0.0.0"]
+    ports:
+      - "127.0.0.1:22833:8333"
+    volumes:
+      - ./servers/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8333/healthz"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+
+  # Kubernetes in one container. The tests read its kubeconfig with `docker compose exec`:
+  # they never use the one of the machine.
+  k3s:
+    image: rancher/k3s:v1.36.8-k3s1
+    command:
+      - server
+      - --https-listen-port=22864
+      - --disable=traefik,servicelb,metrics-server,local-storage,coredns
+      - --disable-helm-controller
+    privileged: true
+    tmpfs: [/run, /var/run]
+    ports:
+      - "127.0.0.1:22864:22864"
+    volumes:
+      - ./servers/k3s:/var/lib/rancher/k3s/server/manifests/orbit:ro
+    healthcheck:
+      test: ["CMD", "kubectl", "wait", "--for=condition=Ready", "pod/files", "-n", "orbit-tests", "--timeout=1s"]
+      interval: 2s
+      timeout: 5s
+      retries: 90

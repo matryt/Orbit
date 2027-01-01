@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{Mutex, oneshot};
 
-use crate::error::coded;
+use crate::error::{ErrorDetail, coded};
 use crate::models::{HostKeyDecision, HostKeyPromptRequest};
 
 static PROMPT_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -201,7 +201,7 @@ pub fn replace_known_hosts_entry_atomic(
         None => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                "Répertoire personnel introuvable",
+                "Home directory not found",
             ));
         }
     };
@@ -220,7 +220,7 @@ pub fn replace_known_hosts_entry_atomic(
         None => {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                "Dossier parent de known_hosts introuvable",
+                "Parent folder of known_hosts not found",
             ));
         }
     };
@@ -294,7 +294,7 @@ impl HostKeyPromptManager {
 
     pub fn generate_request_id() -> String {
         let count = PROMPT_COUNTER.fetch_add(1, Ordering::SeqCst);
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = jiff::Timestamp::now().as_millisecond();
         format!("prompt-{now}-{count}")
     }
 
@@ -458,7 +458,7 @@ impl HostKeyPromptHandler for TauriHostKeyPromptHandler {
 
         if is_new_prompt {
             if let Err(e) = self.app_handle.emit("ssh:host-key-prompt", &req) {
-                eprintln!("Failed to emit ssh:host-key-prompt: {e}");
+                log::error!("Failed to emit ssh:host-key-prompt: {e}");
                 guard.resolved = true;
                 self.manager.cancel_prompt(&request_id).await;
                 return HostKeyDecision::Reject;
@@ -583,7 +583,7 @@ pub enum HostCertCheck {
     /// Well-formed but no `@cert-authority` trusts its CA: fall back to the plain key.
     UnknownAuthority,
     /// Must be refused (bad signature, user certificate, expired, wrong host, revoked...).
-    Invalid(String),
+    Invalid(ErrorDetail),
 }
 
 /// Validates a host certificate the way OpenSSH does before trusting it.
@@ -595,19 +595,29 @@ pub fn check_host_certificate(
     now_ts: u64,
 ) -> HostCertCheck {
     if let Err(e) = cert.verify_signature() {
-        return HostCertCheck::Invalid(format!("Signature du certificat d'hôte invalide : {e}"));
+        return HostCertCheck::Invalid(
+            coded(
+                "host_cert.invalid_signature",
+                format!("Invalid host certificate signature: {e}"),
+            )
+            .with("detail", e),
+        );
     }
     // A *user* certificate signed by the same CA must never authenticate a server.
     if !cert.cert_type().is_host() {
-        return HostCertCheck::Invalid(
-            "Le serveur présente un certificat utilisateur au lieu d'un certificat d'hôte.".into(),
-        );
+        return HostCertCheck::Invalid(coded(
+            "host_cert.user_certificate",
+            "The server presented a user certificate instead of a host certificate",
+        ));
     }
     if now_ts < cert.valid_after() || now_ts >= cert.valid_before() {
-        return HostCertCheck::Invalid(format!(
-            "Certificat d'hôte SSH expiré ou pas encore valide (validité: {} - {})",
-            cert.valid_after(),
-            cert.valid_before()
+        return HostCertCheck::Invalid(coded(
+            "host_cert.expired",
+            format!(
+                "SSH host certificate expired or not valid yet (validity: {} - {})",
+                cert.valid_after(),
+                cert.valid_before()
+            ),
         ));
     }
     let principals = cert.valid_principals();
@@ -616,18 +626,16 @@ pub fn check_host_certificate(
             .iter()
             .any(|p| p.eq_ignore_ascii_case(host) || (p.starts_with("*.") && glob_match(p, host)))
     {
-        return HostCertCheck::Invalid(format!(
-            "Le certificat d'hôte n'est pas valide pour {host} (principaux autorisés: {principals:?})"
-        ));
+        return HostCertCheck::Invalid(coded("host_cert.wrong_host", format!("The host certificate is not valid for {host} (allowed principals: {principals:?})")).with("host", host).with("names", principals.join(", ")));
     }
     let ca_key = cert.signature_key();
     if is_key_revoked(known_hosts, host, port, ca_key)
         || is_key_revoked(known_hosts, host, port, cert.public_key())
     {
-        return HostCertCheck::Invalid(
-            "L'autorité de certification ou la clé de ce certificat est révoquée (@revoked)."
-                .into(),
-        );
+        return HostCertCheck::Invalid(coded(
+            "host_cert.revoked",
+            "The certificate authority or the key of this certificate is revoked (@revoked)",
+        ));
     }
     if is_trusted_cert_authority(known_hosts, host, port, ca_key) {
         HostCertCheck::Trusted

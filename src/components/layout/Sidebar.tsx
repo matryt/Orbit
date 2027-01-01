@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields, useOrbitStore } from '../../store/useOrbitStore';
 import { APP_VERSION } from '../../version';
 import { ConnectionProfile } from '../../types';
 import {
@@ -9,6 +9,7 @@ import {
   Upload,
   Server,
   Cloud,
+  Boxes,
   ShieldCheck,
   Loader2,
   Trash2,
@@ -17,9 +18,6 @@ import {
   Play,
   Pencil,
   Rocket,
-  Sun,
-  Moon,
-  Monitor,
   AlertTriangle,
   GitBranch,
   RotateCcw,
@@ -30,10 +28,8 @@ import {
   FolderPlus,
   ChevronRight,
   Check,
-  Languages,
+  Settings,
 } from 'lucide-react';
-import type { ThemePreference } from '../../lib/theme';
-import { LOCKED_LANGUAGE, type LanguagePreference } from '../../i18n/language';
 import { useTranslation } from 'react-i18next';
 import { isOrphanProfile, isSharedProfile, profileActions } from '../../lib/profileSharing';
 import {
@@ -50,20 +46,13 @@ import {
   validateFolderName,
 } from '../../lib/profileFolders';
 import { errorMessage } from '../../i18n/errors';
-import { IS_MAC } from '../../lib/platform';
+import { IS_MAC, MOD_KEY } from '../../lib/platform';
+import { logger } from '../../lib/logger';
 
 /** Folder name prompt: create a folder for some profiles, or rename an existing one. */
 type FolderDialog =
   | { mode: 'create'; profileIds: string[] }
   | { mode: 'rename'; folder: string };
-
-const THEME_OPTIONS: { value: ThemePreference; Icon: React.ComponentType<{ className?: string }> }[] = [
-  { value: 'light', Icon: Sun },
-  { value: 'dark', Icon: Moon },
-  { value: 'system', Icon: Monitor },
-];
-
-const LANGUAGE_OPTIONS: LanguagePreference[] = ['system', 'fr', 'en'];
 
 export const Sidebar: React.FC = () => {
   const { t } = useTranslation();
@@ -74,6 +63,7 @@ export const Sidebar: React.FC = () => {
     deleteProfile,
     resetProfileOverride,
     setSharedSourcesModalOpen,
+    openSettings,
     disconnectProfile,
     confirmCloseLocalEdits,
     connectProfile,
@@ -83,21 +73,34 @@ export const Sidebar: React.FC = () => {
     setExportModalOpen,
     setImportModalOpen,
     isConnecting,
-    checkForUpdates,
     availableUpdate,
-    theme,
-    setTheme,
-    language,
-    resolvedLanguage,
-    setLanguage,
     moveProfilesToFolder,
     openNewConnectionInFolder,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'profiles',
+    'activeProfileId',
+    'setActiveProfile',
+    'deleteProfile',
+    'resetProfileOverride',
+    'setSharedSourcesModalOpen',
+    'openSettings',
+    'disconnectProfile',
+    'confirmCloseLocalEdits',
+    'connectProfile',
+    'setEditingProfile',
+    'setDuplicatingProfile',
+    'setNewConnectionModalOpen',
+    'setExportModalOpen',
+    'setImportModalOpen',
+    'isConnecting',
+    'availableUpdate',
+    'moveProfilesToFolder',
+    'openNewConnectionInFolder',
+  );
 
   const [menuOpenProfileId, setMenuOpenProfileId] = useState<string | null>(null);
   const [profileToDelete, setProfileToDelete] = useState<ConnectionProfile | null>(null);
   const menuContainerRef = useRef<HTMLDivElement>(null);
-  const languageMenuRef = useRef<HTMLDivElement>(null);
   const optionsButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const triggerButtonRef = useRef<HTMLElement | null>(null);
   const newConnectionButtonRef = useRef<HTMLButtonElement>(null);
@@ -109,7 +112,6 @@ export const Sidebar: React.FC = () => {
   const existingFolders = React.useMemo(() => listFolders(profiles), [profiles]);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => loadCollapsedFolders());
   const [menuOpenFolder, setMenuOpenFolder] = useState<string | null>(null);
-  const [isLanguageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [moveMenuProfileId, setMoveMenuProfileId] = useState<string | null>(null);
   const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null);
   const [folderDialogName, setFolderDialogName] = useState('');
@@ -144,7 +146,7 @@ export const Sidebar: React.FC = () => {
       if (target && collapsedFolders.has(folderKey(target))) toggleFolder(target);
     } catch (err) {
       // The store already reflects what was stored: retrying moves only what is left.
-      console.error('Failed to move profiles:', err);
+      logger.error('Failed to move profiles:', err);
       useOrbitStore.setState({
         connectionError: t('profiles.moveFailed', { error: errorMessage(err) }),
       });
@@ -260,16 +262,13 @@ export const Sidebar: React.FC = () => {
 
   // Close context menu on outside click or Escape
   useEffect(() => {
+    // Document-level listener: a `fixed` backdrop would be confined to the sidebar,
+    // whose backdrop-filter makes it the containing block of fixed descendants.
     const handleClickOutside = (e: MouseEvent) => {
       if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
         setMenuOpenProfileId(null);
         setMenuOpenFolder(null);
         setMoveMenuProfileId(null);
-      }
-      // Document-level listener: a `fixed` backdrop would be confined to the sidebar,
-      // whose backdrop-filter makes it the containing block of fixed descendants.
-      if (languageMenuRef.current && !languageMenuRef.current.contains(e.target as Node)) {
-        setLanguageMenuOpen(false);
       }
     };
 
@@ -280,7 +279,6 @@ export const Sidebar: React.FC = () => {
         setMoveMenuProfileId(null);
         setProfileToDelete(null);
         setFolderDialog(null);
-        setLanguageMenuOpen(false);
       }
     };
 
@@ -342,7 +340,13 @@ export const Sidebar: React.FC = () => {
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            {profile.type === 's3' ? (
+            {profile.type === 'k8s' ? (
+              <Boxes
+                className={`w-4 h-4 flex-shrink-0 ${
+                  isActive ? 'text-violet-500 dark:text-violet-400' : 'text-fg-subtle group-hover:text-violet-500 dark:group-hover:text-violet-400/80'
+                }`}
+              />
+            ) : profile.type === 's3' ? (
               <Cloud
                 className={`w-4 h-4 flex-shrink-0 ${
                   isActive ? 'text-amber-500 dark:text-amber-400' : 'text-fg-subtle group-hover:text-amber-500 dark:group-hover:text-amber-400/80'
@@ -368,7 +372,9 @@ export const Sidebar: React.FC = () => {
               <div className={`text-[10px] truncate mt-0.5 font-mono ${isOrphan ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>
                 {isOrphan
                   ? t('profiles.orphanSubtitle')
-                  : profile.allBuckets ? t('profiles.allBuckets') : profile.bucket || profile.host || 'orbit-storage'}
+                  : profile.type === 'k8s'
+                    ? [profile.kubeContext || t('profiles.currentContext'), profile.namespace].filter(Boolean).join(' / ')
+                    : profile.allBuckets ? t('profiles.allBuckets') : profile.bucket || profile.host || 'orbit-storage'}
               </div>
             </div>
           </div>
@@ -377,7 +383,9 @@ export const Sidebar: React.FC = () => {
           <div className="flex items-center gap-1 flex-shrink-0 ml-1.5">
             <span
               className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-semibold uppercase tracking-wider ${
-                profile.type === 's3'
+                profile.type === 'k8s'
+                  ? 'bg-violet-500/10 text-violet-700 dark:text-violet-400/90 border border-violet-500/25 dark:border-violet-500/20'
+                  : profile.type === 's3'
                   ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400/90 border border-amber-500/25 dark:border-amber-500/20'
                   : 'bg-sky-500/10 text-sky-700 dark:text-sky-400/90 border border-sky-500/25 dark:border-sky-500/20'
               }`}
@@ -491,7 +499,7 @@ export const Sidebar: React.FC = () => {
                   try {
                     await resetProfileOverride(profile.id);
                   } catch (err) {
-                    console.error('Failed to reset profile override:', err);
+                    logger.error('Failed to reset profile override:', err);
                   }
                 }}
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-fill-hover hover:text-fg transition-colors"
@@ -799,95 +807,26 @@ export const Sidebar: React.FC = () => {
           </div>
         </div>
 
-        <div className="relative pt-1.5 mt-0.5 border-t border-border-subtle flex items-center justify-between text-[11px] text-fg-subtle">
+        <div className="pt-1.5 mt-0.5 border-t border-border-subtle flex items-center justify-between text-[11px] text-fg-subtle">
           <button
             type="button"
-            onClick={() => checkForUpdates(true)}
+            onClick={() => openSettings('updates')}
             className="flex items-center gap-1.5 hover:text-fg-secondary transition-colors group"
-            title={t('updates.check')}
+            title={t('sidebar.versionTitle')}
           >
             <Rocket className="w-3 h-3 text-fg-subtle group-hover:text-indigo-500 dark:group-hover:text-indigo-400 transition-colors" />
             <span className="font-mono">v{availableUpdate?.current_version || APP_VERSION}</span>
           </button>
 
-          <div className="flex items-center gap-1">
-          {/* Hidden while the UI language is locked (partial translation). */}
-          {LOCKED_LANGUAGE === null && (
-          /* Not `relative`: the menu anchors to the footer row so it stays inside the sidebar. */
-          <div ref={languageMenuRef}>
-            <button
-              type="button"
-              onClick={() => setLanguageMenuOpen((open) => !open)}
-              aria-haspopup="menu"
-              aria-expanded={isLanguageMenuOpen}
-              aria-label={t('language.groupLabel')}
-              title={t('language.groupLabel')}
-              className="flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-fill-hover hover:text-fg-secondary transition-colors"
-            >
-              <Languages className="w-3 h-3" />
-              <span className="text-[10px] font-semibold uppercase leading-none">{resolvedLanguage}</span>
-            </button>
-            {isLanguageMenuOpen && (
-                <div
-                  role="menu"
-                  aria-label={t('language.groupLabel')}
-                  className="absolute right-0 bottom-full mb-1.5 z-20 w-44 py-1 rounded-xl bg-surface-elevated border border-border-light shadow-2xl"
-                >
-                  {LANGUAGE_OPTIONS.map((value) => {
-                    const selected = language === value;
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        onClick={() => {
-                          setLanguage(value);
-                          setLanguageMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 text-left px-3 py-1.5 text-xs hover:bg-fill-hover transition-colors ${
-                          selected ? 'text-fg' : 'text-fg-secondary'
-                        }`}
-                      >
-                        <span>{t(`language.${value}`)}</span>
-                        {selected && <Check className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />}
-                      </button>
-                    );
-                  })}
-                </div>
-            )}
-          </div>
-          )}
-
-          <div
-            role="radiogroup"
-            aria-label={t('theme.groupLabel')}
-            className="flex items-center gap-0.5 p-0.5 rounded-md bg-fill-subtle border border-border-subtle"
+          <button
+            type="button"
+            onClick={() => openSettings()}
+            aria-label={t('settings.title')}
+            title={t('sidebar.settingsTitle', { shortcut: `${MOD_KEY},` })}
+            className="p-1 rounded-md hover:bg-fill-hover hover:text-fg-secondary transition-colors"
           >
-            {THEME_OPTIONS.map(({ value, Icon }) => {
-              const selected = theme === value;
-              const label = t(`theme.${value}`);
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  aria-label={label}
-                  title={label}
-                  onClick={() => setTheme(value)}
-                  className={`p-1 rounded transition-all ${
-                    selected
-                      ? 'bg-surface-elevated text-fg shadow-sm'
-                      : 'text-fg-muted hover:text-fg'
-                  }`}
-                >
-                  <Icon className="w-3 h-3" />
-                </button>
-              );
-            })}
-          </div>
-          </div>
+            <Settings className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 

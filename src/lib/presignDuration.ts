@@ -9,49 +9,63 @@ export const UNIT_SECONDS: Record<DurationUnit, number> = {
   days: 24 * 60 * 60,
 };
 
+/** Translatable duration fragment (key in the `modals` namespace, pluralised on `count`). */
+export interface DurationLabel {
+  key: 'shareLink.duration.days' | 'shareLink.duration.hours' | 'shareLink.duration.minutes' | 'shareLink.duration.seconds';
+  params: { count: number };
+}
+
+/** Translatable duration validation error (key in the `modals` namespace). */
+export interface DurationError {
+  key: 'shareLink.errors.notInteger' | 'shareLink.errors.notPositive' | 'shareLink.errors.tooLong';
+}
+
 export interface DurationPreset {
-  label: string;
+  label: DurationLabel;
   seconds: number;
 }
 
 export const DURATION_PRESETS: DurationPreset[] = [
-  { label: '15 min', seconds: 15 * 60 },
-  { label: '1 h', seconds: 60 * 60 },
-  { label: '24 h', seconds: 24 * 60 * 60 },
-  { label: '7 jours', seconds: MAX_PRESIGN_SECONDS },
+  { label: { key: 'shareLink.duration.minutes', params: { count: 15 } }, seconds: 15 * 60 },
+  { label: { key: 'shareLink.duration.hours', params: { count: 1 } }, seconds: 60 * 60 },
+  { label: { key: 'shareLink.duration.hours', params: { count: 24 } }, seconds: 24 * 60 * 60 },
+  { label: { key: 'shareLink.duration.days', params: { count: 7 } }, seconds: MAX_PRESIGN_SECONDS },
 ];
 
 /**
  * Converts a user-entered amount + unit into seconds.
- * Returns an error message (French, shown in the UI) when the value is invalid or exceeds 7 days.
+ * Returns a translatable error when the value is invalid or exceeds 7 days.
  */
 export function parseDuration(
   amount: string,
   unit: DurationUnit
-): { seconds: number } | { error: string } {
+): { seconds: number } | { error: DurationError } {
   const trimmed = amount.trim();
   if (!/^\d+$/.test(trimmed)) {
-    return { error: 'Saisissez un nombre entier positif' };
+    return { error: { key: 'shareLink.errors.notInteger' } };
   }
   const value = Number(trimmed);
   if (value <= 0) {
-    return { error: 'La durée doit être supérieure à zéro' };
+    return { error: { key: 'shareLink.errors.notPositive' } };
   }
   const seconds = value * UNIT_SECONDS[unit];
   if (seconds > MAX_PRESIGN_SECONDS) {
-    return { error: 'La durée maximale autorisée par S3 est de 7 jours' };
+    return { error: { key: 'shareLink.errors.tooLong' } };
   }
   return { seconds };
 }
 
-/** Human-readable French label for a duration in seconds (e.g. "2 jours 3 h"). */
-export function formatDuration(seconds: number): string {
+/**
+ * Splits a duration in seconds into translatable fragments, largest unit first
+ * (e.g. 2 days 3 h). The caller translates each fragment and joins them with a space.
+ */
+export function formatDuration(seconds: number): DurationLabel[] {
   const days = Math.floor(seconds / UNIT_SECONDS.days);
   const hours = Math.floor((seconds % UNIT_SECONDS.days) / UNIT_SECONDS.hours);
   const minutes = Math.floor((seconds % UNIT_SECONDS.hours) / UNIT_SECONDS.minutes);
-  const parts: string[] = [];
-  if (days) parts.push(`${days} jour${days > 1 ? 's' : ''}`);
-  if (hours) parts.push(`${hours} h`);
-  if (minutes) parts.push(`${minutes} min`);
-  return parts.length ? parts.join(' ') : `${seconds} s`;
+  const parts: DurationLabel[] = [];
+  if (days) parts.push({ key: 'shareLink.duration.days', params: { count: days } });
+  if (hours) parts.push({ key: 'shareLink.duration.hours', params: { count: hours } });
+  if (minutes) parts.push({ key: 'shareLink.duration.minutes', params: { count: minutes } });
+  return parts.length ? parts : [{ key: 'shareLink.duration.seconds', params: { count: seconds } }];
 }

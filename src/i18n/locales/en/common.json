@@ -11,6 +11,28 @@
     "fr": "Français",
     "en": "English"
   },
+  "transferLimit": {
+    "label": "Simultaneous transfers",
+    "default": "{{value}} (default)",
+    "hint": "A higher value speeds up folders with many small files. Lower it if a server refuses or cuts transfers. SFTP transfers share a single connection to the server. Kubernetes connections never run more than 3 at once."
+  },
+  "editor": {
+    "label": "Editor for “Edit locally”",
+    "system": "System editor",
+    "browse": "Browse...",
+    "browseTitle": "Choose a text editor",
+    "applications": "Applications",
+    "hint": "Applies to the next file opened. Choose a graphical text editor: a terminal or an interpreter could run the remote files.",
+    "unknown": "Choose an editor...",
+    "unreadable": "The saved choice cannot be read. Choose an editor again.",
+    "missing": "“{{name}}” was not found. Choose another editor."
+  },
+  "logs": {
+    "label": "Logs",
+    "open": "Open the log folder",
+    "hint": "Technical files to attach to a bug report. Passwords, servers, users and paths are masked; still, review them before sharing. Nothing is sent automatically.",
+    "exposed": "Orbit could not make this folder private: other accounts on this computer may be able to read the logs."
+  },
   "updates": {
     "check": "Check for updates"
   },
@@ -46,7 +68,8 @@
     "clearFilter": "Clear filter (Esc)",
     "dualPaneTitle": "Toggle dual pane mode (Local | Remote) [{{shortcut}}]",
     "dualPane": "Dual",
-    "openTransfers": "Open the transfer queue"
+    "openTransfers": "Open the transfer queue",
+    "openHistory": "Action history"
   },
   "sidebar": {
     "connections": "Connections",
@@ -58,7 +81,9 @@
     "sources": "Sources",
     "sourcesTitle": "Shared profiles (file from a git repository...)",
     "importTitle": "Import profiles from ~/.ssh/config or JSON",
-    "keychainEnabled": "OS keychain enabled"
+    "keychainEnabled": "OS keychain enabled",
+    "settingsTitle": "Settings ({{shortcut}})",
+    "versionTitle": "Version and updates"
   },
   "profiles": {
     "options": "Connection options",
@@ -82,7 +107,14 @@
     "moveFailed": "Move failed: {{error}}",
     "deleteTitle": "Delete the connection?",
     "deleteBody": "Are you sure you want to delete this profile? Its credentials stored in the system keychain will be erased too.",
-    "deleteOrphanBody": "This profile no longer exists in its shared source. Your local customizations and its credentials stored in the system keychain will be erased."
+    "deleteOrphanBody": "This profile no longer exists in its shared source. Your local customizations and its credentials stored in the system keychain will be erased.",
+    "currentContext": "Current context",
+    "notMoved": "Profiles not found: {{names}}. Reload the connections (a shared source may be unreadable).",
+    "missingSecret": {
+      "main": "The secret of the original connection was not found in the keychain.",
+      "bastion": "The bastion secret of the original connection was not found in the keychain.",
+      "proxy": "The proxy secret of the original connection was not found in the keychain."
+    }
   },
   "folders": {
     "options": "Folder options",
@@ -101,5 +133,39 @@
     "nameTooLong": "The folder name must not exceed {{max}} characters.",
     "saveFailed": "Save failed: {{error}}",
     "createAndMove": "Create and move"
+  },
+  "network": {
+    "intro": "Orbit's global proxy, used for updates and, if you wish, for the connections that have no proxy of their own.",
+    "enable": "Use a proxy",
+    "type": "Type",
+    "host": "Host",
+    "port": "Port",
+    "username": "Username (optional)",
+    "password": "Password",
+    "passwordStored": "Password stored in the keychain. Leave empty to keep it.",
+    "forgetPassword": "Forget",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "useFor": "Use for",
+    "useForUpdates": "Updates (check and download)",
+    "useForConnections": "SFTP and S3 connections without a proxy of their own",
+    "connectionsHint": "A proxy set on a connection takes precedence. S3 connections can only go through an HTTP proxy.",
+    "bypass": "Direct connections (no proxy)",
+    "bypassHint": "One host per line: exact name, or .example.com / *.example.com for a domain and its subdomains.",
+    "hostRequired": "Enter the proxy host.",
+    "loadFailed": "Cannot load the network settings: {{error}}",
+    "saved": "Network settings saved.",
+    "save": "Save"
+  },
+  "settings": {
+    "title": "Settings",
+    "close": "Close",
+    "installedVersion": "Installed version",
+    "sections": {
+      "general": "General",
+      "network": "Network",
+      "history": "History",
+      "updates": "Updates"
+    }
   }
 }

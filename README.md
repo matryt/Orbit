@@ -5,33 +5,68 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri&logoColor=white)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
-[![Rust](https://img.shields.io/badge/Rust-100%25-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
 
-**Orbit** is a modern, lightweight, blazing-fast SFTP and S3 desktop client inspired by **Transmit**, **Linear**, and **Raycast**. Built with Tauri v2, pure Rust, and React, Orbit is engineered to replace legacy tools like Cyberduck and FileZilla with a sleek, minimalist, and developer-friendly experience.
+**Orbit** is a lightweight desktop client for **SFTP**, **S3** and **Kubernetes containers**, on macOS, Windows and Linux. Inspired by **Transmit**, **Linear** and **Raycast**, and built with Tauri v2, Rust and React, it aims to replace tools like Cyberduck and FileZilla with something fast, minimalist and developer-friendly.
+
+![Dragging a local folder onto an SFTP server, then previewing a remote file with Quick Look](docs/images/demo.gif)
+
+---
+
+## 📸 Screenshots
+
+| | |
+| --- | --- |
+| **Dual pane and transfers**<br>![Local and remote panes side by side, with a folder upload in progress](docs/images/dual-pane.png) | **Quick Look**<br>![Preview of a remote YAML file](docs/images/quick-look.png) |
+| **S3, every bucket in one connection**<br>![Context menu of an S3 object, with the option to share a link](docs/images/s3.png) | **Kubernetes**<br>![Context menu of a pod: terminal, logs and port forward](docs/images/kubernetes.png) |
+| **Permissions and ownership**<br>![Permissions editor with a read, write and execute grid](docs/images/permissions.png) | **Light theme**<br>![SFTP folder in the light theme](docs/images/light-theme.png) |
 
 ---
 
 ## ✨ Features
 
-- ⚡ **Pure Rust Engine**: Powered by `tokio` and `russh`. High-performance streaming transfers without loading files into RAM.
-- 🔑 **Modern SFTP**: Pure Rust SFTP client with password and SSH Key authentication (`ed25519`, `rsa`, `id_ecdsa`).
-- 🪣 **Universal S3 & S3-Compatible Storage**: Native support for AWS S3, Cloudflare R2, MinIO, Scaleway, Wasabi, and Ceph with custom endpoint URLs, virtual folder navigation, multipart uploads, and region configuration.
-- 🖱️ **Fluid Dual-Pane Drag & Drop**: High-performance pointer-based transfers between local and remote panes with multi-file selection, target folder dropping, and instant cancellation via `Escape`, alongside native OS file drops from macOS Finder, Windows Explorer and Linux file managers.
-- 🔒 **Native OS Keyring Security**: Credentials, passwords, and SSH passphrases are encrypted and stored directly in your operating system's native secure store (macOS Keychain, Windows Credential Manager, or the Secret Service on Linux: GNOME Keyring, KWallet, KeePassXC). Never plain text.
-- 🪟 **Native macOS, Windows & Linux Experience**:
-  - **macOS**: Native window vibrancy (translucent sidebar), hidden title bar overlay, and smooth gestures.
-  - **Windows**: Sleek frameless dark window with integrated titlebar controls.
-  - **Linux**: Native GTK window decorations, `.deb`, `.rpm` and AppImage packages with in-app updates.
-- 👁️ **Quick Look (`Space`)**: Instant preview for source code, JSON, YAML, Markdown, server logs, and images without downloading them locally.
-- 📂 **Flexible Explorer Layout**:
-  - Single-pane remote browser by default.
-  - Dual-pane (**Local | Remote**) view toggled instantly via the toolbar or `Cmd/Ctrl + B`.
-  - Search filter (`Cmd/Ctrl + F`) and clickable breadcrumb navigation.
-- ✏️ **Edit Locally**: Right-click a remote file → *Modifier localement* to open it in your system text editor (TextEdit / Notepad / `$VISUAL` or GNOME Text Editor, Kate...). Every save is uploaded back atomically, with conflict detection if the server copy changed meanwhile. The local copy lives in a private (`0700`) cache folder and is deleted when you finish, disconnect or quit.
-- 🏷️ **File Metadata & Permissions**: View permissions, owners, and groups (`owner:group`), size, and modification timestamps.
-- 📦 **Connection Profiles Management**: Save, edit, reconnect, or export/import connection profiles as clean JSON (with secrets safely kept in the OS keychain) to easily share configurations.
-- 🗂️ **Connection Folders**: Group connections into collapsible sidebar folders (*Déplacer vers...* on a connection, or the *Dossier* field of the form). Rename a folder, remove it (its connections move back to the top level) or create a connection directly inside it. Folders are kept in exports, and shared files can set them too.
-- 🌐 **Shared Profiles (e.g. from a Git repository)**: Point Orbit at one or more JSON files (sidebar → *Sources*), typically inside a repository you clone and `git pull` yourself. Orbit reads them on every load and never writes to them. See [Shared profiles](#-shared-profiles) below.
+### Connections
+
+- 🔑 **SFTP**: password, SSH key (OpenSSH or PuTTY `.ppk`) or SSH agent (ssh-agent, 1Password, Secretive, Pageant). Supports bastions (ProxyJump), SOCKS5 and HTTP proxies, `known_hosts` verification and an optional sudo mode for protected files.
+- 🪣 **S3 and compatible storage**: AWS S3, Cloudflare R2, MinIO, Scaleway, Wasabi, Ceph... with custom endpoints and regions. Open a single bucket or browse all of them from one connection, and share files with presigned links (up to 7 days).
+- ☸️ **Kubernetes containers**: browse the files of running containers through your own `kubectl` and kubeconfig (namespaces → pods → containers → files), with upload, download, preview and local editing. Open a `kubectl exec` shell, follow logs or forward a port in your terminal. Containers need a `sh` shell (GNU or BusyBox).
+- 🗂️ **Organized connections**: group them into collapsible folders, duplicate them, import them from `~/.ssh/config`, or export and import them as JSON without secrets.
+- 🌐 **Shared profiles**: read connections from JSON files, for example in a Git repository your team clones. See [Shared Profiles](#-shared-profiles).
+- 🔒 **Secrets in the OS keyring**: passwords, passphrases and secret keys go to the macOS Keychain, Windows Credential Manager or the Secret Service on Linux (GNOME Keyring, KWallet, KeePassXC). Never in plain text on disk.
+
+### Files and transfers
+
+- 🖱️ **Drag & drop**: between the local and remote panes, or from Finder, Windows Explorer and Linux file managers.
+- ⚡ **Streaming transfers**: files and whole folders are streamed without being loaded into RAM, 8 at a time by default (adjustable from 1 to 10). Pause, resume and retry them; interrupted transfers pick up where they stopped. On a name conflict, replace, skip or keep both.
+- 👁️ **Quick Look**: preview source code, JSON, YAML, Markdown, logs and other text files without saving them locally (first 2 MB).
+- ✏️ **Edit locally**: open a remote file in your system text editor, or in the one chosen in the settings (VS Code, Zed, Sublime Text...). Every save is uploaded back, with conflict detection if the server copy changed meanwhile. The local copy lives in a private cache folder and is deleted when you finish, disconnect or quit. Not available in sudo mode.
+- 🏷️ **Permissions and ownership**: change modes (grid or octal, including SUID, SGID and sticky bits), owner and group, recursively if needed.
+- 📂 **File operations**: create, rename, copy, duplicate and delete files and folders, or compute the size of a folder. S3 copies run server-side.
+- 💻 **Open in terminal**: start an SSH session in the current remote folder, in your usual terminal app.
+
+### Application
+
+- 🪟 **Native look**: translucent sidebar on macOS, frameless window on Windows, GTK decorations on Linux. Light, dark or system theme.
+- 🌍 **English and French**: follows the system language, or the one chosen in the settings.
+- ⚙️ **Settings window**: theme, language, text editor, log files, global proxy, action history and updates in one place.
+- 🕘 **Action history** (opt-in): keeps the last 10 to 1000 actions (100 by default) with their outcome and the files that failed. Retry failed files or copy a report for a bug. Stored locally only, never with secrets.
+- 🔄 **In-app updates**: signed updates installed from within Orbit, which you can postpone or skip.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Space` | Quick Look |
+| `↑` / `↓` | Select the previous / next item |
+| `Enter` | Open a folder, or preview a file |
+| `F2` | Rename |
+| `Delete` or `Backspace` | Delete (asks for confirmation) |
+| `Cmd/Ctrl + C`, `Cmd/Ctrl + V` | Copy, paste |
+| `Cmd/Ctrl + D` | Duplicate |
+| `Cmd/Ctrl + F` | Filter the current folder |
+| `Cmd/Ctrl + B` | Toggle the dual pane |
+| `Cmd/Ctrl + ,` | Settings |
+| `Escape` | Cancel a drag, clear the filter or close Quick Look |
 
 ---
 
@@ -60,7 +95,7 @@ A shared file uses the same format as the profile export (a bare array also work
 
 - `id` must be stable: local customisations and keyring secrets are attached to it.
 - `${USER}` and `${env:NAME}` are resolved on each machine; unresolved variables are reported.
-- Each user can **customise** a shared profile (*Personnaliser...*): name, username, auth method, key path, agent socket, sudo, S3 access key, folder. Only the differences are stored locally in `overrides.json` (app config directory); *Réinitialiser* drops them. Host, port, endpoint, bastion and proxy stay owned by the shared file.
+- Each user can **customise** a shared profile (*Customize...*): name, username, auth method, key path, agent socket, sudo, S3 access key, folder. Only the differences are stored locally in `overrides.json` (app config directory); *Reset* drops them. Host, port, endpoint, bastion and proxy stay owned by the shared file.
 - On an `id` collision, the local profile wins and the shared one is ignored (with a warning).
 - If a shared profile disappears (removed from the file, or the source is removed) while you had customised it, it shows up as **orphan**: it can no longer be connected to or edited, only deleted (which also clears its keyring secrets). If the source file is merely unreadable (e.g. moved), its profiles are hidden and the error is shown in *Sources* instead.
 
@@ -90,7 +125,17 @@ xattr -cr /Applications/Orbit.app
 
 ### Windows (10 / 11)
 
-1. Download the Windows installer (`Orbit_x.x.x_x64-setup.exe` or `.msi`).
+With [WinGet](https://learn.microsoft.com/windows/package-manager/winget/):
+
+```powershell
+winget install Matryt.Orbit
+```
+
+A new version can take a few days to reach WinGet, because each one is reviewed there. Orbit's in-app updates do not depend on it.
+
+Or with the installer:
+
+1. Download the Windows installer (`Orbit_x.x.x_x64-setup.exe`).
 2. Run the installer and launch Orbit from the Start menu.
 
 ### Linux (x64)
@@ -109,7 +154,7 @@ All three formats update from within Orbit (the `.deb` / `.rpm` update asks for 
 > [!NOTE]
 > **Saved passwords** go through the freedesktop **Secret Service**: GNOME Keyring (GNOME, Cinnamon, XFCE...), KWallet 5.97+ (KDE Plasma) or KeePassXC with Secret Service integration enabled. A minimal window manager without one of these cannot store secrets.
 >
-> **External terminal** (*Ouvrir dans un terminal*): Orbit uses `$TERMINAL` when set (options and quotes allowed, e.g. `alacritty -o 'font.size=12'`), otherwise the first of `x-terminal-emulator`, `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `kitty`, `alacritty`, `wezterm`, `ghostty`, `foot`, `xfce4-terminal`, `terminator`, `xterm`.
+> **External terminal** (*Open in terminal*): Orbit uses `$TERMINAL` when set (options and quotes allowed, e.g. `alacritty -o 'font.size=12'`), otherwise the first of `x-terminal-emulator`, `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `kitty`, `alacritty`, `wezterm`, `ghostty`, `foot`, `xfce4-terminal`, `terminator`, `xterm`.
 >
 > **Blank window with an NVIDIA GPU**: Orbit sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` automatically when the proprietary NVIDIA driver is loaded. If the window still stays blank, also try `WEBKIT_DISABLE_COMPOSITING_MODE=1`.
 
@@ -120,11 +165,28 @@ Orbit releases include cryptographic SHA-256 checksums and GitHub Artifact Attes
 * **SHA-256 Checksum**: Compare with `SHA256SUMS.txt` on the release:
   * macOS: `shasum -a 256 Orbit_*.dmg`
   * Linux: `sha256sum Orbit_*`
-  * Windows (PowerShell): `Get-FileHash Orbit_*_setup.exe -Algorithm SHA256`
+  * Windows (PowerShell): `Get-FileHash Orbit_*_x64-setup.exe -Algorithm SHA256`
 * **GitHub Artifact Attestation**: Verify the binary was built by the official CI:
   ```bash
   gh attestation verify Orbit_* --owner matryt
   ```
+
+---
+
+## 🐞 Logs & Bug Reports
+
+Since v0.8.0, Orbit writes its errors to log files on your computer. **Nothing is ever sent automatically.** Open their folder from *Settings → General → Open the log folder*, or directly if Orbit does not start:
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Logs/Orbit` |
+| Windows | `%LOCALAPPDATA%\com.orbit.app\logs` |
+| Linux | `~/.local/share/com.orbit.app/logs` (or under `$XDG_DATA_HOME` when set) |
+
+- `orbit.log`: errors and connection steps. Older files are kept as `orbit_<date>.log`, up to 5 files of 2 MB.
+- `crash.log`: only exists if the Rust backend crashed. Once full (256 KB), it is renamed to `crash.old.log`.
+
+Passwords, keys, URLs, servers, users, buckets and paths are masked before being written. Masking cannot catch everything, so read the files before attaching them to a [bug report](https://github.com/matryt/Orbit/issues/new/choose).
 
 ---
 
@@ -143,24 +205,28 @@ graph LR
         Commands["Tauri Commands"]
     end
 
-    subgraph Backend ["Backend (Pure Rust)"]
+    subgraph Backend ["Backend (Rust)"]
         Trait["StorageProvider Trait"]
         S3["aws-sdk-s3 (Multipart & Custom Endpoints)"]
         SFTP["russh & russh-sftp (SSH Pure Rust)"]
+        K8s["kubectl (Kubernetes containers)"]
         Keyring["keyring-rs (macOS Keychain / Windows Credential / Secret Service)"]
     end
 
     UI --> Commands
     Commands --> Trait
+    Commands --> Keyring
     Trait --> S3
     Trait --> SFTP
+    Trait --> K8s
     S3 --> Channels
     SFTP --> Channels
+    K8s --> Channels
     Channels --> Store
 ```
 
-- **Frontend**: Tauri v2, React 19, TypeScript, Vite, Tailwind CSS, Lucide Icons, Zustand.
-- **Backend**: Rust 2024 edition, Tokio async runtime, `aws-sdk-s3`, `russh` / `russh-sftp`, `keyring-rs`, `window-vibrancy`.
+- **Frontend**: Tauri v2, React 19, TypeScript, Vite, Tailwind CSS, Lucide Icons, Zustand, i18next.
+- **Backend**: Rust 2024 edition, Tokio async runtime, `aws-sdk-s3`, `russh` / `russh-sftp`, `kubectl` (run as a subprocess), `keyring-rs`, `window-vibrancy`.
 
 ---
 
@@ -194,14 +260,25 @@ npm run tauri dev
 ### Testing & Linting
 
 ```bash
-# Type check and build frontend
+# Type check, build and test the frontend
 npm run build
+npm test
 
-# Check Rust formatting and lints
+# Check Rust formatting and lints, then run the tests
 cd src-tauri
 cargo fmt --all -- --check
 cargo clippy -- -D warnings
 cargo test
+```
+
+### Integration Tests (SFTP, S3 & Kubernetes)
+
+These run against real servers in disposable containers, bound to `127.0.0.1`. The Kubernetes ones also need `kubectl`, and only ever use the test cluster (k3s). A plain `cargo test` skips them.
+
+```bash
+docker compose -f src-tauri/tests/docker-compose.yml up -d --build --wait
+cargo test --manifest-path src-tauri/Cargo.toml --test integration -- --ignored
+docker compose -f src-tauri/tests/docker-compose.yml down -v
 ```
 
 ### Docker (Headless CI Verification)
@@ -214,24 +291,14 @@ docker build -t orbit-ci .
 
 ---
 
-## 🎯 Project Philosophy & Roadmap
+## 🎯 Project Philosophy
 
-Orbit is developed as an open-source project to solve the daily frustration of slow, outdated FTP/S3 clients.
+Orbit is developed as an open-source project to solve the daily frustration of slow, outdated file transfer clients.
 
-- **Zero Feature Creep**: Orbit focuses strictly on being fast, beautiful, and rock-solid for S3 and SFTP. We intentionally avoid obscure legacy protocols (FTP over telnet, WebDAV, etc.).
+- **Zero Feature Creep**: Orbit focuses strictly on being fast, beautiful, and rock-solid for SFTP, S3 and Kubernetes containers. We intentionally avoid legacy protocols (FTP, WebDAV, etc.).
 - **Pull Requests Welcome**: Contributions that fix bugs, improve performance, or refine UX are warmly welcomed! Please open an issue first to discuss substantial additions.
 
-### Roadmap & Upcoming Features
-- [x] High-performance pure Rust SFTP streaming engine (v0.1)
-- [x] Remote file operations: New folder, inline rename, delete with confirmation (v0.1)
-- [x] Secure credentials management via native OS Keyring (v0.1)
-- [x] Quick Look instant preview and dual-pane browsing (v0.1)
-- [x] **Universal S3 Provider** (AWS S3, Cloudflare R2, Scaleway, MinIO) *(v0.2)*
-- [x] **Dual-pane & OS Drag-and-Drop** with multi-selection and Escape cancel *(v0.2)*
-- [ ] Recursive directory upload and download
-- [ ] Remote file permissions editor (`chmod`)
-- [ ] "Edit in external editor" with automatic upload on save
-- [ ] SSH Agent support (`ssh-agent` / Pageant)
+See the [changelog](CHANGELOG.md) (in French) for what each version brought and what is coming in the next one.
 
 ---
 

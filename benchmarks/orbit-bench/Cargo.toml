@@ -1,0 +1,24 @@
+[package]
+name = "orbit-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+orbit = { path = "../../src-tauri" }
+tauri = "2"
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+aws-sdk-s3 = { version = "1", default-features = false }
+russh = "0.66.1"
+russh-sftp = "4.0.0"
+
+# Same profile as the application (src-tauri/Cargo.toml).
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+[workspace]

@@ -1,7 +1,8 @@
 import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ConnectionProfile, FileEntry, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult } from '../types';
+import { ConnectionProfile, FileEntry, HistoryFileFailure, K8sTerminalAction, HistorySettings, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult, UpdateInstallPhase } from '../types';
 import {
   ResolvedTheme,
   ThemePreference,
@@ -11,10 +12,10 @@ import {
   resolveTheme,
   saveThemePreference,
 } from '../lib/theme';
+import type { SettingsSection } from '../lib/settingsSections';
 import {
   LanguagePreference,
   SupportedLanguage,
-  effectiveLanguagePreference,
   getSystemLocales,
   loadLanguagePreference,
   resolveLanguage,
@@ -38,6 +39,7 @@ import {
 } from '../lib/updateSnooze';
 import { buildCopyName, buildNewFolderPath, joinChildPath, buildRenamePath, canOpenTerminal, parentPath, resolveTerminalTargetPath } from '../lib/pathUtils';
 import { storageNamespaceKey } from '../lib/s3Utils';
+import { isConnectableProfile, isK8sPodOrBelow } from '../lib/k8sPaths';
 import {
   findFileDirCollisions,
   folderDestination,
@@ -50,14 +52,19 @@ import {
   shouldRefreshAfterSettle,
 } from '../lib/transferGroups';
 import {
-  MAX_CONCURRENT_TRANSFERS,
   applyProgress,
   generateTransferId,
   isFinishedStatus,
-  pickTransfersToStart,
   canRetry,
   prepareRetry,
 } from '../lib/transferQueue';
+import { LiveTransfers } from '../lib/liveTransfers';
+import {
+  KUBERNETES_TRANSFER_LIMIT,
+  loadTransferLimit,
+  parseTransferLimit,
+  saveTransferLimit,
+} from '../lib/transferLimit';
 import {
   ConflictDecision,
   ConflictPrompt,
@@ -67,6 +74,10 @@ import {
   splitDestination,
 } from '../lib/transferConflicts';
 import { errorMessage } from '../i18n/errors';
+import { isBackendError } from '../lib/backendError';
+import { toStoredError } from '../lib/history';
+import { recordOperation, setHistoryRecordedListener, setHistoryRecording, trackTransfers } from '../services/historyRecorder';
+import { logger } from '../lib/logger';
 
 export interface ActiveDragState {
   source: 'local' | 'remote';
@@ -126,6 +137,10 @@ interface OrbitState {
   moveProfilesToFolder: (ids: string[], folder: string | undefined) => Promise<void>;
   isSharedSourcesModalOpen: boolean;
   setSharedSourcesModalOpen: (open: boolean) => void;
+  /** Section shown by the settings dialog, `null` when it is closed. */
+  settingsSection: SettingsSection | null;
+  openSettings: (section?: SettingsSection) => void;
+  closeSettings: () => void;
   connectProfile: (profileId: string, secret?: string) => Promise<void>;
   disconnectProfile: (id: string) => Promise<void>;
 
@@ -162,6 +177,8 @@ interface OrbitState {
   clearRemoteSelection: () => void;
   refreshRemote: () => Promise<void>;
   openExternalTerminal: (remotePath?: string) => Promise<void>;
+  /** Kubernetes: opens a kubectl shell, log stream or port forward for the pod at `remotePath`. */
+  openK8sTerminal: (remotePath: string, action: K8sTerminalAction) => Promise<void>;
   createRemoteFolder: (folderName: string) => Promise<void>;
   renameRemoteItem: (oldPath: string, newName: string) => Promise<void>;
   deleteRemoteItem: (path: string, isDir: boolean) => Promise<void>;
@@ -218,12 +235,20 @@ interface OrbitState {
   isTransferDrawerOpen: boolean;
   toggleTransferDrawer: () => void;
   setTransferDrawerOpen: (open: boolean) => void;
+  transferDrawerTab: 'transfers' | 'history';
+  setTransferDrawerTab: (tab: 'transfers' | 'history') => void;
+  /** Opens the drawer on the history tab, or closes it when the history is already shown. */
+  toggleHistory: () => void;
   pauseTransfer: (id: string) => void;
   resumeTransfer: (id: string) => void;
   cancelTransfer: (id: string) => void;
   /** Re-queues a failed transfer; it resumes where the failed attempt stopped when possible. */
   retryTransfer: (id: string) => void;
   clearCompletedTransfers: () => void;
+  /** Number of transfers running at the same time. */
+  transferLimit: number;
+  /** Applies at once; when lowered, the running transfers go on to their end. */
+  setTransferLimit: (limit: number) => void;
   /** Starts queued transfers within the available concurrency slots. */
   processTransferQueue: () => void;
   uploadFile: (localPath: string, remotePath: string, fileName: string) => Promise<void>;
@@ -260,6 +285,17 @@ interface OrbitState {
   transferConflict: TransferConflictPrompt | null;
   /** Answers the current conflict prompt; `null` cancels the whole batch. */
   resolveTransferConflict: (decision: ConflictDecision | null) => void;
+
+  // Action history (opt-in)
+  /** null until loaded from the backend. */
+  historySettings: HistorySettings | null;
+  /** Bumped after each recorded entry, so the history view refreshes. */
+  historyRevision: number;
+  loadHistorySettings: () => Promise<void>;
+  /** Saves the settings; `clearExisting` also deletes the recorded entries. */
+  saveHistorySettings: (settings: HistorySettings, clearExisting?: boolean) => Promise<void>;
+  /** Deletes the recorded entries, keeping the settings. */
+  clearHistory: () => Promise<void>;
 
   // Local edits: remote files opened in a local editor, uploaded back on each save
   localEdits: LocalEditInfo[];
@@ -304,7 +340,9 @@ interface OrbitState {
   dismissedUpdateVersion: string | null;
   /** True while an in-app update downloads or installs; background checks are suspended. */
   isInstallingUpdate: boolean;
-  setInstallingUpdate: (installing: boolean) => void;
+  /** Kept here, not in the dialog: the install goes on in the backend if the dialog crashes. */
+  updateInstallPhase: UpdateInstallPhase;
+  setUpdateInstallPhase: (phase: UpdateInstallPhase) => void;
   checkForUpdates: (notifyIfUpToDate?: boolean) => Promise<void>;
   setUpdateModalOpen: (open: boolean) => void;
   /** Closes the prompt; automatic checks will not reopen it for this version until restart. */
@@ -343,13 +381,72 @@ type StoreGet = () => OrbitState;
 /** Cancellations requested before the backend registered the transfer. */
 const pendingCancels = new Set<string>();
 
+/** Pauses requested before the backend registered the transfer: asked again once it progresses. */
+const pendingPauses = new Set<string>();
+
+function requestCancel(id: string) {
+  pendingPauses.delete(id);
+  // The transfer may not be registered on the Rust side yet: retry as soon
+  // as the first progress event arrives.
+  pendingCancels.add(id);
+  storageApi.cancelTransfer(id).catch(() => {});
+}
+
+/**
+ * State of the transfers while they run. `transfers` in the store is a copy for the interface and
+ * the history, refreshed at most every `PUBLISH_INTERVAL_MS`: publishing each step of each file
+ * would redraw the interface thousands of times per second.
+ *
+ * Outside of `runTransfer` and `processTransferQueue`, read the list with `latestTransfers` and
+ * replace it with `setTransfers`: both publish the pending updates first, so an action never
+ * works on an outdated state.
+ */
+const live = new LiveTransfers();
+const PUBLISH_INTERVAL_MS = 100;
+let publishTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPublishAt = -Infinity;
+
+function publishTransfers() {
+  if (publishTimer !== null) clearTimeout(publishTimer);
+  publishTimer = null;
+  const transfers = live.publish();
+  if (!transfers) return;
+  lastPublishAt = performance.now();
+  useOrbitStore.setState({ transfers });
+}
+
+/** Publishes now if nothing was published lately, otherwise once the interval has elapsed. */
+function schedulePublish() {
+  if (publishTimer !== null) return;
+  const wait = lastPublishAt + PUBLISH_INTERVAL_MS - performance.now();
+  if (wait <= 0) publishTransfers();
+  else publishTimer = setTimeout(publishTransfers, wait);
+}
+
+function latestTransfers(get: StoreGet): TransferItem[] {
+  publishTransfers();
+  return get().transfers;
+}
+
+/** Store update that replaces `transfers`; visible at once, and taken into account by `live`. */
+function setTransfers(set: StoreSet, fn: (state: OrbitState) => Partial<OrbitState>) {
+  publishTransfers();
+  set(fn);
+  live.sync(useOrbitStore.getState().transfers);
+}
+
+/** Update of a running transfer, published with the next batch. */
+function updateLiveTransfer(id: string, change: (tx: TransferItem) => TransferItem) {
+  if (live.update(id, change)) schedulePublish();
+}
+
 function updateTransfer(
   set: StoreSet,
   id: string,
   patch: Partial<TransferItem>,
   onlyIfStatus?: TransferItem['status'][]
 ) {
-  set((state) => ({
+  setTransfers(set, (state) => ({
     transfers: state.transfers.map((tx) =>
       tx.id === id && (!onlyIfStatus || onlyIfStatus.includes(tx.status)) ? { ...tx, ...patch } : tx
     ),
@@ -396,9 +493,10 @@ function buildTransferItem(
 function enqueueTransferBatch(set: StoreSet, get: StoreGet, batch: EnqueueParams[], profileId: string) {
   if (batch.length === 0) return;
   const items = buildTransferItems(get, batch, profileId);
-  set((state) => ({
+  setTransfers(set, (state) => ({
     transfers: [...items, ...state.transfers],
     isTransferDrawerOpen: true,
+    transferDrawerTab: 'transfers',
   }));
   get().processTransferQueue();
 }
@@ -458,7 +556,7 @@ async function loadTakenNames(
   dir: string,
   profileId: string
 ): Promise<NameSet> {
-  const pendingBefore = pendingDestinations(get().transfers, direction, dir, profileId);
+  const pendingBefore = pendingDestinations(latestTransfers(get), direction, dir, profileId);
   let names: string[] = [];
   try {
     const entries =
@@ -469,7 +567,7 @@ async function loadTakenNames(
   } catch {
     // Missing or unreadable directory: no known conflict, the transfer will report the real error.
   }
-  const pendingAfter = pendingDestinations(get().transfers, direction, dir, profileId);
+  const pendingAfter = pendingDestinations(latestTransfers(get), direction, dir, profileId);
   return new NameSet(direction === 'download', [...names, ...pendingBefore, ...pendingAfter]);
 }
 
@@ -490,14 +588,16 @@ function planBatch<T extends TransferRequest>(
   });
 }
 
-async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
+const NO_FOLDER = { unfinished: 0, completed: 0 };
+
+async function runTransfer(get: StoreGet, tx: TransferItem) {
+  let outcome: Partial<TransferItem>;
   const onProgress = (p: BackendTransferProgress) => {
     if (pendingCancels.has(tx.id)) {
       storageApi.cancelTransfer(tx.id).catch(() => {});
     }
-    set((state) => ({
-      transfers: state.transfers.map((t) => (t.id === tx.id ? applyProgress(t, p) : t)),
-    }));
+    updateLiveTransfer(tx.id, (t) => applyProgress(t, p));
+    if (pendingPauses.delete(tx.id)) get().pauseTransfer(tx.id);
   };
 
   try {
@@ -507,26 +607,57 @@ async function runTransfer(set: StoreSet, get: StoreGet, tx: TransferItem) {
       await storageApi.downloadFile(tx.profileId ?? undefined, tx.id, tx.remotePath, tx.localPath, onProgress);
     }
     // The file made it: show it as completed even if a late cancellation was requested.
-    updateTransfer(set, tx.id, { status: 'completed', speedBps: 0, reconnecting: false });
+    outcome = { status: 'completed' };
   } catch (err: any) {
     if (isCancelledError(err) || pendingCancels.has(tx.id)) {
-      updateTransfer(set, tx.id, { status: 'cancelled', speedBps: 0, reconnecting: false });
+      outcome = { status: 'cancelled' };
     } else {
-      console.error(`[Orbit] ${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
-      const errorMsg = errorMessage(err, 'Erreur lors du transfert');
-      updateTransfer(set, tx.id, { status: 'failed', speedBps: 0, error: errorMsg, reconnecting: false });
+      logger.error(`${tx.direction === 'upload' ? 'Upload' : 'Download'} failed:`, err);
+      const errorMsg = errorMessage(err, i18n.t('failed', { ns: 'transfers' }));
+      outcome = { status: 'failed', error: errorMsg, errorDetail: toStoredError(err, 'Transfer') };
     }
-  } finally {
-    pendingCancels.delete(tx.id);
-    updateTransfer(set, tx.id, { inFlight: false });
-    get().processTransferQueue();
   }
+  pendingCancels.delete(tx.id);
+  pendingPauses.delete(tx.id);
+  updateLiveTransfer(tx.id, (t) => ({ ...t, ...outcome, speedBps: 0, reconnecting: false, inFlight: false }));
+  get().processTransferQueue();
+  // Nothing left to group the last updates with: show the final state at once.
+  if (live.isIdle) publishTransfers();
 
   // Runs for every outcome, so a folder whose last file failed still shows its other files.
-  const state = get();
-  const settled = state.transfers.find((t) => t.id === tx.id);
-  if (!settled || !shouldRefreshAfterSettle(settled, state.transfers)) return;
-  await refreshListingFor(get, tx.direction, tx.profileId);
+  const settled = live.get(tx.id);
+  if (!settled) return;
+  const folder = settled.groupId === undefined ? NO_FOLDER : live.folderCounts(settled.groupId);
+  if (!shouldRefreshAfterSettle(settled, folder)) return;
+  refreshListingSoon(get, tx.direction, tx.profileId);
+}
+
+const LISTING_REFRESH_INTERVAL_MS = 2000;
+const listingRefreshes = new Map<string, { timer: ReturnType<typeof setTimeout> | null; lastAt: number }>();
+
+/**
+ * Refreshes the listing showing a transfer destination: at once after a pause or when nothing runs
+ * any more, otherwise at most every `LISTING_REFRESH_INTERVAL_MS`. Listing the folder again after
+ * each of a thousand files takes far longer than sending them.
+ */
+function refreshListingSoon(
+  get: StoreGet,
+  direction: TransferItem['direction'],
+  profileId: string | null | undefined
+) {
+  const key = `${direction}:${profileId ?? ''}`;
+  const state = listingRefreshes.get(key) ?? { timer: null, lastAt: -Infinity };
+  listingRefreshes.set(key, state);
+  const run = async () => {
+    if (state.timer !== null) clearTimeout(state.timer);
+    state.timer = null;
+    state.lastAt = performance.now();
+    await refreshListingFor(get, direction, profileId);
+    state.lastAt = performance.now();
+  };
+  const wait = state.lastAt + LISTING_REFRESH_INTERVAL_MS - performance.now();
+  if (wait <= 0 || live.isIdle) void run();
+  else state.timer ??= setTimeout(run, wait);
 }
 
 /** Refreshes the listing showing a transfer destination, if it is still on screen. */
@@ -541,7 +672,7 @@ async function refreshListingFor(
     if (target === 'remote') await state.refreshRemote();
     else if (target === 'local') await state.refreshLocal();
   } catch (err) {
-    console.error('[Orbit] Failed to refresh after transfer:', err);
+    logger.error('Failed to refresh after transfer:', err);
   }
 }
 
@@ -557,17 +688,46 @@ async function copyEntriesInto(
   destDir: string,
 ): Promise<void> {
   const { activeProfileId } = get();
-  const listing =
-    pane === 'remote'
-      ? await storageApi.listDir(activeProfileId, destDir)
-      : (await storageApi.listLocalDir(destDir)).entries;
+  // Only server-side copies are recorded: the history covers actions on remote storage.
+  const record = (failures: HistoryFileFailure[], error?: unknown) => {
+    if (pane !== 'remote' || entries.length === 0) return;
+    recordOperation({
+      kind: 'copy',
+      profile: historyProfile(get, activeProfileId),
+      source: entries.length === 1 ? entries[0].path : parentPath(entries[0].path),
+      destination: destDir,
+      isFolder: entries.length > 1 || entries[0].is_dir,
+      filesTotal: entries.length,
+      failures,
+      error,
+    });
+  };
+
+  let listing: Pick<FileEntry, 'name'>[];
+  try {
+    listing =
+      pane === 'remote'
+        ? await storageApi.listDir(activeProfileId, destDir)
+        : (await storageApi.listLocalDir(destDir)).entries;
+  } catch (err) {
+    record([], err);
+    throw err;
+  }
   const taken = new Set(listing.map((f) => f.name));
   const errors: string[] = [];
+  const failures: HistoryFileFailure[] = [];
 
   for (const entry of entries) {
     const name = taken.has(entry.name) ? buildCopyName(entry.name, entry.is_dir, taken) : entry.name;
     const dstPath = joinChildPath(destDir, name);
-    if (!dstPath) continue;
+    if (!dstPath) {
+      errors.push(`${entry.name}: ${i18n.t('copy.invalidName', { ns: 'explorer', name })}`);
+      failures.push({
+        source: entry.path,
+        error: { type: 'InvalidPath', message: `Invalid name: ${name}`, code: 'fs.invalid_name', params: { name } },
+      });
+      continue;
+    }
     taken.add(name);
     try {
       if (pane === 'remote') {
@@ -577,26 +737,38 @@ async function copyEntriesInto(
       }
     } catch (err: any) {
       const msg = errorMessage(err);
-      errors.push(`${entry.name} : ${msg}`);
+      errors.push(`${entry.name}: ${msg}`);
+      failures.push({ source: entry.path, destination: dstPath, error: toStoredError(err) });
     }
   }
+
+  record(failures);
 
   if (pane === 'remote') await get().refreshRemote();
   else await get().refreshLocal();
 
   if (errors.length > 0) {
-    throw new Error(`Copie impossible pour ${errors.length} élément(s) — ${errors.join(' ; ')}`);
+    throw new Error(i18n.t('copy.failed', { ns: 'explorer', count: errors.length, errors: errors.join('; ') }));
   }
 }
 
+/** Bumped by each history settings load or save, so a stale response is ignored. */
+let historySettingsGeneration = 0;
+
+/** Profile fields kept in history entries (never secrets). */
+function historyProfile(get: StoreGet, profileId: string | null | undefined) {
+  const profile = get().profiles.find((p) => p.id === profileId);
+  return profile ? { id: profile.id, name: profile.name, type: profile.type } : profileId ? { id: profileId } : null;
+}
+
 const initialThemePreference = loadThemePreference();
-const initialLanguagePreference = effectiveLanguagePreference(loadLanguagePreference());
+const initialLanguagePreference = loadLanguagePreference();
 
 function syncNativeWindowTheme(theme: ThemePreference): void {
   if (!isTauri()) return;
   getCurrentWindow()
     .setTheme(theme === 'system' ? null : theme)
-    .catch((err) => console.warn('Failed to update native window theme:', err));
+    .catch((err) => logger.warn('Failed to update native window theme:', err));
 }
 
 export const useOrbitStore = create<OrbitState>((set, get) => ({
@@ -661,7 +833,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         set({ profiles: [], activeProfileId: '', remoteFiles: [] });
       }
     } catch (err) {
-      console.warn('Failed to load persisted profiles:', err);
+      logger.warn('Failed to load persisted profiles:', err);
     }
   },
 
@@ -680,7 +852,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       remoteNavigationError: null,
     });
 
-    if (profile && (profile.type === 'sftp' || profile.type === 's3')) {
+    if (profile && isConnectableProfile(profile)) {
       await get().connectProfile(id);
     } else {
       const files = MOCK_REMOTE_FILES['/'] || [];
@@ -694,7 +866,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       targetId: string,
       explicitSecret: string | undefined,
       sourceId: string | undefined,
-      label: string
+      kind: 'main' | 'bastion' | 'proxy'
     ) => {
       if (explicitSecret) {
         await storageApi.saveSecret(targetId, explicitSecret);
@@ -702,20 +874,20 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       } else if (sourceId) {
         const copied = await storageApi.copySecret(sourceId, targetId);
         if (!copied) {
-          throw new Error(`Le secret ${label} de la connexion source est introuvable dans le trousseau.`);
+          throw new Error(i18n.t(`profiles.missingSecret.${kind}`));
         }
         writtenSecretIds.push(targetId);
       }
     };
 
     try {
-      await writeOrCopySecret(profile.id, secret, copySecretsFrom?.main, 'principal');
-      await writeOrCopySecret(`${profile.id}:bastion`, bastionSecret, copySecretsFrom?.bastion, 'du bastion');
-      await writeOrCopySecret(`${profile.id}:proxy`, proxySecret, copySecretsFrom?.proxy, 'du proxy');
+      await writeOrCopySecret(profile.id, secret, copySecretsFrom?.main, 'main');
+      await writeOrCopySecret(`${profile.id}:bastion`, bastionSecret, copySecretsFrom?.bastion, 'bastion');
+      await writeOrCopySecret(`${profile.id}:proxy`, proxySecret, copySecretsFrom?.proxy, 'proxy');
       await storageApi.saveProfile(profile);
     } catch (err) {
       await Promise.allSettled(writtenSecretIds.map((id) => storageApi.deleteSecret(id)));
-      console.error('Failed to persist profile or secrets:', err);
+      logger.error('Failed to persist profile or secrets:', err);
       throw err;
     }
 
@@ -731,7 +903,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       };
     });
 
-    if (profile.type === 'sftp' || profile.type === 's3') {
+    if (isConnectableProfile(profile)) {
       await get().connectProfile(profile.id, secret);
     }
   },
@@ -740,7 +912,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.importProfiles(newProfiles);
     } catch (err) {
-      console.error('Failed to persist imported profiles to connections.json:', err);
+      logger.error('Failed to persist imported profiles to connections.json:', err);
       throw err;
     }
     set((state) => {
@@ -771,7 +943,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.saveProfile(profile);
     } catch (err) {
-      console.error('Failed to update profile in connections.json:', err);
+      logger.error('Failed to update profile in connections.json:', err);
       throw err;
     }
 
@@ -828,7 +1000,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     // (name, folder, favorite...) must not restart a live session and reset its view.
     const newSecret = Boolean(secret || bastionSecret || proxySecret);
     const needsConnection = staleSession || newSecret || !wasConnected;
-    if (needsConnection && get().activeProfileId === profile.id && (profile.type === 'sftp' || profile.type === 's3')) {
+    if (needsConnection && get().activeProfileId === profile.id && isConnectableProfile(profile)) {
       await get().connectProfile(profile.id, secret);
     }
   },
@@ -844,7 +1016,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
     // Queued and paused transfers on this profile can no longer continue; running ones are
     // cancelled on the Rust side by the `disconnect` command.
-    set((state) => ({
+    setTransfers(set, (state) => ({
       transfers: state.transfers.map((tx) =>
         tx.profileId === id && (tx.status === 'queued' || tx.status === 'paused')
           ? { ...tx, status: 'cancelled' as const }
@@ -859,7 +1031,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.disconnect(id);
     } catch (err) {
-      console.error('Failed to disconnect session:', err);
+      logger.error('Failed to disconnect session:', err);
     }
 
     // A runtime sudo elevation ends with its session: the next connection must use the saved
@@ -887,7 +1059,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await storageApi.deleteProfile(id);
       elevatedProfileIds.delete(id);
     } catch (err) {
-      console.error('Failed to delete profile from storage:', err);
+      logger.error('Failed to delete profile from storage:', err);
       throw err;
     }
 
@@ -930,7 +1102,15 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       const secretVal = profile.authType === 'agent' ? undefined : secret || undefined;
 
       let sessionInfo;
-      if (profile.type === 's3') {
+      if (profile.type === 'k8s') {
+        sessionInfo = await storageApi.connectK8s({
+          profile_id: profile.id,
+          kubeContext: profile.kubeContext,
+          namespace: profile.namespace,
+          kubeconfigPath: profile.kubeconfigPath,
+          kubectlPath: profile.kubectlPath,
+        });
+      } else if (profile.type === 's3') {
         sessionInfo = await storageApi.connectS3({
           profile_id: profile.id,
           endpoint: profile.endpoint,
@@ -1030,7 +1210,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     });
 
     try {
-      if (profile && (profile.type === 'sftp' || profile.type === 's3') && profile.status === 'connected') {
+      if (profile && isConnectableProfile(profile) && profile.status === 'connected') {
         const liveFiles = await storageApi.listDir(activeProfileId, path);
         if (remoteNavGen !== reqGen) return;
         set({
@@ -1055,11 +1235,11 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     } catch (err: any) {
       if (remoteNavGen !== reqGen) return;
-      console.error('Error listing dir:', err);
+      logger.error('Error listing dir:', err);
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
-        ? `Accès refusé : permissions insuffisantes pour ouvrir « ${path} »`
-        : `Impossible d'accéder au dossier distant « ${path} » : ${errorMessage(err)}`;
+        ? i18n.t('navigation.permissionDenied', { ns: 'explorer', path })
+        : i18n.t('navigation.remoteFailed', { ns: 'explorer', path, error: errorMessage(err) });
 
       set({
         isLoadingFiles: false,
@@ -1081,6 +1261,10 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   openExternalTerminal: async (remotePath?: string) => {
     const { activeProfileId, profiles, currentPath } = get();
     const profile = profiles.find((p) => p.id === activeProfileId);
+    if (profile?.type === 'k8s') {
+      await get().openK8sTerminal(resolveTerminalTargetPath(remotePath, currentPath), { kind: 'shell' });
+      return;
+    }
     if (!canOpenTerminal(profile)) return;
 
     const initiatingProfileId = activeProfileId;
@@ -1090,8 +1274,23 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     } catch (err: any) {
       if (get().activeProfileId !== initiatingProfileId) return;
       const errMsg = errorMessage(err);
-      console.error('Failed to open external terminal:', errMsg);
-      set({ connectionError: `Erreur terminal : ${errMsg}` });
+      logger.error('Failed to open external terminal:', err);
+      set({ connectionError: i18n.t('terminal.failed', { ns: 'explorer', error: errMsg }) });
+    }
+  },
+
+  openK8sTerminal: async (remotePath, action) => {
+    const { activeProfileId, profiles } = get();
+    const profile = profiles.find((p) => p.id === activeProfileId);
+    if (!isK8sPodOrBelow(profile, remotePath)) return;
+    const initiatingProfileId = activeProfileId;
+    try {
+      await storageApi.k8sOpenTerminal(initiatingProfileId, remotePath, action);
+    } catch (err: unknown) {
+      if (get().activeProfileId !== initiatingProfileId) return;
+      const errMsg = errorMessage(err);
+      logger.error('Failed to open kubectl terminal:', err);
+      set({ connectionError: i18n.t('terminal.failed', { ns: 'explorer', error: errMsg }) });
     }
   },
 
@@ -1145,7 +1344,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       // Retain existing connected status on profile rather than destroying the session
       set({
         isConnecting: false,
-        connectionError: `Échec de l'élévation Sudo : ${errMsg}`,
+        connectionError: i18n.t('elevation.failed', { ns: 'explorer', error: errMsg }),
       });
     }
   },
@@ -1168,13 +1367,29 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     const parentDir = lastSlash > 0 ? oldPath.substring(0, lastSlash) : (lastSlash === 0 ? '' : '');
     const newPath = `${parentDir}/${cleanName}`;
     if (newPath === oldPath) return;
-    await storageApi.renameFile(activeProfileId, oldPath, newPath);
+    const record = (error?: unknown) =>
+      recordOperation({ kind: 'rename', profile: historyProfile(get, activeProfileId), source: oldPath, destination: newPath, error });
+    try {
+      await storageApi.renameFile(activeProfileId, oldPath, newPath);
+    } catch (err) {
+      record(err);
+      throw err;
+    }
+    record();
     await refreshRemote();
   },
 
   deleteRemoteItem: async (path: string, isDir: boolean) => {
     const { activeProfileId, refreshRemote, selectedRemotePath } = get();
-    await storageApi.deleteFile(activeProfileId, path, isDir);
+    const record = (error?: unknown) =>
+      recordOperation({ kind: 'delete', profile: historyProfile(get, activeProfileId), source: path, isFolder: isDir, error });
+    try {
+      await storageApi.deleteFile(activeProfileId, path, isDir);
+    } catch (err) {
+      record(err);
+      throw err;
+    }
+    record();
     if (selectedRemotePath === path) {
       set({ selectedRemotePath: null, selectedRemotePaths: [] });
     }
@@ -1184,7 +1399,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   createRemoteFile: async (fileName: string) => {
     const { activeProfileId, currentPath, refreshRemote } = get();
     const newPath = buildNewFolderPath(currentPath || '/', fileName);
-    if (!newPath) throw new Error('Nom de fichier invalide');
+    if (!newPath) throw new Error(i18n.t('invalidFileName', { ns: 'explorer' }));
     await storageApi.createFile(activeProfileId, newPath);
     await refreshRemote();
   },
@@ -1241,11 +1456,11 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       });
     } catch (err: any) {
       if (localNavGen !== reqGen) return;
-      console.error('Failed to list local directory:', err);
+      logger.error('Failed to list local directory:', err);
       const isPerm = isPermissionDeniedError(err);
       const message = isPerm
-        ? `Accès refusé : permissions insuffisantes pour ouvrir « ${path} »`
-        : `Impossible d'accéder au dossier local « ${path} » : ${errorMessage(err)}`;
+        ? i18n.t('navigation.permissionDenied', { ns: 'explorer', path })
+        : i18n.t('navigation.localFailed', { ns: 'explorer', path, error: errorMessage(err) });
 
       set({
         isLoadingLocalFiles: false,
@@ -1318,7 +1533,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   createLocalFile: async (fileName: string) => {
     const { localPath, refreshLocal } = get();
     const newPath = buildNewFolderPath(localPath, fileName);
-    if (!newPath) throw new Error('Nom de fichier invalide');
+    if (!newPath) throw new Error(i18n.t('invalidFileName', { ns: 'explorer' }));
     await storageApi.createLocalFile(newPath);
     await refreshLocal();
   },
@@ -1417,60 +1632,76 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   toggleTransferDrawer: () =>
     set((state) => ({ isTransferDrawerOpen: !state.isTransferDrawerOpen })),
   setTransferDrawerOpen: (open) => set({ isTransferDrawerOpen: open }),
+  transferDrawerTab: 'transfers',
+  setTransferDrawerTab: (tab) => set({ transferDrawerTab: tab }),
+  toggleHistory: () =>
+    set((state) =>
+      state.isTransferDrawerOpen && state.transferDrawerTab === 'history'
+        ? { isTransferDrawerOpen: false }
+        : { isTransferDrawerOpen: true, transferDrawerTab: 'history' }
+    ),
 
   pauseTransfer: (id) => {
-    const tx = get().transfers.find((t) => t.id === id);
+    const tx = latestTransfers(get).find((t) => t.id === id);
     if (!tx || tx.status !== 'transferring') return;
     updateTransfer(set, id, { status: 'paused', speedBps: 0 });
     storageApi.pauseTransfer(id).catch((err) => {
-      console.error('[Orbit] Pause failed:', err);
+      // Not if it was resumed, cancelled or finished meanwhile.
+      const stillWanted = live.get(id)?.status === 'paused';
       updateTransfer(set, id, { status: 'transferring' }, ['paused']);
+      // Either the file has just ended, as small ones often do, or the backend is about to start
+      // it. Nothing went wrong, and the folder must stay paused.
+      if (isBackendError(err) && err.code === 'transfer.not_found') {
+        if (stillWanted) pendingPauses.add(id);
+        return;
+      }
+      logger.error('Pause failed:', err);
       if (tx.groupId) {
         set((state) => ({
           transferGroups: state.transferGroups.map((g) =>
             g.id === tx.groupId ? { ...g, paused: false } : g
           ),
         }));
+        get().processTransferQueue();
       }
     });
   },
 
   resumeTransfer: (id) => {
-    const tx = get().transfers.find((t) => t.id === id);
+    pendingPauses.delete(id);
+    const tx = latestTransfers(get).find((t) => t.id === id);
     if (!tx || tx.status !== 'paused') return;
     updateTransfer(set, id, { status: 'transferring' });
     storageApi.resumeTransfer(id).catch((err) => {
-      console.error('[Orbit] Resume failed:', err);
+      logger.error('Resume failed:', err);
     });
   },
 
   cancelTransfer: (id) => {
-    const tx = get().transfers.find((t) => t.id === id);
+    const tx = latestTransfers(get).find((t) => t.id === id);
     if (!tx || isFinishedStatus(tx.status)) return;
     const wasQueued = tx.status === 'queued';
     updateTransfer(set, id, { status: 'cancelled', speedBps: 0 });
     if (!wasQueued) {
-      // The transfer may not be registered on the Rust side yet: retry as soon
-      // as the first progress event arrives.
-      pendingCancels.add(id);
-      storageApi.cancelTransfer(id).catch(() => {});
+      requestCancel(id);
     }
     get().processTransferQueue();
   },
 
   retryTransfer: (id) => {
-    const tx = get().transfers.find((t) => t.id === id);
+    const tx = latestTransfers(get).find((t) => t.id === id);
     if (!tx || !canRetry(tx)) return;
-    set((state) => ({
+    setTransfers(set, (state) => ({
       transfers: state.transfers.map((t) => (t.id === id ? prepareRetry(t) : t)),
       isTransferDrawerOpen: true,
+      transferDrawerTab: 'transfers',
     }));
     get().processTransferQueue();
   },
 
   clearCompletedTransfers: () => {
     const removedFailed: string[] = [];
-    set((state) => {
+    setTransfers(set, (state) => {
       const settledGroups = new Set(
         state.transferGroups
           .filter((g) => isGroupSettled(g, state.transfers.filter((t) => t.groupId === g.id)))
@@ -1520,7 +1751,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       if (get().profiles.find((p) => p.id === profileId)?.status !== 'connected') return;
       enqueueTransferBatch(set, get, planned, profileId);
     };
-    batchChain = batchChain.then(run).catch((err) => console.error('[Orbit] Failed to enqueue transfers:', err));
+    batchChain = batchChain.then(run).catch((err) => logger.error('Failed to enqueue transfers:', err));
     return batchChain;
   },
 
@@ -1542,26 +1773,34 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
           profileId,
           serverName: profile?.name || 'SFTP Server',
           serverType: profile?.type || 'sftp',
+          sourcePath,
+          destPath: destRoot ?? undefined,
           ...(destRoot === null
-            ? { phase: 'failed' as const, error: `Nom de dossier invalide : « ${name} »` }
+            ? { phase: 'failed' as const, error: i18n.t('group.invalidName', { ns: 'transfers', name }) }
             : { phase: 'scanning' as const }),
         },
         ...state.transferGroups,
       ],
       isTransferDrawerOpen: true,
+      transferDrawerTab: 'transfers',
     }));
     if (destRoot === null) return Promise.resolve();
 
-    const setPhase = (phase: TransferGroup['phase'], error?: string) =>
+    const setPhase = (phase: TransferGroup['phase'], error?: string, errorDetail?: TransferGroup['errorDetail']) =>
       set((state) => ({
-        transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, phase, error } : g)),
+        transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, phase, error, errorDetail } : g)),
       }));
     const isCancelled = () => get().transferGroups.find((g) => g.id === groupId)?.phase !== 'scanning';
 
     const run = async () => {
       try {
         // Cancelled or disconnected while waiting behind earlier batches: skip the (possibly large) walk.
-        if (isCancelled() || get().profiles.find((p) => p.id === profileId)?.status !== 'connected') return;
+        if (isCancelled()) return;
+        if (get().profiles.find((p) => p.id === profileId)?.status !== 'connected') {
+          // Settle the group, otherwise it would stay `scanning` (and its history entry running).
+          setPhase('cancelled');
+          return;
+        }
         const entries =
           direction === 'upload'
             ? (await storageApi.walkLocal(sourcePath)).entries
@@ -1573,8 +1812,9 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
           const others = collisions.length - 1;
           setPhase(
             'failed',
-            `« ${collisions[0]} » est à la fois un fichier et un dossier` +
-              (others > 0 ? ` (et ${others} autre${others > 1 ? 's' : ''})` : '')
+            others > 0
+              ? i18n.t('group.fileDirCollisionMore', { ns: 'transfers', name: collisions[0], count: others })
+              : i18n.t('group.fileDirCollision', { ns: 'transfers', name: collisions[0] })
           );
           return;
         }
@@ -1599,13 +1839,14 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         // Switch to `ready` and publish every file in one update, unless cancelled meanwhile.
         const items = buildTransferItems(get, planned, profileId);
         let published = false;
-        set((state) => {
+        setTransfers(set, (state) => {
           if (state.transferGroups.find((g) => g.id === groupId)?.phase !== 'scanning') return {};
           published = true;
           return {
             transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, phase: 'ready' } : g)),
             transfers: [...items, ...state.transfers],
             isTransferDrawerOpen: true,
+            transferDrawerTab: 'transfers',
           };
         });
         if (!published) return;
@@ -1615,13 +1856,13 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
           await refreshListingFor(get, direction, profileId);
         }
       } catch (err: any) {
-        console.error('[Orbit] Folder transfer failed:', err);
+        logger.error('Folder transfer failed:', err);
         if (!isCancelled()) {
-          setPhase('failed', errorMessage(err, 'Erreur lors du transfert du dossier'));
+          setPhase('failed', errorMessage(err, i18n.t('group.failed', { ns: 'transfers' })), toStoredError(err, 'Transfer'));
         }
       }
     };
-    batchChain = batchChain.then(run).catch((err) => console.error('[Orbit] Failed to enqueue folder:', err));
+    batchChain = batchChain.then(run).catch((err) => logger.error('Failed to enqueue folder:', err));
     return batchChain;
   },
 
@@ -1631,7 +1872,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         g.id === groupId ? { ...g, paused: true } : g
       ),
     }));
-    for (const tx of get().transfers) {
+    for (const tx of latestTransfers(get)) {
       if (tx.groupId === groupId && tx.status === 'transferring') {
         get().pauseTransfer(tx.id);
       }
@@ -1644,15 +1885,9 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         g.id === groupId ? { ...g, paused: false } : g
       ),
     }));
-    const runningCount = get().transfers.filter((t) => t.status === 'transferring').length;
-    let availableSlots = Math.max(0, MAX_CONCURRENT_TRANSFERS - runningCount);
-    for (const tx of get().transfers) {
-      if (tx.groupId === groupId && tx.status === 'paused') {
-        if (availableSlots > 0) {
-          get().resumeTransfer(tx.id);
-          availableSlots--;
-        }
-      }
+    // Paused transfers kept their slots: all of them can go on, even if the limit was lowered.
+    for (const tx of latestTransfers(get)) {
+      if (tx.groupId === groupId) get().resumeTransfer(tx.id);
     }
     get().processTransferQueue();
   },
@@ -1667,18 +1902,27 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
     // Close the folder's pending conflict prompt: its answer no longer matters.
     if (conflictGroupId === groupId) get().resolveTransferConflict(null);
-    for (const tx of get().transfers) {
-      if (tx.groupId === groupId) get().cancelTransfer(tx.id);
-    }
+    // One update for the whole folder: it can hold thousands of files.
+    const running = latestTransfers(get).filter(
+      (tx) => tx.groupId === groupId && (tx.status === 'transferring' || tx.status === 'paused')
+    );
+    setTransfers(set, (state) => ({
+      transfers: state.transfers.map((tx) =>
+        tx.groupId === groupId && !isFinishedStatus(tx.status) ? { ...tx, status: 'cancelled', speedBps: 0 } : tx
+      ),
+    }));
+    for (const tx of running) requestCancel(tx.id);
+    get().processTransferQueue();
   },
 
   retryTransferGroup: (groupId) => {
     const group = get().transferGroups.find((g) => g.id === groupId);
     if (!group || group.phase !== 'ready') return;
-    set((state) => ({
+    setTransfers(set, (state) => ({
       transferGroups: state.transferGroups.map((g) => (g.id === groupId ? { ...g, paused: false } : g)),
       transfers: state.transfers.map((t) => (t.groupId === groupId && canRetry(t) ? prepareRetry(t) : t)),
       isTransferDrawerOpen: true,
+      transferDrawerTab: 'transfers',
     }));
     get().processTransferQueue();
   },
@@ -1693,21 +1937,25 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     resolve?.(decision);
   },
 
+  transferLimit: loadTransferLimit(),
+  setTransferLimit: (value) => {
+    const limit = parseTransferLimit(String(value));
+    saveTransferLimit(limit);
+    set({ transferLimit: limit });
+    get().processTransferQueue();
+  },
+
   processTransferQueue: () => {
     const pausedGroupIds = new Set(
       get().transferGroups.filter((g) => g.paused).map((g) => g.id)
     );
-    const toStart = pickTransfersToStart(get().transfers, MAX_CONCURRENT_TRANSFERS, pausedGroupIds);
-    if (toStart.length === 0) return;
-    set((state) => ({
-      transfers: state.transfers.map((tx) =>
-        toStart.includes(tx.id) ? { ...tx, status: 'transferring' as const, inFlight: true } : tx
-      ),
-    }));
-    for (const id of toStart) {
-      const tx = get().transfers.find((t) => t.id === id);
-      if (tx) void runTransfer(set, get, tx);
-    }
+    const kubernetes = new Set(get().profiles.filter((p) => p.type === 'k8s').map((p) => p.id));
+    const started = live.start(get().transferLimit, pausedGroupIds, (profileId) =>
+      kubernetes.has(profileId) ? KUBERNETES_TRANSFER_LIMIT : Infinity
+    );
+    if (started.length === 0) return;
+    schedulePublish();
+    for (const tx of started) void runTransfer(get, tx);
   },
 
   activeDrag: null,
@@ -1722,6 +1970,9 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   isSharedSourcesModalOpen: false,
   setSharedSourcesModalOpen: (open) => set({ isSharedSourcesModalOpen: open }),
+  settingsSection: null,
+  openSettings: (section = 'general') => set({ settingsSection: section }),
+  closeSettings: () => set({ settingsSection: null }),
   resetProfileOverride: async (id: string) => {
     await storageApi.resetProfileOverride(id);
     await get().refreshProfiles();
@@ -1747,7 +1998,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       try {
         await get().refreshProfiles();
       } catch (reloadErr) {
-        console.error('Failed to reload profiles after a failed move:', reloadErr);
+        logger.error('Failed to reload profiles after a failed move:', reloadErr);
       }
       throw err;
     }
@@ -1768,9 +2019,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     // became unreadable). One that is still listed was not moved: report it.
     const notMoved = get().profiles.filter((p) => toMove.includes(p.id) && !byId.has(p.id));
     if (notMoved.length > 0) {
-      throw new Error(
-        `${notMoved.map((p) => p.name).join(', ')} : profil introuvable, rechargez les connexions (source partagée illisible ?).`
-      );
+      throw new Error(i18n.t('profiles.notMoved', { names: notMoved.map((p) => p.name).join(', ') }));
     }
   },
 
@@ -1829,7 +2078,12 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   updateSnooze: loadSnooze(),
   dismissedUpdateVersion: null,
   isInstallingUpdate: false,
-  setInstallingUpdate: (installing) => set({ isInstallingUpdate: installing }),
+  updateInstallPhase: { kind: 'idle' },
+  setUpdateInstallPhase: (phase) =>
+    set({
+      updateInstallPhase: phase,
+      isInstallingUpdate: phase.kind === 'downloading' || phase.kind === 'installing',
+    }),
 
   localEdits: [],
   dismissedLocalEditConflicts: [],
@@ -1838,7 +2092,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       set({ localEdits: await storageApi.localEditList() });
     } catch (err) {
-      console.error('Failed to load local edits:', err);
+      logger.error('Failed to load local edits:', err);
     }
   },
 
@@ -1850,8 +2104,43 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       get().applyLocalEditStatus(info);
     } catch (err: any) {
       const msg = errorMessage(err);
-      set({ connectionError: `Édition locale : ${msg}` });
+      set({ connectionError: i18n.t('localEdit.failed', { ns: 'transfers', error: msg }) });
     }
+  },
+
+  historySettings: null,
+  historyRevision: 0,
+  loadHistorySettings: async () => {
+    const generation = ++historySettingsGeneration;
+    try {
+      const settings = await storageApi.historyGetSettings();
+      // A save (or a newer load) started meanwhile: its result is the current one.
+      if (generation !== historySettingsGeneration) return;
+      setHistoryRecording(settings.enabled === true);
+      set({ historySettings: settings });
+    } catch (err) {
+      // Without settings the consent prompt stays hidden and nothing is recorded.
+      logger.warn('Failed to load history settings:', err);
+    }
+  },
+  saveHistorySettings: async (settings, clearExisting = false) => {
+    const generation = ++historySettingsGeneration;
+    let saved: HistorySettings;
+    try {
+      saved = await storageApi.historySetSettings(settings, clearExisting);
+    } catch (err) {
+      // The backend may have applied the settings before failing: resync with what it uses.
+      await get().loadHistorySettings();
+      set((state) => ({ historyRevision: state.historyRevision + 1 }));
+      throw err;
+    }
+    if (generation !== historySettingsGeneration) return;
+    setHistoryRecording(saved.enabled === true);
+    set((state) => ({ historySettings: saved, historyRevision: state.historyRevision + 1 }));
+  },
+  clearHistory: async () => {
+    await storageApi.historyClear();
+    set((state) => ({ historyRevision: state.historyRevision + 1 }));
   },
 
   resolveLocalEdit: async (id: string, action: LocalEditAction) => {
@@ -1862,7 +2151,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await storageApi.localEditResolve(id, action);
     } catch (err: any) {
       const msg = errorMessage(err);
-      set({ connectionError: `Édition locale : ${msg}` });
+      set({ connectionError: i18n.t('localEdit.failed', { ns: 'transfers', error: msg }) });
     }
   },
 
@@ -1870,7 +2159,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     try {
       await storageApi.localEditClose(id);
     } catch (err) {
-      console.error('Failed to close local edit:', err);
+      logger.error('Failed to close local edit:', err);
     }
     get().applyLocalEditClosed(id);
   },
@@ -1886,6 +2175,16 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   applyLocalEditStatus: (info: LocalEditInfo) => {
     const { localEdits, activeProfileId, currentPath } = get();
     const previous = localEdits.find((e) => e.id === info.id);
+    const uploaded = previous?.status === 'uploading' && info.status === 'synced';
+    const failed = info.status === 'error' && previous?.status !== 'error';
+    if (uploaded || failed) {
+      recordOperation({
+        kind: 'local_edit_sync',
+        profile: historyProfile(get, info.profile_id),
+        source: info.remote_path,
+        error: failed ? { type: 'Transfer', message: '', ...info.message } : undefined,
+      });
+    }
     set((state) => ({
       localEdits: upsertLocalEdit(state.localEdits, info),
       // A new conflict (e.g. another save while in conflict) prompts again.
@@ -1908,14 +2207,19 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   confirmCloseLocalEdits: async (profileId?: string) => {
     const edits = get().localEdits.filter((e) => profileId === undefined || e.profile_id === profileId);
-    const warning = closeSessionsWarning(edits);
-    if (!warning) return true;
+    const counts = closeSessionsWarning(edits);
+    if (!counts) return true;
+    const opts = { ns: 'transfers' } as const;
+    let warning = i18n.t('localEdit.closeConfirm.sessions', { ...opts, count: counts.sessions });
+    if (counts.unsynced > 0) {
+      warning += `\n\n${i18n.t('localEdit.closeConfirm.unsynced', { ...opts, count: counts.unsynced })}`;
+    }
     if (!isTauri()) return window.confirm(warning);
     return await ask(warning, {
-      title: 'Édition locale en cours',
+      title: i18n.t('localEdit.closeConfirm.title', opts),
       kind: 'warning',
-      okLabel: 'Continuer',
-      cancelLabel: 'Annuler',
+      okLabel: i18n.t('localEdit.closeConfirm.ok', opts),
+      cancelLabel: i18n.t('localEdit.closeConfirm.cancel', opts),
     });
   },
 
@@ -1942,8 +2246,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
         set({ isUpdateModalOpen: true });
       }
     } catch (err: any) {
-      console.warn('Erreur vérification mise à jour:', err);
-      const msg = errorMessage(err, 'Impossible de vérifier les mises à jour');
+      logger.warn('Update check failed:', err);
+      const msg = errorMessage(err, i18n.t('errors.checkFailed', { ns: 'updates' }));
       set({ isCheckingUpdate: false, updateCheckError: msg });
       if (notifyIfUpToDate) {
         set({ isUpdateModalOpen: true });
@@ -1979,3 +2283,24 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     set({ updateSnooze: null, dismissedUpdateVersion: null });
   },
 }));
+
+/**
+ * Subscribes a component to these fields only. Prefer it to `useOrbitStore()`, which redraws the
+ * component on every change of the store, i.e. continuously while files are transferred.
+ */
+export function useOrbitFields<K extends keyof OrbitState>(...keys: K[]): Pick<OrbitState, K> {
+  return useOrbitStore(
+    useShallow((state) => Object.fromEntries(keys.map((key) => [key, state[key]])) as Pick<OrbitState, K>)
+  );
+}
+
+// Every change of the transfers may settle an action of the history.
+useOrbitStore.subscribe((state, prev) => {
+  if (state.transfers !== prev.transfers || state.transferGroups !== prev.transferGroups) {
+    trackTransfers(state.transfers, state.transferGroups);
+  }
+});
+
+setHistoryRecordedListener(() =>
+  useOrbitStore.setState((state) => ({ historyRevision: state.historyRevision + 1 }))
+);

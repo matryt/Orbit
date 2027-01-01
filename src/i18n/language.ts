@@ -12,12 +12,6 @@ export const LANGUAGE_STORAGE_KEY = 'orbit_language';
 export const DEFAULT_LANGUAGE_PREFERENCE: LanguagePreference = 'system';
 /** Language used when the OS locale is not supported. */
 export const FALLBACK_LANGUAGE: SupportedLanguage = 'en';
-/**
- * Language forced while the UI is only partly translated (i18n phases 3b–4 pending).
- * The stored preference is left untouched so it applies again once this is set back to null,
- * which also re-enables the language selector.
- */
-export const LOCKED_LANGUAGE: SupportedLanguage | null = 'fr';
 
 type LanguageStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -47,14 +41,6 @@ export function loadLanguagePreference(
   } catch {
     return DEFAULT_LANGUAGE_PREFERENCE;
   }
-}
-
-/** Preference actually applied: the locked language when there is one, the user's choice otherwise. */
-export function effectiveLanguagePreference(
-  preference: LanguagePreference,
-  lock: SupportedLanguage | null = LOCKED_LANGUAGE
-): LanguagePreference {
-  return lock ?? preference;
 }
 
 export function saveLanguagePreference(

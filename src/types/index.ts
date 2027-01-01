@@ -1,4 +1,5 @@
-export type StorageType = 's3' | 'sftp';
+import type { BackendMessage } from '../lib/backendError';
+export type StorageType = 's3' | 'sftp' | 'k8s';
 
 export type ProxyType = 'socks5' | 'http';
 
@@ -51,6 +52,14 @@ export interface ConnectionProfile {
   useSudo?: boolean;
   bastion?: BastionConfig;
   proxy?: ProxyConfig;
+  /** Kubernetes only: kubeconfig context; absent = its current context. */
+  kubeContext?: string;
+  /** Kubernetes only: namespace to browse; absent = list every namespace. */
+  namespace?: string;
+  /** Kubernetes only: kubeconfig file; absent = kubectl's default. */
+  kubeconfigPath?: string;
+  /** Kubernetes only: kubectl binary; absent = looked up in the PATH. */
+  kubectlPath?: string;
   /** Sidebar folder (flat); absent = top level. See `lib/profileFolders.ts`. */
   folder?: string;
   /** Set by the backend: shared file this profile comes from (absent for local profiles). */
@@ -64,17 +73,17 @@ export interface ConnectionProfile {
 export interface SharedSourceStatus {
   path: string;
   profileCount: number;
-  error: string | null;
+  error: BackendMessage | null;
 }
 
 export interface SharedSourcesStatus {
   sources: SharedSourceStatus[];
-  warnings: string[];
+  warnings: BackendMessage[];
 }
 
 export interface SshConfigImportResult {
   profiles: ConnectionProfile[];
-  warnings: string[];
+  warnings: BackendMessage[];
 }
 
 export interface FileEntry {
@@ -149,6 +158,8 @@ export interface TransferItem {
   /** Folder transfer this file belongs to, if any. */
   groupId?: string;
   error?: string;
+  /** Raw backend error behind `error`, kept for the action history. */
+  errorDetail?: StoredError;
 }
 
 export interface ConnectionTestResult {
@@ -202,6 +213,20 @@ export interface S3ConnectParams {
   forcePathStyle?: boolean;
 }
 
+export interface K8sConnectParams {
+  profile_id: string;
+  kubeContext?: string;
+  namespace?: string;
+  kubeconfigPath?: string;
+  kubectlPath?: string;
+}
+
+/** What `k8s_open_terminal` runs in the external terminal (see `k8s/terminal.rs`). */
+export type K8sTerminalAction =
+  | { kind: 'shell' }
+  | { kind: 'logs' }
+  | { kind: 'portForward'; localPort: number; remotePort: number };
+
 export interface NavigationError {
   pane: 'remote' | 'local';
   path: string;
@@ -228,5 +253,108 @@ export interface TransferGroup {
   /** scanning: walking the source tree; ready: files enqueued; failed/cancelled before enqueuing. */
   phase: 'scanning' | 'ready' | 'failed' | 'cancelled';
   error?: string;
+  /** Raw backend error behind `error`, kept for the action history. */
+  errorDetail?: StoredError;
   paused?: boolean;
+  /** The folder itself on the source side. */
+  sourcePath?: string;
+  /** The folder created on the destination side. */
+  destPath?: string;
+}
+
+/** Answer of the history consent prompt and the size of the history. */
+/** Application-wide network settings (global proxy). The password stays in the keychain. */
+export interface NetworkSettings {
+  proxy: ProxyConfig;
+  /** Update check and update download go through the proxy. */
+  useForUpdates: boolean;
+  /** Connections without a proxy of their own (SFTP, S3) go through the proxy. */
+  useForConnections: boolean;
+  /** Hosts reached directly: exact names, or `.example.com` / `*.example.com`. */
+  bypass: string[];
+}
+
+export interface NetworkSettingsState {
+  settings: NetworkSettings;
+  hasPassword: boolean;
+}
+
+/** A known text editor found on this computer. */
+export interface DetectedEditor {
+  name: string;
+  path: string;
+}
+
+export interface EditorSettingsState {
+  /** Absolute path of the editor used by local edits, `null` for the system one. */
+  path: string | null;
+  /** The chosen editor is no longer installed at `path`. */
+  missing: boolean;
+  /** The saved choice could not be read: `path` is unknown. */
+  unreadable: boolean;
+  detected: DetectedEditor[];
+}
+
+/** Progress of an in-app update download. */
+export type UpdateInstallEvent =
+  | { event: 'Started'; data: { contentLength: number | null } }
+  | { event: 'Progress'; data: { chunkLength: number } }
+  | { event: 'Finished' };
+
+/** State of the in-app update install, as shown by the update dialog. */
+export type UpdateInstallPhase =
+  | { kind: 'idle' }
+  | { kind: 'downloading'; downloaded: number; total: number | null }
+  | { kind: 'installing' }
+  /** `version` is the release actually installed, which a later check may have superseded. */
+  | { kind: 'ready'; version: string }
+  | { kind: 'error'; message: string };
+
+export interface HistorySettings {
+  /** null until the user answers the consent prompt. */
+  enabled: boolean | null;
+  maxEntries: number;
+}
+
+export type HistoryActionKind = 'upload' | 'download' | 'delete' | 'rename' | 'copy' | 'chmod' | 'local_edit_sync';
+
+export type HistoryActionStatus = 'running' | 'success' | 'partial' | 'failed' | 'cancelled' | 'interrupted';
+
+/** A backend error as received (`{ type, message, code?, params? }`), translated when displayed. */
+export interface StoredError {
+  type: string;
+  message: string;
+  code?: string;
+  params?: Record<string, string>;
+}
+
+export interface HistoryFileFailure {
+  source: string;
+  destination?: string;
+  error: StoredError;
+}
+
+/** One user action and its outcome; a folder transfer is a single entry. */
+export interface HistoryEntry {
+  id: string;
+  kind: HistoryActionKind;
+  status: HistoryActionStatus;
+  /** Unix time in milliseconds. */
+  startedAt: number;
+  finishedAt: number | null;
+  profileId: string | null;
+  profileName: string | null;
+  storageType: string | null;
+  source: string;
+  destination: string | null;
+  isFolder: boolean;
+  filesTotal: number;
+  filesOk: number;
+  filesFailed: number;
+  bytes: number;
+  /** Failure of the action as a whole (e.g. the folder could not be listed). */
+  error: StoredError | null;
+  failures: HistoryFileFailure[];
+  /** Failed files beyond the detailed ones. */
+  failedOmitted: number;
 }

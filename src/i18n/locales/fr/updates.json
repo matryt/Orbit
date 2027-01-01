@@ -1,0 +1,61 @@
+{
+  "title": "Mise à jour d'Orbit",
+  "subtitle": "Vérification des versions GitHub",
+  "close": "Fermer",
+  "checking": "Recherche de mise à jour sur GitHub...",
+  "checkFailed": {
+    "title": "Impossible de vérifier les mises à jour",
+    "retry": "Réessayer"
+  },
+  "available": {
+    "title": "Nouvelle version disponible !",
+    "fromTo": "Passez de <current>v{{current}}</current> à <latest>{{latest}}</latest>",
+    "releaseNotes": "Notes de version ({{name}})",
+    "noReleaseNotes": "Aucune note de version spécifiée."
+  },
+  "size": {
+    "kb": "{{value}} Ko",
+    "mb": "{{value}} Mo"
+  },
+  "progress": {
+    "downloading": "Téléchargement de la mise à jour…",
+    "installing": "Installation en cours…"
+  },
+  "ready": {
+    "installed": "Orbit <version>v{{version}}</version> est installée. Redémarrez Orbit pour l'appliquer.",
+    "newerAvailable": "Une version plus récente ({{version}}) est sortie depuis : elle vous sera proposée après le redémarrage."
+  },
+  "errors": {
+    "noIntegratedUpdate": "Cette version ne propose pas encore de mise à jour intégrée. Téléchargez-la manuellement.",
+    "installFailed": "L'installation de la mise à jour a échoué.",
+    "relaunchFailed": "Redémarrage impossible. Relancez Orbit manuellement.",
+    "checkFailed": "Impossible de vérifier les mises à jour"
+  },
+  "transfersWarning": {
+    "onRestart_one": "{{count}} transfert en cours ou en attente sera interrompu au redémarrage.",
+    "onRestart_other": "{{count}} transferts en cours ou en attente seront interrompus au redémarrage.",
+    "onInstall_one": "{{count}} transfert en cours ou en attente sera interrompu : Orbit se fermera pendant l'installation.",
+    "onInstall_other": "{{count}} transferts en cours ou en attente seront interrompus : Orbit se fermera pendant l'installation."
+  },
+  "snooze": {
+    "later": "Plus tard",
+    "1h": "Dans 1 heure",
+    "24h": "Dans 24 heures",
+    "7d": "Dans 7 jours",
+    "version": "Ignorer cette version",
+    "disabledForVersion": "Rappels désactivés pour cette version.",
+    "disabledUntil": "Rappels désactivés jusqu'au {{date}}.",
+    "reactivate": "Réactiver"
+  },
+  "upToDate": {
+    "title": "Orbit est à jour",
+    "message": "Vous utilisez actuellement la version la plus récente (<version>v{{version}}</version>)."
+  },
+  "actions": {
+    "viewOnGitHub": "Voir sur GitHub",
+    "restartNow": "Redémarrer maintenant",
+    "downloadManually": "Télécharger manuellement",
+    "updating": "Mise à jour…",
+    "update": "Mettre à jour"
+  }
+}

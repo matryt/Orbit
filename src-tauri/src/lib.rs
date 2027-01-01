@@ -1,22 +1,34 @@
 #![allow(clippy::collapsible_if)]
+// Use the `log` macros: stderr is lost in an installed app.
+#![warn(clippy::print_stderr, clippy::print_stdout)]
 
 pub mod commands;
 pub mod config_service;
 pub mod connection_log;
+pub mod crash_log;
+pub mod editor_settings;
 pub mod error;
+pub mod history;
+pub mod k8s;
 pub mod keyring_service;
 pub mod local_edit;
 pub mod local_fs;
+pub mod logging;
 pub mod models;
+pub mod network_settings;
 pub mod provider;
+pub mod redact;
 pub mod s3;
 pub mod session;
 pub mod sftp;
 pub mod shared_config;
 pub mod terminal;
+pub mod timestamp;
 pub mod transfer;
 pub mod updater;
 pub mod walk;
+#[cfg(windows)]
+pub mod win_acl;
 
 use std::sync::Arc;
 
@@ -26,6 +38,8 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First: a panic during the startup must leave a trace too.
+    crash_log::install();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
@@ -34,19 +48,26 @@ pub fn run() {
         .manage(SessionManager::new())
         .manage(transfer::TransferManager::new())
         .manage(local_edit::LocalEditManager::new())
+        .manage(history::HistoryManager::new())
         .manage(Arc::new(HostKeyPromptManager::new()))
         .setup(|_app| {
+            logging::init(_app.handle());
             // Sessions do not survive a restart: drop copies left by a crash or forced quit.
             local_edit::purge_root(_app.handle());
+            // Actions still running when the previous run stopped never finished.
+            if let Err(err) = _app
+                .state::<history::HistoryManager>()
+                .mark_interrupted(_app.handle())
+            {
+                log::error!("Cannot update the action history: {err}");
+            }
 
             #[cfg(desktop)]
             _app.handle()
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
 
             #[cfg(any(target_os = "macos", target_os = "windows"))]
-            {
-                let window = _app.get_webview_window("main").unwrap();
-
+            if let Some(window) = _app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
                 {
                     use window_vibrancy::{NSVisualEffectMaterial, apply_vibrancy};
@@ -67,6 +88,9 @@ pub fn run() {
             commands::connect_sftp,
             commands::test_s3_connection,
             commands::connect_s3,
+            commands::test_k8s_connection,
+            commands::connect_k8s,
+            commands::k8s_open_terminal,
             commands::get_session_info,
             commands::respond_host_key_prompt,
             commands::get_pending_host_key_prompts,
@@ -111,6 +135,11 @@ pub fn run() {
             commands::local_copy,
             commands::local_dir_size,
             commands::check_app_update,
+            commands::install_app_update,
+            commands::network_get_settings,
+            commands::network_set_settings,
+            commands::editor_get_settings,
+            commands::editor_set_settings,
             commands::open_in_external_terminal,
             commands::storage_set_permissions,
             commands::local_set_permissions,
@@ -121,6 +150,13 @@ pub fn run() {
             commands::local_edit_resolve,
             commands::local_edit_close,
             commands::transfer_discard,
+            commands::history_get_settings,
+            commands::history_set_settings,
+            commands::history_record,
+            commands::history_list,
+            commands::history_clear,
+            commands::open_logs_dir,
+            commands::logs_dir_is_private,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -1,9 +1,10 @@
 //! Edit a remote file with a local text editor and upload it back on every save.
 //!
 //! Flow: the remote file is downloaded into a private working directory, opened with the
-//! system text editor, and the directory is watched. Each save produces a snapshot of the
-//! file (read once, then uploaded from that copy, never from the live working file) which is
-//! sent back to the server after checking that the remote file did not change in the meantime.
+//! chosen text editor (the system one by default), and the directory is watched. Each save
+//! produces a snapshot of the file (read once, then uploaded from that copy, never from the
+//! live working file) which is sent back to the server after checking that the remote file did
+//! not change in the meantime.
 //!
 //! Security notes:
 //! - Every directory is created `0700` and every file `0600` on Unix, under the app cache dir.
@@ -11,6 +12,8 @@
 //! - The file is always opened with a text editor (`open -t` on macOS, Notepad on Windows,
 //!   or an explicit text editor on Linux), never with the default handler of its extension,
 //!   so a remote `.sh`, `.command` or `.js` cannot be executed by opening it. Binary files are refused.
+//!   An editor chosen in the settings (see `editor_settings`) is likewise launched explicitly;
+//!   picking an actual text editor rather than an interpreter is up to the user.
 //! - The upload destination is the remote path recorded when the session was opened; it is
 //!   never derived from the local file name.
 //! - Disabled on elevated (sudo) sessions.
@@ -22,13 +25,13 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use serde::ser::SerializeMap;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Mutex, mpsc};
 
-use crate::error::{AppError, ErrorDetail, coded};
+use crate::editor_settings;
+use crate::error::{AppError, ErrorDetail, coded, internal};
 use crate::models::{RemoteFingerprint, TransferProgress};
 use crate::provider::StorageProvider;
 use crate::session::SessionManager;
@@ -69,52 +72,9 @@ pub struct LocalEditInfo {
     pub file_name: String,
     pub status: LocalEditStatus,
     /// Note about the current status (conflict cause, upload error...).
-    pub message: Option<StatusMessage>,
+    pub message: Option<ErrorDetail>,
     /// RFC 3339 timestamp of the last successful upload.
     pub last_synced_at: Option<String>,
-}
-
-/// Status note of a session, translated by the frontend like a backend error.
-///
-/// Serialized as `{ message, code?, params? }`: `code` is a key of the `errors` namespace,
-/// `message` the raw (technical) fallback shown when there is no code.
-#[derive(Debug, Clone)]
-pub struct StatusMessage(ErrorDetail);
-
-impl From<ErrorDetail> for StatusMessage {
-    fn from(detail: ErrorDetail) -> Self {
-        Self(detail)
-    }
-}
-
-impl From<&AppError> for StatusMessage {
-    fn from(err: &AppError) -> Self {
-        match err.code() {
-            Some(_) => Self(err.detail().clone()),
-            // Uncoded: keep the variant prefix of `Display` for context.
-            None => Self(err.to_string().into()),
-        }
-    }
-}
-
-impl StatusMessage {
-    pub fn code(&self) -> Option<&'static str> {
-        self.0.code
-    }
-}
-
-impl Serialize for StatusMessage {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("message", &self.0.message)?;
-        if let Some(code) = self.0.code {
-            map.serialize_entry("code", code)?;
-            if !self.0.params.is_empty() {
-                map.serialize_entry("params", &self.0.params)?;
-            }
-        }
-        map.end()
-    }
 }
 
 fn too_large() -> AppError {
@@ -250,13 +210,15 @@ impl LocalEditManager {
         profile_id: &str,
         remote_path: &str,
     ) -> Result<LocalEditInfo, AppError> {
+        // Checked first: no need to download the file if the chosen editor is gone.
+        let editor = editor_settings::chosen_editor(app)?;
         {
             let sessions = self.sessions.lock().await;
             if let Some(existing) = sessions.values().find(|s| {
                 let info = snapshot_info(&s.info);
                 info.profile_id == profile_id && info.remote_path == remote_path
             }) {
-                open_in_text_editor(&existing.editor_path)?;
+                open_in_text_editor(&existing.editor_path, editor.as_deref())?;
                 return Ok(snapshot_info(&existing.info));
             }
         }
@@ -355,7 +317,7 @@ impl LocalEditManager {
             },
         );
 
-        if let Err(e) = open_in_text_editor(&editor_path) {
+        if let Err(e) = open_in_text_editor(&editor_path, editor.as_deref()) {
             self.close(app, &id).await;
             return Err(e);
         }
@@ -390,7 +352,7 @@ pub fn root_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
     let cache = app
         .path()
         .app_cache_dir()
-        .map_err(|e| AppError::Io(format!("Cache directory not found: {e}").into()))?;
+        .map_err(|e| AppError::Io(internal(format!("Cache directory not found: {e}"))))?;
     Ok(cache.join("local-edit"))
 }
 
@@ -431,7 +393,7 @@ async fn prepare_session(
     download?;
 
     let content = read_regular_file(&editor_path)?
-        .ok_or_else(|| AppError::Io("Downloaded file is missing".into()))?;
+        .ok_or_else(|| AppError::Io(internal("Downloaded file is missing")))?;
     if looks_binary(&content) {
         return Err(AppError::InvalidPath(coded(
             "local_edit.binary_file",
@@ -525,13 +487,13 @@ impl Worker {
         snapshot_info(&self.info).status
     }
 
-    fn set_status(&self, status: LocalEditStatus, message: Option<StatusMessage>, synced: bool) {
+    fn set_status(&self, status: LocalEditStatus, message: Option<ErrorDetail>, synced: bool) {
         let snapshot = {
             let mut info = self.info.lock().unwrap_or_else(|p| p.into_inner());
             info.status = status;
             info.message = message;
             if synced {
-                info.last_synced_at = Some(chrono::Utc::now().to_rfc3339());
+                info.last_synced_at = Some(jiff::Timestamp::now().to_string());
             }
             info.clone()
         };
@@ -552,13 +514,10 @@ impl Worker {
             Ok(p) if p.is_elevated() => {
                 self.set_status(
                     LocalEditStatus::Error,
-                    Some(
-                        coded(
-                            "local_edit.elevated_upload_blocked",
-                            "Session switched to sudo mode: upload blocked",
-                        )
-                        .into(),
-                    ),
+                    Some(coded(
+                        "local_edit.elevated_upload_blocked",
+                        "Session switched to sudo mode: upload blocked",
+                    )),
                     false,
                 );
                 None
@@ -567,13 +526,10 @@ impl Worker {
             Err(_) => {
                 self.set_status(
                     LocalEditStatus::Error,
-                    Some(
-                        coded(
-                            "local_edit.disconnected",
-                            "Session disconnected: reconnect, then retry",
-                        )
-                        .into(),
-                    ),
+                    Some(coded(
+                        "local_edit.disconnected",
+                        "Session disconnected: reconnect, then retry",
+                    )),
                     false,
                 );
                 None
@@ -628,7 +584,7 @@ impl Worker {
                         "The file was modified on the server since it was opened",
                     )
                 };
-                self.set_status(LocalEditStatus::Conflict, Some(message.into()), false);
+                self.set_status(LocalEditStatus::Conflict, Some(message), false);
                 return;
             }
         }
@@ -701,7 +657,7 @@ impl Worker {
             end_transfer(&self.app, &transfer_id).await;
             let content = download.and_then(|()| {
                 read_regular_file(&snap_path)?
-                    .ok_or_else(|| AppError::Io("Downloaded file is missing".into()))
+                    .ok_or_else(|| AppError::Io(internal("Downloaded file is missing")))
             });
             let _ = std::fs::remove_file(&snap_path);
             let content = content?;
@@ -726,13 +682,10 @@ impl Worker {
                     self.baseline = Some(fingerprint);
                     self.set_status(
                         LocalEditStatus::Synced,
-                        Some(
-                            coded(
-                                "local_edit.reloaded",
-                                "Server version reloaded: reopen the file in the editor",
-                            )
-                            .into(),
-                        ),
+                        Some(coded(
+                            "local_edit.reloaded",
+                            "Server version reloaded: reopen the file in the editor",
+                        )),
                         true,
                     );
                 }
@@ -861,24 +814,39 @@ pub fn ensure_not_elevated(provider: &dyn StorageProvider) -> Result<(), AppErro
     Ok(())
 }
 
-/// Opens `path` with a text editor, whatever its extension.
-fn open_in_text_editor(path: &Path) -> Result<(), AppError> {
+/// Command opening `path` with an editor chosen in the settings.
+fn chosen_editor_command(editor: &Path, path: &Path) -> std::process::Command {
     #[cfg(target_os = "macos")]
     let mut cmd = {
+        // Application bundles are launched through `open`, which reuses a running instance.
+        let mut c = std::process::Command::new("open");
+        c.arg("-a").arg(editor);
+        c
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = std::process::Command::new(editor);
+    cmd.arg(path);
+    cmd
+}
+
+/// Command opening `path` with the system text editor.
+fn system_editor_command(path: &Path) -> Result<std::process::Command, AppError> {
+    #[cfg(target_os = "macos")]
+    let cmd = {
         // `-t` opens with the default *text editor*, not the handler of the extension.
         let mut c = std::process::Command::new("open");
         c.arg("-t").arg(path);
         c
     };
     #[cfg(target_os = "windows")]
-    let mut cmd = {
+    let cmd = {
         // An explicit editor: the default handler of `.js`, `.vbs`, `.bat`... executes them.
         let mut c = std::process::Command::new("notepad.exe");
         c.arg(path);
         c
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let mut cmd = {
+    let cmd = {
         let editor_str = resolve_linux_editor().ok_or_else(|| {
             AppError::Io(coded(
                 "local_edit.no_editor",
@@ -895,6 +863,15 @@ fn open_in_text_editor(path: &Path) -> Result<(), AppError> {
         c
     };
 
+    Ok(cmd)
+}
+
+/// Opens `path` with `editor`, or the system text editor, whatever its extension.
+fn open_in_text_editor(path: &Path, editor: Option<&Path>) -> Result<(), AppError> {
+    let mut cmd = match editor {
+        Some(editor) => chosen_editor_command(editor, path),
+        None => system_editor_command(path)?,
+    };
     let mut child = cmd.spawn().map_err(|e| {
         AppError::Io(
             coded(
@@ -936,7 +913,7 @@ pub fn sanitize_local_file_name(name: &str) -> String {
         out.pop();
     }
     if out.is_empty() || out == "." || out == ".." {
-        out = "fichier".into();
+        out = "file".into();
     }
 
     let stem = out
@@ -977,9 +954,10 @@ pub fn looks_binary(content: &[u8]) -> bool {
 fn create_private_dir(path: &Path) -> Result<(), AppError> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
-            return Err(AppError::InvalidPath(
-                format!("Unexpected path in the edit directory: {}", path.display()).into(),
-            ));
+            return Err(AppError::InvalidPath(internal(format!(
+                "Unexpected path in the edit directory: {}",
+                path.display()
+            ))));
         }
         Ok(_) => {}
         Err(_) => std::fs::create_dir_all(path)?,
@@ -1011,9 +989,10 @@ fn write_private_file(path: &Path, content: &[u8]) -> Result<(), AppError> {
     })();
     if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
-        return Err(AppError::Io(
-            format!("Cannot write {}: {e}", path.display()).into(),
-        ));
+        return Err(AppError::Io(internal(format!(
+            "Cannot write {}: {e}",
+            path.display()
+        ))));
     }
     Ok(())
 }
@@ -1033,9 +1012,10 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
     {
         if let Ok(meta) = std::fs::symlink_metadata(path) {
             if meta.file_type().is_symlink() {
-                return Err(AppError::InvalidPath(
-                    format!("Symbolic link refused: {}", path.display()).into(),
-                ));
+                return Err(AppError::InvalidPath(internal(format!(
+                    "Symbolic link refused: {}",
+                    path.display()
+                ))));
             }
         }
     }
@@ -1043,17 +1023,19 @@ pub fn read_regular_file(path: &Path) -> Result<Option<Vec<u8>>, AppError> {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
-            return Err(AppError::Io(
-                format!("Cannot read {}: {e}", path.display()).into(),
-            ));
+            return Err(AppError::Io(internal(format!(
+                "Cannot read {}: {e}",
+                path.display()
+            ))));
         }
     };
     // Checked on the open handle, so it describes exactly what is being read.
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Err(AppError::InvalidPath(
-            format!("Not a regular file: {}", path.display()).into(),
-        ));
+        return Err(AppError::InvalidPath(internal(format!(
+            "Not a regular file: {}",
+            path.display()
+        ))));
     }
     if meta.len() > MAX_EDIT_SIZE {
         return Err(too_large());
@@ -1073,29 +1055,15 @@ mod tests {
 
     #[test]
     fn status_message_serializes_like_a_backend_error() {
-        let coded_msg: StatusMessage = coded("local_edit.too_large", "too large")
-            .with("max", 20)
-            .into();
-        assert_eq!(coded_msg.code(), Some("local_edit.too_large"));
+        let status = ErrorDetail::from(&too_large());
         assert_eq!(
-            serde_json::to_value(&coded_msg).unwrap(),
+            serde_json::to_value(&status).unwrap(),
             serde_json::json!({
-                "message": "too large",
+                "message": status.message,
                 "code": "local_edit.too_large",
                 "params": { "max": "20" },
             })
         );
-
-        // Uncoded errors keep their variant prefix as raw text.
-        let uncoded = StatusMessage::from(&AppError::Sftp("broken pipe".into()));
-        assert_eq!(uncoded.code(), None);
-        assert_eq!(
-            serde_json::to_value(&uncoded).unwrap(),
-            serde_json::json!({ "message": "SFTP error: broken pipe" })
-        );
-
-        let from_coded_error = StatusMessage::from(&too_large());
-        assert_eq!(from_coded_error.code(), Some("local_edit.too_large"));
     }
 
     fn temp_dir() -> PathBuf {
@@ -1120,8 +1088,8 @@ mod tests {
 
     #[test]
     fn sanitize_handles_degenerate_names() {
-        assert_eq!(sanitize_local_file_name(""), "fichier");
-        assert_eq!(sanitize_local_file_name(".."), "fichier");
+        assert_eq!(sanitize_local_file_name(""), "file");
+        assert_eq!(sanitize_local_file_name(".."), "file");
         assert_eq!(sanitize_local_file_name("trailing. . "), "trailing");
     }
 
@@ -1225,6 +1193,19 @@ mod tests {
         let err = read_regular_file(&path).unwrap_err();
         assert!(matches!(err, AppError::Transfer(_)));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn chosen_editor_receives_the_file_as_a_single_argument() {
+        let cmd = chosen_editor_command(Path::new("/opt/My Editor.app"), Path::new("/tmp/a b.sh"));
+        let args: Vec<_> = cmd.get_args().collect();
+        if cfg!(target_os = "macos") {
+            assert_eq!(cmd.get_program(), "open");
+            assert_eq!(args, ["-a", "/opt/My Editor.app", "/tmp/a b.sh"]);
+        } else {
+            assert_eq!(cmd.get_program(), "/opt/My Editor.app");
+            assert_eq!(args, ["/tmp/a b.sh"]);
+        }
     }
 
     #[test]

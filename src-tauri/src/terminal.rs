@@ -5,14 +5,23 @@ use russh::keys::PrivateKey;
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::sha2::{Digest, Sha256};
 
+use crate::error::{AppError, ErrorDetail, coded};
 use crate::models::{BastionConfig, ConnectionProfile};
 use crate::sftp::host_key::{validate_ssh_host, validate_ssh_username};
 
 /// Rejects a host or user name that `ssh` / PuTTY could misread (option injection, line breaks).
-fn check_destination(label: &str, host: &str, user: Option<&str>) -> Result<(), String> {
-    validate_ssh_host(host).map_err(|e| format!("{label} : {e}"))?;
+fn check_destination(role: &str, host: &str, user: Option<&str>) -> Result<(), ErrorDetail> {
+    let invalid = |e: AppError| {
+        coded(
+            "terminal.destination_invalid",
+            format!("Invalid address ({role})"),
+        )
+        .with("role", role)
+        .with_cause(e)
+    };
+    validate_ssh_host(host).map_err(invalid)?;
     if let Some(u) = user {
-        validate_ssh_username(u).map_err(|e| format!("{label} : {e}"))?;
+        validate_ssh_username(u).map_err(invalid)?;
     }
     Ok(())
 }
@@ -51,9 +60,22 @@ pub fn posix_quote(arg: &str) -> String {
     format!("'{}'", arg.replace('\'', "'\\''"))
 }
 
-/// Échappe un argument pour PowerShell en l'entourant d'apostrophes simples (`' -> ''`).
+/// Échappe un argument pour PowerShell en l'entourant d'apostrophes simples.
+///
+/// PowerShell traite aussi les apostrophes typographiques `‘ ’ ‚ ‛` comme des délimiteurs de
+/// chaîne : chacune est doublée comme `'`, sinon elle fermerait la chaîne et la suite serait
+/// interprétée comme du code.
 pub fn powershell_quote(arg: &str) -> String {
-    format!("'{}'", arg.replace('\'', "''"))
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('\'');
+    for c in arg.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -77,7 +99,7 @@ pub fn is_shell_safe_destination(target: &str) -> bool {
 pub fn build_bastion_routing(
     bastion: &BastionConfig,
     all_profiles: &[ConnectionProfile],
-) -> Result<Option<BastionRouting>, String> {
+) -> Result<Option<BastionRouting>, ErrorDetail> {
     if !bastion.enabled {
         return Ok(None);
     }
@@ -93,7 +115,12 @@ pub fn build_bastion_routing(
         .or_else(|| b_prof.and_then(|p| p.host.as_deref()))
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Configuration de bastion invalide : aucun hôte spécifié".to_string())?;
+        .ok_or_else(|| {
+            coded(
+                "config.bastion_host_required",
+                "Invalid bastion configuration: no host",
+            )
+        })?;
 
     let user = bastion
         .username
@@ -102,7 +129,7 @@ pub fn build_bastion_routing(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    check_destination("Bastion", host, user)?;
+    check_destination("bastion", host, user)?;
 
     let port = bastion
         .port
@@ -135,9 +162,13 @@ pub fn build_bastion_routing(
         // OpenSSH runs ProxyCommand through a shell: `x$(cmd)@host` would run `cmd` locally.
         // Quoting depends on that shell (sh, cmd.exe...), so only plain names are accepted.
         if !is_shell_safe_destination(&target) {
-            return Err(format!(
-                "Bastion : l'utilisateur ou l'hôte {target:?} contient des caractères refusés avec une clé de bastion (lettres, chiffres et . _ - + @ : [ ] uniquement)."
-            ));
+            return Err(coded(
+                "terminal.bastion_unsafe",
+                format!(
+                    "Bastion destination {target:?} contains characters refused with a bastion key"
+                ),
+            )
+            .with("target", &target));
         }
         let escaped_target = target.replace('%', "%%");
         let proxy_cmd = format!("ssh -W %h:%p -i '{escaped_key}' -p {port} {escaped_target}");
@@ -164,11 +195,12 @@ pub fn build_ssh_args(
     profile: &ConnectionProfile,
     all_profiles: &[ConnectionProfile],
     remote_path: Option<&str>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ErrorDetail> {
     if profile.storage_type != "sftp" {
-        return Err(
-            "L'ouverture dans un terminal n'est supportée que pour les profils SFTP.".to_string(),
-        );
+        return Err(coded(
+            "terminal.sftp_only",
+            "Only SFTP profiles can be opened in a terminal",
+        ));
     }
 
     let host = profile
@@ -176,14 +208,14 @@ pub fn build_ssh_args(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Hôte SFTP manquant".to_string())?;
+        .ok_or_else(|| coded("config.host_empty", "The SFTP host is missing"))?;
 
     let username = profile
         .username
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    check_destination("Serveur cible", host, username)?;
+    check_destination("target", host, username)?;
 
     let port = profile.port.unwrap_or(22);
 
@@ -227,13 +259,10 @@ pub fn build_ssh_args(
 
     // Dans la syntaxe OpenSSH (ssh [options] [user@]hostname [command]),
     // les options (-t) DOIVENT obligatoirement précéder la cible (hostname).
-    let has_remote_cmd = match remote_path {
-        Some(path) if !path.is_empty() => {
-            args.push("-t".to_string());
-            true
-        }
-        _ => false,
-    };
+    let remote_dir = remote_path.filter(|path| !path.is_empty());
+    if remote_dir.is_some() {
+        args.push("-t".to_string());
+    }
 
     let target = match username {
         Some(user) => format!("{user}@{host}"),
@@ -244,8 +273,7 @@ pub fn build_ssh_args(
     args.push(target);
 
     // La commande distante suit le nom d'hôte cible.
-    if has_remote_cmd {
-        let path = remote_path.unwrap();
+    if let Some(path) = remote_dir {
         let escaped_path = escape_single_quotes(path);
         args.push(format!("cd '{}' && exec $SHELL -l", escaped_path));
     }
@@ -255,7 +283,17 @@ pub fn build_ssh_args(
 
 /// Formate la ligne de commande avec un quoting strict POSIX pour les scripts shells / macOS.
 pub fn format_posix_command_line(args: &[String]) -> String {
-    let mut parts = vec!["ssh".to_string()];
+    format_posix_command("ssh", args)
+}
+
+/// Like [`format_posix_command_line`] for any program; a program other than a plain word
+/// (an absolute path) is quoted too.
+pub fn format_posix_command(program: &str, args: &[String]) -> String {
+    let mut parts = vec![if is_plain_word(program) {
+        program.to_string()
+    } else {
+        posix_quote(program)
+    }];
     for arg in args {
         parts.push(posix_quote(arg));
     }
@@ -264,8 +302,26 @@ pub fn format_posix_command_line(args: &[String]) -> String {
 
 /// Formate la ligne de commande pour PowerShell sous Windows (évite l'interpolation locale de $SHELL).
 pub fn format_powershell_command_line(args: &[String]) -> String {
+    format_powershell_command("ssh", args)
+}
+
+/// Like [`format_powershell_command_line`] for any program.
+pub fn format_powershell_command(program: &str, args: &[String]) -> String {
+    let program = if is_plain_word(program) {
+        program.to_string()
+    } else {
+        powershell_quote(program)
+    };
     let quoted_args: Vec<String> = args.iter().map(|a| powershell_quote(a)).collect();
-    format!("& ssh @({})", quoted_args.join(", "))
+    format!("& {program} @({})", quoted_args.join(", "))
+}
+
+/// True for a bare command name (`ssh`, `kubectl`) that needs no quoting in any shell.
+fn is_plain_word(program: &str) -> bool {
+    !program.is_empty()
+        && program
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Escapes arguments for `wt.exe`, which splits its whole command line on `;` into separate
@@ -316,23 +372,38 @@ pub fn is_ppk_contents(contents: &str) -> bool {
 /// Une erreur de lecture du trousseau est remontée telle quelle, distincte d'une passphrase absente.
 pub fn ppk_to_openssh(
     contents: &str,
-    passphrase: impl FnOnce() -> Result<Option<String>, String>,
-) -> Result<impl std::ops::Deref<Target = String>, String> {
+    passphrase: impl FnOnce() -> Result<Option<String>, ErrorDetail>,
+) -> Result<impl std::ops::Deref<Target = String>, ErrorDetail> {
     let key = match PrivateKey::from_ppk(contents, None) {
         Ok(key) => key,
         Err(_) => {
             let pass = passphrase()?.filter(|p| !p.is_empty()).ok_or_else(|| {
-                "La clé PuTTY (.ppk) est protégée par une passphrase : enregistrez-la dans le profil pour ouvrir un terminal.".to_string()
+                coded("terminal.ppk_passphrase_required", "The PuTTY key (.ppk) is protected by a passphrase that is not saved in the profile")
             })?;
-            let key = PrivateKey::from_ppk(contents, Some(pass.clone()))
-                .map_err(|e| format!("Impossible de lire la clé PuTTY (.ppk) : {e}"))?;
-            key.encrypt(&mut getrandom::SysRng, &pass)
-                .map_err(|e| format!("Impossible de chiffrer la clé convertie : {e}"))?
+            let key = PrivateKey::from_ppk(contents, Some(pass.clone())).map_err(|e| {
+                coded(
+                    "terminal.ppk_unreadable",
+                    format!("Cannot read the PuTTY key (.ppk): {e}"),
+                )
+                .with("detail", e)
+            })?;
+            key.encrypt(&mut getrandom::SysRng, &pass).map_err(|e| {
+                coded(
+                    "terminal.ppk_conversion_failed",
+                    format!("Cannot encrypt the converted key: {e}"),
+                )
+                .with("detail", e)
+            })?
         }
     };
     // `to_openssh` renvoie un tampon effacé de la mémoire à sa libération.
-    key.to_openssh(LineEnding::LF)
-        .map_err(|e| format!("Impossible de convertir la clé PuTTY au format OpenSSH : {e}"))
+    key.to_openssh(LineEnding::LF).map_err(|e| {
+        coded(
+            "terminal.ppk_conversion_failed",
+            format!("Cannot convert the PuTTY key to OpenSSH: {e}"),
+        )
+        .with("detail", e)
+    })
 }
 
 /// Écrit une clé privée lisible uniquement par l'utilisateur courant, de façon atomique.
@@ -342,8 +413,9 @@ pub fn ppk_to_openssh(
 /// `ssh` lancé juste avant ne lit donc jamais une clé vide ou partielle, et un échec d'écriture
 /// laisse la copie précédente intacte.
 ///
-/// Sous Windows, le fichier hérite des ACL du profil utilisateur (`%LOCALAPPDATA%`), ce
-/// qu'OpenSSH accepte.
+/// Sous Windows, le fichier temporaire reçoit, avant d'être rempli, une ACL réservée à
+/// l'utilisateur courant : les ACL héritées du profil peuvent accorder l'accès à d'autres
+/// comptes (un administrateur sur un poste géré), et OpenSSH refuse alors la clé (#93).
 fn write_private_key_file(path: &Path, contents: &str) -> std::io::Result<()> {
     use std::io::Write;
 
@@ -363,6 +435,8 @@ fn write_private_key_file(path: &Path, contents: &str) -> std::io::Result<()> {
     }
 
     let result = options.open(&tmp).and_then(|mut file| {
+        #[cfg(windows)]
+        crate::win_acl::restrict_to_current_user(&tmp, false)?;
         file.write_all(contents.as_bytes())?;
         file.sync_all()?;
         drop(file);
@@ -376,16 +450,33 @@ fn write_private_key_file(path: &Path, contents: &str) -> std::io::Result<()> {
 
 /// Crée `dir` et vérifie qu'il est privé : un vrai dossier (pas un lien symbolique), appartenant
 /// à l'utilisateur courant, en mode `0700`. Toute vérification impossible est une erreur.
-fn ensure_private_dir(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir)
-        .map_err(|e| format!("Impossible de créer le dossier des clés converties : {e}"))?;
-    let meta = std::fs::symlink_metadata(dir)
-        .map_err(|e| format!("Impossible de vérifier le dossier des clés converties : {e}"))?;
+///
+/// Sous Windows, son ACL est remplacée par une entrée unique, héritable, pour l'utilisateur
+/// courant.
+fn ensure_private_dir(dir: &Path) -> Result<(), ErrorDetail> {
+    std::fs::create_dir_all(dir).map_err(|e| {
+        coded(
+            "terminal.ppk_conversion_failed",
+            format!("Cannot create the converted keys folder: {e}"),
+        )
+        .with("detail", e)
+    })?;
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| {
+        coded(
+            "terminal.ppk_conversion_failed",
+            format!("Cannot check the converted keys folder: {e}"),
+        )
+        .with("detail", e)
+    })?;
     if !meta.is_dir() {
-        return Err(format!(
-            "Le dossier des clés converties n'est pas un dossier : {}",
-            dir.display()
-        ));
+        return Err(coded(
+            "terminal.keys_folder_unsafe",
+            format!(
+                "The converted keys folder is not a folder: {}",
+                dir.display()
+            ),
+        )
+        .with("path", dir.display()));
     }
     #[cfg(unix)]
     {
@@ -393,14 +484,31 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
         // SAFETY: `geteuid` n'a pas de précondition et ne peut pas échouer.
         let uid = unsafe { libc::geteuid() };
         if meta.uid() != uid {
-            return Err(format!(
-                "Le dossier des clés converties n'appartient pas à l'utilisateur courant : {}",
-                dir.display()
-            ));
+            return Err(coded(
+                "terminal.keys_folder_unsafe",
+                format!(
+                    "The converted keys folder does not belong to the current user: {}",
+                    dir.display()
+                ),
+            )
+            .with("path", dir.display()));
         }
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("Impossible de protéger le dossier des clés converties : {e}"))?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| {
+            coded(
+                "terminal.ppk_conversion_failed",
+                format!("Cannot protect the converted keys folder: {e}"),
+            )
+            .with("detail", e)
+        })?;
     }
+    #[cfg(windows)]
+    crate::win_acl::restrict_to_current_user(dir, true).map_err(|e| {
+        coded(
+            "terminal.ppk_conversion_failed",
+            format!("Cannot protect the converted keys folder: {e}"),
+        )
+        .with("detail", e)
+    })?;
     Ok(())
 }
 
@@ -412,8 +520,8 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
 pub fn openssh_key_for(
     key_path: &str,
     out_dir: Option<&Path>,
-    passphrase: impl FnOnce() -> Result<Option<String>, String>,
-) -> Result<Option<PathBuf>, String> {
+    passphrase: impl FnOnce() -> Result<Option<String>, ErrorDetail>,
+) -> Result<Option<PathBuf>, ErrorDetail> {
     let resolved = resolve_home_path(key_path.trim());
     let Ok(contents) = std::fs::read_to_string(&resolved) else {
         return Ok(None);
@@ -423,8 +531,10 @@ pub fn openssh_key_for(
     }
 
     let out_dir = out_dir.ok_or_else(|| {
-        "Aucun dossier de cache utilisateur disponible pour convertir la clé PuTTY (.ppk)."
-            .to_string()
+        coded(
+            "terminal.no_cache_folder",
+            "No user cache folder to convert the PuTTY key (.ppk)",
+        )
     })?;
     let converted = ppk_to_openssh(&contents, passphrase)?;
     ensure_private_dir(out_dir)?;
@@ -433,8 +543,13 @@ pub fn openssh_key_for(
     let digest = Sha256::digest(resolved.as_bytes());
     let name: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
     let out_path = out_dir.join(format!("orbit-ppk-{name}"));
-    write_private_key_file(&out_path, &converted)
-        .map_err(|e| format!("Impossible d'écrire la clé convertie : {e}"))?;
+    write_private_key_file(&out_path, &converted).map_err(|e| {
+        coded(
+            "terminal.ppk_conversion_failed",
+            format!("Cannot write the converted key: {e}"),
+        )
+        .with("detail", e)
+    })?;
     Ok(Some(out_path))
 }
 
@@ -445,7 +560,7 @@ fn converted_keys_dir() -> Option<PathBuf> {
 }
 
 /// Lit un secret du trousseau : `Ok(None)` s'il est absent, `Err` si la lecture a échoué.
-pub type SecretLookup<'a> = &'a dyn Fn(&str) -> Result<Option<String>, String>;
+pub type SecretLookup<'a> = &'a dyn Fn(&str) -> Result<Option<String>, ErrorDetail>;
 
 /// Renvoie une copie du profil où les clés PuTTY (cible et bastion) sont remplacées par leur
 /// version OpenSSH. `passphrase_for` reçoit l'identifiant de trousseau du secret à lire ; il
@@ -455,7 +570,7 @@ pub fn prepare_profile_for_openssh(
     all_profiles: &[ConnectionProfile],
     out_dir: Option<&Path>,
     passphrase_for: SecretLookup,
-) -> Result<ConnectionProfile, String> {
+) -> Result<ConnectionProfile, ErrorDetail> {
     let mut prepared = profile.clone();
 
     if let Some(kp) = profile.key_path.as_deref().filter(|k| !k.trim().is_empty()) {
@@ -496,7 +611,11 @@ pub fn launch_terminal(
     all_profiles: &[ConnectionProfile],
     remote_path: Option<&str>,
     passphrase_for: SecretLookup,
-) -> Result<(), String> {
+    exit_hint: &str,
+) -> Result<(), ErrorDetail> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = exit_hint; // Only the macOS launcher script waits for a key.
+
     // Valide hôte et utilisateur (injection d'options) avant tout lancement, PuTTY compris.
     build_ssh_args(profile, all_profiles, remote_path)?;
 
@@ -512,7 +631,7 @@ pub fn launch_terminal(
 
     #[cfg(target_os = "macos")]
     {
-        launch_macos(&openssh_args?)
+        launch_macos(&format_posix_command_line(&openssh_args?), None, exit_hint)
     }
 
     #[cfg(target_os = "windows")]
@@ -522,7 +641,39 @@ pub fn launch_terminal(
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        launch_linux(&openssh_args?)
+        launch_linux("ssh", &openssh_args?, None)
+    }
+}
+
+/// Runs `program args...` in a new external terminal window (used for `kubectl`).
+///
+/// `path_env`, when given, becomes the `PATH` of the command, so the tools it starts (such
+/// as kubeconfig credential plugins) are found even when the app was launched without the
+/// user's shell `PATH`.
+pub fn launch_command(
+    program: &Path,
+    args: &[String],
+    path_env: Option<&std::ffi::OsStr>,
+    exit_hint: &str,
+) -> Result<(), ErrorDetail> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = exit_hint; // Only the macOS launcher script waits for a key.
+    let program = program.to_string_lossy();
+
+    #[cfg(target_os = "macos")]
+    {
+        launch_macos(&format_posix_command(&program, args), path_env, exit_hint)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = path_env; // Windows apps get the full user PATH.
+        launch_windows_command(&program, args)
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        launch_linux(&program, args, path_env)
     }
 }
 
@@ -530,13 +681,19 @@ pub fn launch_terminal(
 // Adaptateur macOS
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "macos")]
-fn launch_macos(ssh_args: &[String]) -> Result<(), String> {
+fn launch_macos(
+    posix_cmd: &str,
+    path_env: Option<&std::ffi::OsStr>,
+    exit_hint: &str,
+) -> Result<(), ErrorDetail> {
     let iterm_available = PathBuf::from("/Applications/iTerm.app").exists()
         || dirs::home_dir()
             .map(|h| h.join("Applications/iTerm.app").exists())
             .unwrap_or(false);
 
-    let posix_cmd = format_posix_command_line(ssh_args);
+    let path_line = path_env
+        .map(|p| format!("PATH={}; export PATH\n", posix_quote(&p.to_string_lossy())))
+        .unwrap_or_default();
 
     // Méthode 1 (Privilégiée) : Lancement natif via script .command avec `open`
     // Cette approche évite l'erreur AppleEvents -1743 (TCC / Privacy Automation)
@@ -548,15 +705,17 @@ fn launch_macos(ssh_args: &[String]) -> Result<(), String> {
     let script_filename = format!("orbit-ssh-{}-{now}.command", std::process::id());
     let script_path = temp_dir.join(script_filename);
 
+    let hint = posix_quote(exit_hint);
     let script_content = format!(
         "#!/bin/sh\n\
         rm -f \"$0\"\n\
+        {path_line}\
         {posix_cmd}\n\
         STATUS=$?\n\
         if [ $STATUS -ne 0 ]; then\n\
             echo \"\"\n\
-            echo \"La commande SSH s'est terminée avec le code $STATUS.\"\n\
-            echo \"Appuyez sur Entrée pour fermer cette fenêtre...\"\n\
+            echo \"[exit $STATUS]\"\n\
+            printf '%s\\n' {hint}\n\
             read -r _\n\
         fi\n"
     );
@@ -573,10 +732,21 @@ fn launch_macos(ssh_args: &[String]) -> Result<(), String> {
             .create_new(true)
             .mode(0o700)
             .open(&script_path)
-            .map_err(|e| format!("Impossible de créer le script temporaire pour Terminal: {e}"))?;
+            .map_err(|e| {
+                coded(
+                    "terminal.script_failed",
+                    format!("Cannot create the Terminal script: {e}"),
+                )
+                .with("detail", e)
+            })?;
 
-        file.write_all(script_content.as_bytes())
-            .map_err(|e| format!("Impossible d'écrire dans le script temporaire: {e}"))?;
+        file.write_all(script_content.as_bytes()).map_err(|e| {
+            coded(
+                "terminal.script_failed",
+                format!("Cannot write the Terminal script: {e}"),
+            )
+            .with("detail", e)
+        })?;
     }
 
     // Si iTerm2 est présent, tenter avec iTerm
@@ -618,8 +788,10 @@ fn launch_macos(ssh_args: &[String]) -> Result<(), String> {
         }
     }
 
-    // Méthode 2 : Fallback AppleScript si disponible et autorisé
-    let escaped_cmd = posix_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    // Méthode 2 : Fallback AppleScript si disponible et autorisé. Le PATH demandé est exporté
+    // comme dans le script .command (plugins d'identifiants de kubectl).
+    let fallback_cmd = format!("{}{posix_cmd}", path_line.replace('\n', " "));
+    let escaped_cmd = fallback_cmd.replace('\\', "\\\\").replace('"', "\\\"");
     let script = format!(
         "tell application \"Terminal\"\n\
             activate\n\
@@ -634,7 +806,10 @@ fn launch_macos(ssh_args: &[String]) -> Result<(), String> {
         }
     }
 
-    Err("Impossible d'ouvrir le terminal sous macOS (échec de open et osascript).".to_string())
+    Err(coded(
+        "terminal.launch_failed_macos",
+        "Cannot open a macOS terminal (open and osascript failed)",
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -643,9 +818,9 @@ fn launch_macos(ssh_args: &[String]) -> Result<(), String> {
 #[cfg(target_os = "windows")]
 fn launch_windows(
     profile: &ConnectionProfile,
-    openssh_args: Result<Vec<String>, String>,
+    openssh_args: Result<Vec<String>, ErrorDetail>,
     has_remote_path: bool,
-) -> Result<(), String> {
+) -> Result<(), ErrorDetail> {
     // Priorité 1 : Windows Terminal (`wt.exe -d . ssh ...`)
     let wt_found = find_in_path("wt").is_some()
         || dirs::data_local_dir()
@@ -718,10 +893,40 @@ fn launch_windows(
         return Ok(());
     }
 
-    Err(
-        "Impossible de lancer un terminal compatible sous Windows (Windows Terminal, PuTTY ou PowerShell requis)."
-            .to_string(),
-    )
+    Err(coded(
+        "terminal.launch_failed_putty",
+        "Cannot start a terminal (Windows Terminal, PuTTY or PowerShell required)",
+    ))
+}
+
+/// Opens `program args...` in Windows Terminal, or PowerShell when it is missing.
+#[cfg(target_os = "windows")]
+fn launch_windows_command(program: &str, args: &[String]) -> Result<(), ErrorDetail> {
+    let wt_found = find_in_path("wt").is_some()
+        || dirs::data_local_dir()
+            .map(|d| d.join("Microsoft\\WindowsApps\\wt.exe").exists())
+            .unwrap_or(false);
+    if wt_found {
+        let mut cmd = Command::new("wt.exe");
+        cmd.args(["-d", "."])
+            .arg(program.replace(';', "\\;"))
+            .args(escape_wt_args(args));
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    let ps_cmd = format_powershell_command(program, args);
+    if Command::new("powershell.exe")
+        .args(["-NoExit", "-Command", &ps_cmd])
+        .spawn()
+        .is_ok()
+    {
+        return Ok(());
+    }
+    Err(coded(
+        "terminal.launch_failed_windows",
+        "Cannot start a terminal (Windows Terminal or PowerShell required)",
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -818,18 +1023,30 @@ pub fn split_command_line(line: &str) -> Option<Vec<String>> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn spawn_linux_terminal(bin: &str, extra: &[&str], ssh_args: &[String]) -> bool {
-    Command::new(bin)
-        .args(extra)
+fn spawn_linux_terminal(
+    bin: &str,
+    extra: &[&str],
+    program: &str,
+    args: &[String],
+    path_env: Option<&std::ffi::OsStr>,
+) -> bool {
+    let mut cmd = Command::new(bin);
+    cmd.args(extra)
         .args(linux_terminal_exec_args(bin))
-        .arg("ssh")
-        .args(ssh_args)
-        .spawn()
-        .is_ok()
+        .arg(program)
+        .args(args);
+    if let Some(path) = path_env {
+        cmd.env("PATH", path);
+    }
+    cmd.spawn().is_ok()
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
+fn launch_linux(
+    program: &str,
+    args: &[String],
+    path_env: Option<&std::ffi::OsStr>,
+) -> Result<(), ErrorDetail> {
     // 1. Variable $TERMINAL si définie. Elle peut contenir des options, éventuellement entre
     //    guillemets (`alacritty -o 'font.size=12'`) ; une valeur mal formée est ignorée.
     if let Some(words) = std::env::var("TERMINAL")
@@ -838,7 +1055,7 @@ fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
     {
         if let Some((bin, rest)) = words.split_first() {
             let extra: Vec<&str> = rest.iter().map(String::as_str).collect();
-            if spawn_linux_terminal(bin, &extra, ssh_args) {
+            if spawn_linux_terminal(bin, &extra, program, args, path_env) {
                 return Ok(());
             }
         }
@@ -846,15 +1063,20 @@ fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
 
     // 2. Détection séquentielle des émulateurs courants
     for term in LINUX_TERMINALS {
-        if find_in_path(term).is_some() && spawn_linux_terminal(term, &[], ssh_args) {
+        if find_in_path(term).is_some() && spawn_linux_terminal(term, &[], program, args, path_env)
+        {
             return Ok(());
         }
     }
 
-    Err(format!(
-        "Aucun émulateur de terminal pris en charge n'a été détecté ({}). Définissez la variable $TERMINAL.",
-        LINUX_TERMINALS.join(", ")
-    ))
+    Err({
+        let terminals = LINUX_TERMINALS.join(", ");
+        coded(
+            "terminal.none_found",
+            format!("No supported terminal emulator found ({terminals})"),
+        )
+        .with("terminals", terminals)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -863,6 +1085,7 @@ fn launch_linux(ssh_args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::internal;
 
     #[test]
     fn test_split_command_line() {
@@ -928,6 +1151,10 @@ mod tests {
             use_sudo: false,
             bastion: None,
             proxy: None,
+            kube_context: None,
+            namespace: None,
+            kubeconfig_path: None,
+            kubectl_path: None,
             folder: None,
             shared_source: None,
             overridden_fields: Vec::new(),
@@ -975,7 +1202,7 @@ Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
 
     #[test]
     fn test_ppk_to_openssh_unencrypted() {
-        let out = ppk_to_openssh(PPK_ED25519, || -> Result<Option<String>, String> {
+        let out = ppk_to_openssh(PPK_ED25519, || -> Result<Option<String>, ErrorDetail> {
             panic!("clé non chiffrée")
         })
         .unwrap();
@@ -1003,7 +1230,7 @@ Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
         let Err(err) = ppk_to_openssh(PPK_ED25519_ENC, || Ok(None)) else {
             panic!("une clé chiffrée sans passphrase doit échouer");
         };
-        assert!(err.contains("passphrase"));
+        assert_eq!(err.code, "terminal.ppk_passphrase_required");
         assert!(ppk_to_openssh(PPK_ED25519_ENC, || Ok(Some("faux".into()))).is_err());
     }
 
@@ -1016,7 +1243,7 @@ Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
         let res = openssh_key_for(
             key.to_str().unwrap(),
             Some(&out),
-            || -> Result<Option<String>, String> { panic!("pas de trousseau") },
+            || -> Result<Option<String>, ErrorDetail> { panic!("pas de trousseau") },
         );
         assert_eq!(res.unwrap(), None);
         assert_eq!(
@@ -1093,11 +1320,10 @@ Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
 
     #[test]
     fn test_ppk_keyring_error_is_not_missing_passphrase() {
-        let Err(err) = ppk_to_openssh(PPK_ED25519_ENC, || Err("trousseau verrouillé".into()))
-        else {
+        let Err(err) = ppk_to_openssh(PPK_ED25519_ENC, || Err(internal("keychain locked"))) else {
             panic!("une erreur du trousseau doit être remontée");
         };
-        assert_eq!(err, "trousseau verrouillé");
+        assert_eq!(err, internal("keychain locked"));
     }
 
     #[test]
@@ -1179,6 +1405,11 @@ Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
     fn test_powershell_quote() {
         assert_eq!(powershell_quote("normal"), "'normal'");
         assert_eq!(powershell_quote("has 'quote'"), "'has ''quote'''");
+        // Typographic apostrophes close a PowerShell string too.
+        assert_eq!(
+            powershell_quote("ctx\u{2019}; calc; \u{2018}x\u{201A}\u{201B}"),
+            "'ctx\u{2019}\u{2019}; calc; \u{2018}\u{2018}x\u{201A}\u{201A}\u{201B}\u{201B}'"
+        );
     }
 
     #[test]
@@ -1423,14 +1654,14 @@ Private-MAC: 52fd00d4ef47ebc506e4e709486c0c6bc0606e24fe2c6cb1b3d168f4da238a66
         });
 
         let err = build_ssh_args(&prof, &[], None).unwrap_err();
-        assert!(err.contains("Configuration de bastion invalide"));
+        assert_eq!(err.code, "config.bastion_host_required");
     }
 
     #[test]
     fn test_build_ssh_args_rejects_s3() {
         let prof = create_dummy_profile("p7", "s3", Some("bucket"), None, None, None);
         let err = build_ssh_args(&prof, &[], None).unwrap_err();
-        assert!(err.contains("SFTP"));
+        assert_eq!(err.code, "terminal.sftp_only");
     }
 
     #[test]

@@ -2,6 +2,7 @@ import type { TransferGroup, TransferItem, WalkEntry } from '../types';
 import { joinPath, splitPath } from './transferConflicts.ts';
 import { isWindowsLocalPath, toWindowsSafeName } from './pathUtils.ts';
 import type { TransferRequest } from './transferConflicts.ts';
+import type { FolderCounts } from './liveTransfers.ts';
 import { isFinishedStatus } from './transferQueue.ts';
 
 export type GroupStatus =
@@ -86,28 +87,33 @@ export function needsConflictPlanning(direction: TransferItem['direction'], dest
   return destExists || direction === 'download';
 }
 
-/** Main label of the collapsed transfer indicator. */
-export function collapsedIndicatorLabel(running: number, queued: number, scanning: number): string {
-  // Only folder scans in progress: "0 transfert(s) en cours" would look like an idle queue.
-  if (running === 0 && queued === 0 && scanning > 0) {
-    return `Analyse de ${scanning} dossier${scanning > 1 ? 's' : ''}…`;
-  }
-  return `${running} transfert(s) en cours`;
+/** Translatable label of the collapsed transfer indicator (key in the `transfers` namespace). */
+export interface CollapsedIndicatorLabel {
+  key: 'indicator.running' | 'indicator.scanning';
+  params: { count: number };
 }
 
-type SettledTransfer = Pick<TransferItem, 'id' | 'groupId' | 'status'>;
+/** Main label of the collapsed transfer indicator. */
+export function collapsedIndicatorLabel(running: number, queued: number, scanning: number): CollapsedIndicatorLabel {
+  // Only folder scans in progress: "0 transfers in progress" would look like an idle queue.
+  if (running === 0 && queued === 0 && scanning > 0) {
+    return { key: 'indicator.scanning', params: { count: scanning } };
+  }
+  return { key: 'indicator.running', params: { count: running } };
+}
 
 /**
  * Whether the listing should be refreshed once `tx` has settled (`tx.status` is final).
- * `transfers` is the queue after that update.
+ * `folder` counts the files of its folder transfer after that update.
  */
-export function shouldRefreshAfterSettle(tx: SettledTransfer, transfers: SettledTransfer[]): boolean {
+export function shouldRefreshAfterSettle(
+  tx: Pick<TransferItem, 'groupId' | 'status'>,
+  folder: FolderCounts
+): boolean {
   if (tx.groupId === undefined) return tx.status === 'completed';
   // Inside a folder transfer, refresh once when its last file settles (whatever its outcome)
   // rather than per file, provided at least one file of the folder made it.
-  const siblings = transfers.filter((t) => t.groupId === tx.groupId && t.id !== tx.id);
-  if (siblings.some((t) => !isFinishedStatus(t.status))) return false;
-  return tx.status === 'completed' || siblings.some((t) => t.status === 'completed');
+  return folder.unfinished === 0 && folder.completed > 0;
 }
 
 const lastSegment =(relative: string) => relative.substring(relative.lastIndexOf('/') + 1);

@@ -35,26 +35,37 @@ export function profileActions(profile: ConnectionProfile): ProfileActions {
   return { canConnect: true, canEdit: true, canDuplicate: true, canDelete: true, canReset: false };
 }
 
+/** Localized words used to build a duplicate's name. */
+export interface DuplicateNameLabels {
+  /** Suffix word, e.g. `"copie"` / `"copy"`. */
+  copyLabel: string;
+  /** Base name used when the source name is blank. */
+  fallbackName: string;
+}
+
 /**
- * Suggests a non-colliding name when duplicating an existing profile:
- * `"Prod"` -> `"Prod (copie)"`, `"Prod (copie 2)"`, etc.
+ * Suggests a non-colliding name when duplicating an existing profile, e.g. with
+ * `copyLabel: "copy"`: `"Prod"` -> `"Prod (copy)"`, `"Prod (copy 2)"`, etc.
  */
 export function suggestDuplicateName(
   sourceName: string,
-  existingProfiles: Pick<ConnectionProfile, 'name'>[]
+  existingProfiles: Pick<ConnectionProfile, 'name'>[],
+  labels: DuplicateNameLabels
 ): string {
   const existing = new Set(existingProfiles.map((p) => p.name.trim().toLowerCase()));
-  const trimmed = sourceName.trim() || 'Connexion';
-  const base = trimmed.replace(/\s+\(copie(?:\s+\d+)?\)$/i, '').trim() || trimmed;
+  const copy = labels.copyLabel;
+  const escapedCopy = copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const trimmed = sourceName.trim() || labels.fallbackName;
+  const base = trimmed.replace(new RegExp(`\\s+\\(${escapedCopy}(?:\\s+\\d+)?\\)$`, 'i'), '').trim() || trimmed;
 
-  const first = `${base} (copie)`;
+  const first = `${base} (${copy})`;
   if (!existing.has(first.toLowerCase())) return first;
 
   let n = 2;
-  while (existing.has(`${base} (copie ${n})`.toLowerCase())) {
+  while (existing.has(`${base} (${copy} ${n})`.toLowerCase())) {
     n += 1;
   }
-  return `${base} (copie ${n})`;
+  return `${base} (${copy} ${n})`;
 }
 
 export interface SecretReuseInput {
@@ -106,7 +117,8 @@ export function computeSecretReuse(input: SecretReuseInput): SecretReuseFlags {
   }
 
   let main = false;
-  if (input.storedMain) {
+  // Kubernetes connections keep no secret: kubectl uses the kubeconfig's credentials.
+  if (input.storedMain && input.type !== 'k8s') {
     if (input.type === 's3') {
       main = isEdit || (norm(input.endpoint) === norm(source.endpoint) && norm(input.accessKey) === norm(source.accessKey));
     } else if (input.authType !== 'agent' && input.authType === (source.authType || 'key')) {
@@ -169,6 +181,7 @@ function connectionSignature(p: ConnectionProfile): string {
   return JSON.stringify([
     p.type, p.host, p.port, p.username, p.authType, p.keyPath, p.agentSocket, p.useSudo,
     p.endpoint, p.bucket, p.allBuckets, p.region, p.accessKey, p.bastion ?? null, p.proxy ?? null,
+    p.kubeContext, p.namespace, p.kubeconfigPath, p.kubectlPath,
   ]);
 }
 

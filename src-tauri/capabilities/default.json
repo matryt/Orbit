@@ -15,8 +15,8 @@
     "core:window:allow-set-theme",
     "opener:default",
     "dialog:default",
+    "log:default",
     "dialog:allow-open",
-    "updater:default",
     "process:allow-restart"
   ]
 }
