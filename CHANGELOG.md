@@ -5,7 +5,7 @@ Toutes les modifications notables apportées au projet Orbit sont documentées d
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [0.8.0] - 2027-01-01
 
 ### 🚀 Nouveautés
 
@@ -33,6 +33,11 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
   - La vérification des mises à jour et le téléchargement des mises à jour intégrées passent par ce proxy (le téléchargement est désormais piloté par le backend).
   - Option pour y faire passer aussi les connexions SFTP et S3 qui n'ont pas leur propre proxy, avec une liste d'hôtes joints directement (`localhost`, `.intranet.fr`, `*.lan`...). Un proxy défini dans une connexion reste prioritaire ; S3 n'accepte qu'un proxy HTTP.
 
+* **Historique des actions (facultatif)** :
+  - Orbit demande au premier lancement s'il doit garder un historique des transferts, suppressions, renommages, copies, changements de permissions et éditions locales. Rien n'est enregistré sans accord.
+  - Nouvel onglet à côté des transferts : filtre sur les problèmes, détail des fichiers en échec, nouvelle tentative pour les transferts échoués, rapport à copier et export JSON.
+  - De 10 à 1000 actions conservées (100 par défaut), uniquement sur l'ordinateur et sans aucun secret. L'historique peut être désactivé ou effacé dans les Réglages.
+
 * **Transferts simultanés réglables** :
   - Orbit transfère maintenant 8 fichiers à la fois au lieu de 3. Vers un serveur à 30 ms de latence, un dossier de petits fichiers s'envoie environ 2,6 fois plus vite et se reçoit environ 1,6 fois plus vite.
   - Une connexion Kubernetes reste à 3 au plus, car chaque transfert y lance son propre `kubectl`.
@@ -59,6 +64,19 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 * **Aperçu SFTP tronqué** : les fichiers de plus de 255 Kio n'étaient affichés qu'en partie ; l'aperçu lit maintenant jusqu'à la limite demandée.
 * **Dossiers sur SeaweedFS (S3)** : copier ou renommer un dossier créé explicitement échouait (`NoSuchKey`), et un dossier supprimé ou renommé restait affiché vide.
 * **Envoi vers un conteneur Kubernetes** : sur certains clusters (constaté avec k3s 1.36), l'envoi d'un fichier de plus de quelques dizaines de Kio échouait (« incomplete upload »).
+* **Accès au réseau local sur macOS** : les connexions vers des serveurs du réseau local échouaient même après avoir accordé l'autorisation. L'application est maintenant signée en entier (signature ad hoc), ce qui permet à macOS de la reconnaître.
+* **Clés PuTTY (`.ppk`) dans le terminal externe sous Windows** : la copie OpenSSH de la clé n'est plus accessible qu'à l'utilisateur courant. Sur certains postes gérés par une entreprise, elle héritait de droits trop larges et OpenSSH la refusait (« bad permissions »).
+
+### 🔒 Sécurité
+
+* **Dépendances** : `zbus` 5.19.3 (RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0752) et `zvariant` 5.15.2 (RUSTSEC-2026-0741). `chrono`, qui n'est plus maintenu (RUSTSEC-2026-0543), est remplacé par `jiff`.
+
+### 📦 Distribution
+
+* **WinGet** : Orbit s'installe sous Windows avec `winget install Matryt.Orbit`. Chaque nouvelle version est proposée automatiquement au dépôt WinGet lors de sa publication.
+* **Politique de confidentialité** : `PRIVACY.md` décrit les données gardées sur l'ordinateur et celles envoyées aux services choisis.
+
+---
 
 ## [0.7.0] - 2026-12-12
 

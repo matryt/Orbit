@@ -11,9 +11,6 @@
 
 ![Dragging a local folder onto an SFTP server, then previewing a remote file with Quick Look](docs/images/demo.gif)
 
-> [!NOTE]
-> This README describes the `develop` branch. Features marked 🆕 are not in v0.7.0: they will ship with the next release, or you can [build from source](#-local-development).
-
 ---
 
 ## 📸 Screenshots
@@ -21,7 +18,7 @@
 | | |
 | --- | --- |
 | **Dual pane and transfers**<br>![Local and remote panes side by side, with a folder upload in progress](docs/images/dual-pane.png) | **Quick Look**<br>![Preview of a remote YAML file](docs/images/quick-look.png) |
-| **S3, every bucket in one connection**<br>![Context menu of an S3 object, with the option to share a link](docs/images/s3.png) | **Kubernetes** 🆕<br>![Context menu of a pod: terminal, logs and port forward](docs/images/kubernetes.png) |
+| **S3, every bucket in one connection**<br>![Context menu of an S3 object, with the option to share a link](docs/images/s3.png) | **Kubernetes**<br>![Context menu of a pod: terminal, logs and port forward](docs/images/kubernetes.png) |
 | **Permissions and ownership**<br>![Permissions editor with a read, write and execute grid](docs/images/permissions.png) | **Light theme**<br>![SFTP folder in the light theme](docs/images/light-theme.png) |
 
 ---
@@ -32,7 +29,7 @@
 
 - 🔑 **SFTP**: password, SSH key (OpenSSH or PuTTY `.ppk`) or SSH agent (ssh-agent, 1Password, Secretive, Pageant). Supports bastions (ProxyJump), SOCKS5 and HTTP proxies, `known_hosts` verification and an optional sudo mode for protected files.
 - 🪣 **S3 and compatible storage**: AWS S3, Cloudflare R2, MinIO, Scaleway, Wasabi, Ceph... with custom endpoints and regions. Open a single bucket or browse all of them from one connection, and share files with presigned links (up to 7 days).
-- ☸️ **Kubernetes containers** 🆕: browse the files of running containers through your own `kubectl` and kubeconfig (namespaces → pods → containers → files), with upload, download, preview and local editing. Open a `kubectl exec` shell, follow logs or forward a port in your terminal. Containers need a `sh` shell (GNU or BusyBox).
+- ☸️ **Kubernetes containers**: browse the files of running containers through your own `kubectl` and kubeconfig (namespaces → pods → containers → files), with upload, download, preview and local editing. Open a `kubectl exec` shell, follow logs or forward a port in your terminal. Containers need a `sh` shell (GNU or BusyBox).
 - 🗂️ **Organized connections**: group them into collapsible folders, duplicate them, import them from `~/.ssh/config`, or export and import them as JSON without secrets.
 - 🌐 **Shared profiles**: read connections from JSON files, for example in a Git repository your team clones. See [Shared Profiles](#-shared-profiles).
 - 🔒 **Secrets in the OS keyring**: passwords, passphrases and secret keys go to the macOS Keychain, Windows Credential Manager or the Secret Service on Linux (GNOME Keyring, KWallet, KeePassXC). Never in plain text on disk.
@@ -40,9 +37,9 @@
 ### Files and transfers
 
 - 🖱️ **Drag & drop**: between the local and remote panes, or from Finder, Windows Explorer and Linux file managers.
-- ⚡ **Streaming transfers**: files and whole folders are streamed without being loaded into RAM, up to 3 at a time. Pause, resume and retry them; interrupted transfers pick up where they stopped. On a name conflict, replace, skip or keep both.
+- ⚡ **Streaming transfers**: files and whole folders are streamed without being loaded into RAM, 8 at a time by default (adjustable from 1 to 10). Pause, resume and retry them; interrupted transfers pick up where they stopped. On a name conflict, replace, skip or keep both.
 - 👁️ **Quick Look**: preview source code, JSON, YAML, Markdown, logs and other text files without saving them locally (first 2 MB).
-- ✏️ **Edit locally**: open a remote file in your system text editor, or in the one chosen in the settings 🆕 (VS Code, Zed, Sublime Text...). Every save is uploaded back, with conflict detection if the server copy changed meanwhile. The local copy lives in a private cache folder and is deleted when you finish, disconnect or quit. Not available in sudo mode.
+- ✏️ **Edit locally**: open a remote file in your system text editor, or in the one chosen in the settings (VS Code, Zed, Sublime Text...). Every save is uploaded back, with conflict detection if the server copy changed meanwhile. The local copy lives in a private cache folder and is deleted when you finish, disconnect or quit. Not available in sudo mode.
 - 🏷️ **Permissions and ownership**: change modes (grid or octal, including SUID, SGID and sticky bits), owner and group, recursively if needed.
 - 📂 **File operations**: create, rename, copy, duplicate and delete files and folders, or compute the size of a folder. S3 copies run server-side.
 - 💻 **Open in terminal**: start an SSH session in the current remote folder, in your usual terminal app.
@@ -50,9 +47,9 @@
 ### Application
 
 - 🪟 **Native look**: translucent sidebar on macOS, frameless window on Windows, GTK decorations on Linux. Light, dark or system theme.
-- 🌍 **English and French** 🆕: follows the system language, or the one chosen in the settings. v0.7.0 is in French only.
-- ⚙️ **Settings window** 🆕: theme, language, text editor, log files, global proxy, action history and updates in one place.
-- 🕘 **Action history** 🆕 (opt-in): keeps the last 10 to 1000 actions (100 by default) with their outcome and the files that failed. Retry failed files or copy a report for a bug. Stored locally only, never with secrets.
+- 🌍 **English and French**: follows the system language, or the one chosen in the settings.
+- ⚙️ **Settings window**: theme, language, text editor, log files, global proxy, action history and updates in one place.
+- 🕘 **Action history** (opt-in): keeps the last 10 to 1000 actions (100 by default) with their outcome and the files that failed. Retry failed files or copy a report for a bug. Stored locally only, never with secrets.
 - 🔄 **In-app updates**: signed updates installed from within Orbit, which you can postpone or skip.
 
 ### Keyboard shortcuts
@@ -68,7 +65,7 @@
 | `Cmd/Ctrl + D` | Duplicate |
 | `Cmd/Ctrl + F` | Filter the current folder |
 | `Cmd/Ctrl + B` | Toggle the dual pane |
-| `Cmd/Ctrl + ,` 🆕 | Settings |
+| `Cmd/Ctrl + ,` | Settings |
 | `Escape` | Cancel a drag, clear the filter or close Quick Look |
 
 ---
@@ -128,6 +125,16 @@ xattr -cr /Applications/Orbit.app
 
 ### Windows (10 / 11)
 
+With [WinGet](https://learn.microsoft.com/windows/package-manager/winget/):
+
+```powershell
+winget install Matryt.Orbit
+```
+
+A new version can take a few days to reach WinGet, because each one is reviewed there. Orbit's in-app updates do not depend on it.
+
+Or with the installer:
+
 1. Download the Windows installer (`Orbit_x.x.x_x64-setup.exe`).
 2. Run the installer and launch Orbit from the Start menu.
 
@@ -168,7 +175,7 @@ Orbit releases include cryptographic SHA-256 checksums and GitHub Artifact Attes
 
 ## 🐞 Logs & Bug Reports
 
-Since the release after v0.7.0 🆕, Orbit writes its errors to log files on your computer. **Nothing is ever sent automatically.** Open their folder from *Settings → General → Open the log folder*, or directly if Orbit does not start:
+Since v0.8.0, Orbit writes its errors to log files on your computer. **Nothing is ever sent automatically.** Open their folder from *Settings → General → Open the log folder*, or directly if Orbit does not start:
 
 | System | Folder |
 | --- | --- |
