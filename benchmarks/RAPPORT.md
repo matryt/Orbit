@@ -382,9 +382,25 @@ Avant et après, exécutions alternées, médianes de 3 (9 pour l'interface à 0
 La machine était plus rapide que pour la section précédente : ne comparer que les colonnes d'un même tableau.
 Sur une connexion lente (4,8 et 20 Mbit/s, un essai par cas), le débit et l'ouverture des dossiers ne changent pas.
 
+## Après le sixième correctif : parties S3 gardées une seule fois
+
+Orbit lisait chaque partie de 8 Mio dans un tampon réutilisé, puis en donnait une copie au SDK S3. Il lui donne
+maintenant le tampon lui-même et en crée un autre pour la partie suivante. Envoi de 8 × 64 Mio, moteur seul,
+pic de mémoire (RSS), médiane [min - max] de 5 exécutions alternées :
+
+| Envois simultanés, latence | Avant (Mio) | Après (Mio) |
+|---|---|---|
+| 1, 0 ms | 60 [59 - 62] | **44** [43 - 44] |
+| 3, 0 ms | 130 [122 - 140] | **106** [90 - 114] |
+| 8, 0 ms | 211 [202 - 219] | **170** [154 - 194] |
+| 8, 30 ms | 219 [210 - 242] | **162** [139 - 184] |
+
+Le débit ne change pas : 119 et 117 Mio/s pour un envoi à la fois (15 exécutions chacun), 305 et 305 pour 8 à
+0 ms, 267 et 258 pour 8 à 30 ms (5 exécutions).
+
 ## Ce qu'on peut dire en public
 
-À jour après les cinq correctifs. « Par rapport à avant » désigne Orbit 0.7.0.
+À jour après les six correctifs. « Par rapport à avant » désigne Orbit 0.7.0.
 
 **Honnête aujourd'hui**, en citant la méthode :
 - « Vers un serveur éloigné, les gros fichiers partent environ 5 fois plus vite qu'avant et arrivent environ
