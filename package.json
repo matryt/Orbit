@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "test": "node --experimental-strip-types --test src/**/*.test.ts",
     "preview": "vite preview",
+    "site": "node site/build.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

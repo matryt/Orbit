@@ -24,8 +24,10 @@ nav{display:flex;align-items:center;gap:clamp(16px,2.4vw,32px);font-size:15px}
 nav a{padding-block:10px;text-decoration:none}
 nav a:hover{color:var(--ink)}
 .brand{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:19px;font-weight:620;text-decoration:none}
-button{min-height:40px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--ink);font:500 14px Inter,system-ui,sans-serif;cursor:pointer}
-button:hover{background:#232738}
+button,.lang{min-height:40px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--ink);font:500 14px Inter,system-ui,sans-serif;cursor:pointer}
+button:hover,.lang:hover{background:#232738}
+
+nav .lang{display:inline-flex;align-items:center;padding-block:0}
 
 .button{display:inline-flex;align-items:center;min-height:48px;padding:10px 22px;border-radius:10px;background:var(--brand-deep);color:#fff;font-weight:580;text-decoration:none}
 .button:hover{background:var(--brand)}
