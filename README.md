@@ -7,7 +7,7 @@
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
 
-**Orbit** is a lightweight desktop client for **SFTP**, **S3** and **Kubernetes containers**, on macOS, Windows and Linux. Inspired by **Transmit**, **Linear** and **Raycast**, and built with Tauri v2, Rust and React, it aims to replace tools like Cyberduck and FileZilla with something fast, minimalist and developer-friendly.
+**Orbit** is a desktop client for **SFTP**, **S3** and **Kubernetes containers**, on macOS, Windows and Linux. Inspired by **Transmit**, **Linear** and **Raycast**, and built with Tauri v2, Rust and React, it aims to replace tools like Cyberduck and FileZilla with something fast, minimalist and developer-friendly. Its transfer engine is written in Rust and used less than 20 MiB of memory in [our SFTP benchmark](benchmarks/RAPPORT.md).
 
 ![Dragging a local folder onto an SFTP server, then previewing a remote file with Quick Look](docs/images/demo.gif)
 
@@ -38,7 +38,7 @@
 ### Files and transfers
 
 - 🖱️ **Drag & drop**: between the local and remote panes, or from Finder, Windows Explorer and Linux file managers.
-- ⚡ **Streaming transfers**: files and whole folders are streamed without being loaded into RAM, 8 at a time by default (adjustable from 1 to 10). Pause, resume and retry them; interrupted transfers pick up where they stopped. On a name conflict, replace, skip or keep both.
+- ⚡ **Streaming transfers**: files and whole folders are streamed without being loaded into RAM, 8 at a time by default (adjustable from 1 to 10). Pause, resume and retry them; interrupted SFTP and S3 transfers pick up where they stopped, while Kubernetes ones start the file again. On a name conflict, replace, skip or keep both.
 - 👁️ **Quick Look**: preview source code, JSON, YAML, Markdown, logs and other text files without saving them locally (first 2 MB), and images up to 32 MB (JPEG, PNG, WebP, GIF, SVG... and HEIC on macOS).
 - ✏️ **Edit locally**: open a remote file in your system text editor, or in the one chosen in the settings (VS Code, Zed, Sublime Text...). Every save is uploaded back, with conflict detection if the server copy changed meanwhile. The local copy lives in a private cache folder and is deleted when you finish, disconnect or quit. Not available in sudo mode.
 - 🏷️ **Permissions and ownership**: change modes (grid or octal, including SUID, SGID and sticky bits), owner and group, recursively if needed.

@@ -73,6 +73,10 @@ interface ContextMenuState {
   file: FileEntry | null;
 }
 
+/** Name, size, owner, date and permissions: shared by the header and every row. */
+const COLUMNS =
+  'grid grid-cols-[minmax(0,4.2fr)_minmax(0,1.6fr)_minmax(0,1.9fr)_minmax(0,2.2fr)_minmax(0,1.8fr)] gap-x-3';
+
 export const ExplorerView: React.FC<ExplorerViewProps> = ({
   files,
   currentPath,
@@ -973,12 +977,12 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       {/* Table Header with interactive column sorting */}
       <div
         onKeyDown={(e) => e.stopPropagation()}
-        className="grid grid-cols-12 gap-x-3 px-4 py-2 text-[11px] font-medium text-fg-subtle uppercase tracking-wider border-b border-border-subtle bg-surface/30 select-none"
+        className={`${COLUMNS} px-4 py-2 text-[11px] font-medium text-fg-subtle uppercase tracking-wider border-b border-border-subtle bg-surface/30 select-none`}
       >
         <button
           type="button"
           onClick={() => handleSort('name')}
-          className="col-span-5 flex items-center gap-1.5 hover:text-fg transition-colors text-left group"
+          className="flex items-center gap-1.5 hover:text-fg transition-colors text-left group"
           title={t('sortBy.name')}
         >
           <span className={sortColumn === 'name' ? 'text-fg font-semibold' : ''}>{t('columns.name')}</span>
@@ -996,7 +1000,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         <button
           type="button"
           onClick={() => handleSort('size')}
-          className="col-span-2 flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
+          className="flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
           title={t('sortBy.size')}
         >
           {sortColumn === 'size' ? (
@@ -1014,7 +1018,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         <button
           type="button"
           onClick={() => handleSort('owner')}
-          className="col-span-2 flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
+          className="flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
           title={t('sortBy.owner')}
         >
           {sortColumn === 'owner' ? (
@@ -1032,7 +1036,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         <button
           type="button"
           onClick={() => handleSort('mtime')}
-          className="col-span-2 flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
+          className="flex items-center justify-end gap-1.5 hover:text-fg transition-colors group text-right"
           title={t('sortBy.mtime')}
         >
           {sortColumn === 'mtime' ? (
@@ -1050,7 +1054,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         <button
           type="button"
           onClick={() => handleSort('permissions')}
-          className="col-span-1 flex items-center justify-end gap-1 hover:text-fg transition-colors group text-right font-mono"
+          className="flex items-center justify-end gap-1 hover:text-fg transition-colors group text-right font-mono"
           title={t('sortBy.permissions')}
         >
           {sortColumn === 'permissions' ? (
@@ -1155,16 +1159,16 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         {currentPath !== '/' && currentPath !== '' && (
           <div
             onDoubleClick={handleGoUp}
-            className="grid grid-cols-12 gap-x-3 px-3 py-1.5 rounded text-xs text-fg-muted hover:bg-surface-hover hover:text-fg cursor-pointer items-center transition-colors"
+            className={`${COLUMNS} px-3 py-1.5 rounded text-xs text-fg-muted hover:bg-surface-hover hover:text-fg cursor-pointer items-center transition-colors`}
           >
-            <div className="col-span-5 flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5">
               <FolderUp className="w-4 h-4 text-fg-subtle" />
               <span className="font-mono text-fg-muted">..</span>
             </div>
-            <div className="col-span-2 text-right text-fg-subtle font-mono text-[11px]">{t('list.parentFolder')}</div>
-            <div className="col-span-2 text-right text-fg-subtle font-mono text-[11px]">--</div>
-            <div className="col-span-2 text-right text-fg-subtle text-[11px]">--</div>
-            <div className="col-span-1 text-right text-fg-subtle font-mono text-[10px]">--</div>
+            <div className="flex justify-end whitespace-nowrap text-fg-subtle font-mono text-[11px]">{t('list.parentFolder')}</div>
+            <div className="text-right text-fg-subtle font-mono text-[11px]">--</div>
+            <div className="text-right text-fg-subtle text-[11px]">--</div>
+            <div className="text-right text-fg-subtle font-mono text-[10px]">--</div>
           </div>
         )}
 
@@ -1246,7 +1250,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                 onClick={(e) => onSelect(file.path, e.metaKey || e.ctrlKey)}
                 onDoubleClick={() => handleRowDoubleClick(file)}
                 onContextMenu={(e) => handleRowContextMenu(e, file)}
-                className={`grid grid-cols-12 gap-x-3 px-3 py-1.5 rounded text-xs items-center cursor-pointer transition-colors select-none ${isHoveredTarget
+                className={`${COLUMNS} px-3 py-1.5 rounded text-xs items-center cursor-pointer transition-colors select-none ${isHoveredTarget
                     ? 'ring-2 ring-indigo-500 bg-indigo-500/20 dark:bg-indigo-500/25 text-fg font-medium'
                     : isSelected
                       ? 'bg-indigo-600/15 dark:bg-indigo-600/20 text-fg border border-indigo-500/35 dark:border-indigo-500/30 font-medium'
@@ -1254,7 +1258,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   }`}
               >
                 {/* Name */}
-                <div className="col-span-5 flex items-center gap-2.5 min-w-0 pr-2">
+                <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <FileIcon name={file.name} isDir={file.is_dir} />
                   <span className="truncate">{file.name}</span>
                 </div>
@@ -1281,7 +1285,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                   }
                   return (
                     <div
-                      className={`col-span-2 text-right font-mono text-[11px] ${dirSize && dirSize !== 'error' ? 'text-sky-600 dark:text-sky-300' : 'text-fg-muted'}`}
+                      className={`text-right font-mono text-[11px] whitespace-nowrap ${dirSize && dirSize !== 'error' ? 'text-sky-600 dark:text-sky-300' : 'text-fg-muted'}`}
                       title={tooltip}
                     >
                       {dirSize === 'loading' ? (
@@ -1295,7 +1299,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
                 {/* Owner / Group */}
                 <div
-                  className="col-span-2 text-right font-mono text-[11px] text-fg-muted truncate"
+                  className="text-right font-mono text-[11px] text-fg-muted truncate"
                   title={file.owner ? `${file.owner}${file.group ? `:${file.group}` : ''}` : undefined}
                 >
                   {file.owner ? `${file.owner}${file.group ? `:${file.group}` : ''}` : '--'}
@@ -1303,14 +1307,17 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
 
                 {/* Modified date */}
                 <div
-                  className="col-span-2 text-right text-[11px] text-fg-muted"
+                  className="text-right text-[11px] text-fg-muted truncate"
                   title={formatDateTimeFull(file.modified_at, locale)}
                 >
                   {formatDate(file.modified_at, undefined, locale)}
                 </div>
 
                 {/* Permissions / Attr */}
-                <div className="col-span-1 text-right font-mono text-[10px] text-fg-subtle">
+                <div
+                  className="text-right font-mono text-[10px] text-fg-subtle truncate"
+                  title={file.permissions || (file.is_dir ? 'drwxr-xr-x' : '-rw-r--r--')}
+                >
                   {file.permissions || (file.is_dir ? 'drwxr-xr-x' : '-rw-r--r--')}
                 </div>
               </div>
@@ -1320,8 +1327,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
       </div>
 
       {/* Bottom status bar for the pane */}
-      <div className="h-6 px-3 bg-surface-muted/40 border-t border-border-subtle flex items-center justify-between text-[11px] text-fg-subtle font-mono">
-        <div className="flex items-center gap-2">
+      <div className="h-6 px-3 bg-surface-muted/40 border-t border-border-subtle flex items-center justify-between gap-4 text-[11px] text-fg-subtle font-mono whitespace-nowrap overflow-hidden">
+        <div className="flex items-center gap-2 flex-shrink-0">
           <span>
             {t('status.items', { count: files.length })}
             {searchQuery.trim() ? ` ${t('status.filtered')}` : ''}
@@ -1334,10 +1341,10 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             })}
           </span>
         </div>
-        <div className="flex items-center gap-3">
-          <span>{t('status.hintMenu')}</span>
-          <span>•</span>
-          <span>{t('status.hintPreview')}</span>
+        <div className="min-w-0 truncate">
+          {t('status.hintMenu')}
+          <span className="mx-3">•</span>
+          {t('status.hintPreview')}
         </div>
       </div>
 

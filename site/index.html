@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<title>{{pageTitle}}</title>
+<meta name="description" content="{{description}}">
+<link rel="canonical" href="{{url}}">
+<link rel="alternate" hreflang="en" href="{{site}}/">
+<link rel="alternate" hreflang="fr" href="{{site}}/fr/">
+<link rel="alternate" hreflang="x-default" href="{{site}}/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{pageTitle}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:url" content="{{url}}">
+<meta property="og:image" content="{{site}}/img/share-{{lang}}.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0c0d12">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="{{root}}img/logo.svg">
+<link rel="stylesheet" href="{{root}}style.css">
+</head>
+<body>
+
+<header class="band">
+  <a class="brand" href="#top"><img src="{{root}}img/logo.svg" alt="" width="36" height="36">Orbit</a>
+  <nav>
+    <a class="wide" href="#features">{{navFeatures}}</a>
+    <a class="wide" href="#speed">{{navSpeed}}</a>
+    <a class="wide" href="#download">{{navDownload}}</a>
+    <a href="https://github.com/matryt/Orbit">GitHub</a>
+    <a class="lang" href="{{otherHref}}" lang="{{otherLang}}" hreflang="{{otherLang}}">{{otherName}}</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<section class="hero band">
+  <svg class="sky" viewBox="0 0 1440 900" aria-hidden="true">
+    <defs>
+      <radialGradient id="glow" cx="1040" cy="620" r="620" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#6366f1" stop-opacity=".42"/><stop offset="1" stop-color="#6366f1" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="1440" height="900" fill="url(#glow)"/>
+    <g fill="none" stroke="#a5a8ff">
+      <circle cx="1040" cy="620" r="270" stroke-opacity=".5" stroke-width="2"/>
+      <circle cx="1040" cy="620" r="400" stroke-opacity=".34" stroke-width="2"/>
+      <circle cx="1040" cy="620" r="530" stroke-opacity=".2" stroke-width="2"/>
+    </g>
+    <g class="sats">
+      <circle cx="960" cy="362" r="17" fill="#38bdf8"/><text x="988" y="368">SFTP</text>
+      <circle cx="1120" cy="228" r="20" fill="#f59e0b"/><text x="1150" y="234">S3</text>
+      <circle cx="904" cy="108" r="13" fill="#a78bfa"/><text x="928" y="114">Kubernetes</text>
+    </g>
+  </svg>
+  <div class="pitch">
+    <h1>{{title}}</h1>
+    <p>{{lead}}</p>
+    <div class="actions">
+      <a class="button" id="get" href="#download" data-win="{{getWin}}" data-mac="{{getMac}}" data-linux="{{getLinux}}">{{getAny}}</a>
+      <a class="plain" href="#download" id="others" hidden>{{others}}</a>
+    </div>
+  </div>
+  <img class="window" src="{{root}}img/window-{{lang}}.webp" width="1920" height="1080" alt="{{altWindow}}">
+</section>
+
+<section class="band" id="features">
+  <h2>{{protoTitle}}</h2>
+  <div class="protocols">
+    <article class="sftp">
+      <img src="{{root}}img/sftp-{{lang}}.webp" width="560" height="420" loading="lazy" alt="{{altSftp}}">
+      <h3>SFTP</h3>
+      <p>{{sftp}}</p>
+    </article>
+    <article class="s3">
+      <img src="{{root}}img/s3-{{lang}}.webp" width="560" height="420" loading="lazy" alt="{{altS3}}">
+      <h3>S3</h3>
+      <p>{{s3}}</p>
+    </article>
+    <article class="k8s">
+      <img src="{{root}}img/kubernetes-{{lang}}.webp" width="560" height="420" loading="lazy" alt="{{altK8s}}">
+      <h3>Kubernetes</h3>
+      <p>{{k8s}}</p>
+    </article>
+  </div>
+</section>
+
+<section class="band day">
+  <h2>{{dayTitle}}</h2>
+  <video id="demo" poster="{{root}}img/demo-{{lang}}.webp" width="1440" height="810" muted loop playsinline controls preload="metadata" aria-label="{{altDemo}}"><source src="{{root}}img/demo-{{lang}}.webm" type="video/webm"><source src="{{root}}img/demo-{{lang}}.mp4" type="video/mp4"></video>
+  <dl>
+    <div><dt>{{f1t}}</dt><dd>{{f1}}</dd></div>
+    <div><dt>{{f2t}}</dt><dd>{{f2}}</dd></div>
+    <div><dt>{{f3t}}</dt><dd>{{f3}}</dd></div>
+    <div><dt>{{f4t}}</dt><dd>{{f4}}</dd></div>
+  </dl>
+</section>
+
+<section class="band speed" id="speed">
+  <div>
+    <h2>{{speedTitle}}</h2>
+    <p>{{speedText}}</p>
+    <p>{{speedMemory}}</p>
+    <p><a class="plain" href="https://github.com/matryt/Orbit/blob/main/benchmarks/RAPPORT.md">{{speedLink}}</a></p>
+  </div>
+  <div>
+    <div class="charts">{{charts}}</div>
+    <p class="note">{{speedNote}}</p>
+  </div>
+</section>
+
+<section class="band" id="download">
+  <h2>{{dlTitle}} {{version}}</h2>
+  <div class="systems">
+    <article data-os="win">
+      <h3>Windows</h3>
+      <p>{{win}}</p>
+      <a class="button" href="https://github.com/matryt/Orbit/releases/download/v{{version}}/Orbit_{{version}}_x64-setup.exe">{{dlWin}}</a>
+      <p>{{winget}}</p>
+      <div class="cmd"><code>winget install Matryt.Orbit</code><button type="button" data-copied="{{copied}}">{{copy}}</button></div>
+    </article>
+    <article data-os="mac">
+      <h3>macOS</h3>
+      <p>{{mac}}</p>
+      <a class="button" href="https://github.com/matryt/Orbit/releases/download/v{{version}}/Orbit_{{version}}_aarch64.dmg">{{dlMac}}</a>
+      <p>{{gate}}</p>
+      <div class="cmd"><code>xattr -cr /Applications/Orbit.app</code><button type="button" data-copied="{{copied}}">{{copy}}</button></div>
+    </article>
+    <article data-os="linux">
+      <h3>Linux</h3>
+      <p>{{linux}}</p>
+      <a class="button" href="https://github.com/matryt/Orbit/releases/download/v{{version}}/Orbit_{{version}}_amd64.AppImage">{{dlLinux}}</a>
+      <p>{{packages}}</p>
+      <p class="packages"><a class="plain" href="https://github.com/matryt/Orbit/releases/download/v{{version}}/Orbit_{{version}}_amd64.deb">Debian, Ubuntu (.deb)</a><a class="plain" href="https://github.com/matryt/Orbit/releases/download/v{{version}}/Orbit-{{version}}-1.x86_64.rpm">Fedora, openSUSE (.rpm)</a></p>
+    </article>
+  </div>
+  <p class="note"><span>{{verify}}</span> <a href="https://github.com/matryt/Orbit#%EF%B8%8F-verify-download-integrity--provenance">{{verifyLink}}</a></p>
+  {{virustotalLinks}}
+</section>
+
+</main>
+
+<footer class="band">
+  <a class="brand" href="#top"><img src="{{root}}img/logo.svg" alt="" width="36" height="36">Orbit</a>
+  <p>{{foot}}</p>
+  <nav>
+    <a href="https://github.com/matryt/Orbit">GitHub</a>
+    <a href="https://github.com/matryt/Orbit/blob/main/CHANGELOG.md">{{changelog}}</a>
+    <a href="https://github.com/matryt/Orbit/blob/main/PRIVACY.md">{{privacy}}</a>
+    <a href="https://github.com/matryt/Orbit/issues/new/choose">{{bug}}</a>
+  </nav>
+</footer>
+
+<script src="{{root}}main.js"></script>
+</body>
+</html>
