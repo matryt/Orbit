@@ -7,7 +7,7 @@
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
 
-**Orbit** is a lightweight desktop client for **SFTP**, **S3** and **Kubernetes containers**, on macOS, Windows and Linux. Inspired by **Transmit**, **Linear** and **Raycast**, and built with Tauri v2, Rust and React, it aims to replace tools like Cyberduck and FileZilla with something fast, minimalist and developer-friendly.
+**Orbit** is a desktop client for **SFTP**, **S3** and **Kubernetes containers**, on macOS, Windows and Linux. Inspired by **Transmit**, **Linear** and **Raycast**, and built with Tauri v2, Rust and React, it aims to replace tools like Cyberduck and FileZilla with something fast, minimalist and developer-friendly. Its transfer engine is written in Rust and used less than 20 MiB of memory in [our SFTP benchmark](benchmarks/RAPPORT.md).
 
 ![Dragging a local folder onto an SFTP server, then previewing a remote file with Quick Look](docs/images/demo.gif)
 

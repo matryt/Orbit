@@ -30,9 +30,9 @@
   "f4": "Put the connection list in a Git repository, without secrets. Everyone keeps their own username and key.",
   "speedTitle": "As fast as FileZilla over SFTP in our Linux tests",
   "speedText": "Both apps ran in turn on the same machine, with their real interface. Every file was checked after its transfer.",
-  "speedMemory": "Orbit’s modern interface has a cost: it peaked at 517 to 563 MiB of memory, against 81 to 103 for FileZilla.",
+  "speedMemory": "The transfer engine is written in Rust and kept lean: it uses less than 20 MiB of memory over SFTP. The interface comes on top, and takes more memory than FileZilla’s.",
   "speedLink": "Full method and results (in French)",
-  "speedNote": "Orbit 0.8.0 development build and FileZilla 3.66.5 on Ubuntu 24.04, January 2027. Medians of 3 or 4 runs. Simulated latency. Small files: 5,000 files of 10 KB, 8 transfers at once in both apps. Each pair of bars has its own scale.",
+  "speedNote": "Orbit 0.8.0 development build and FileZilla 3.66.5 on Ubuntu 24.04, January 2027. Medians of 3 or 4 runs. Simulated latency. Small files: 5,000 files of 10 KB, 8 transfers at once in both apps. Each pair of bars has its own scale. The engine’s memory was measured with 3 transfers at once.",
   "farDown": "Large file, download",
   "farUp": "Large file, upload",
   "far": "Distant server, 100 ms",
@@ -59,5 +59,6 @@
   "changelog": "Changelog",
   "privacy": "Privacy",
   "bug": "Report a bug",
-  "description": "Orbit is a free, open source desktop app to browse, transfer and edit files over SFTP, S3 and in Kubernetes containers. For macOS, Windows and Linux."
+  "description": "Orbit is a free, open source desktop app to browse, transfer and edit files over SFTP, S3 and in Kubernetes containers. For macOS, Windows and Linux.",
+  "virustotal": "No antivirus on VirusTotal flagged these files on {date}. See the reports:"
 }

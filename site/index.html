@@ -63,24 +63,24 @@
       <a class="plain" href="#download" id="others" hidden>{{others}}</a>
     </div>
   </div>
-  <img class="window" src="{{root}}img/window.webp" width="1920" height="1079" alt="{{altWindow}}">
+  <img class="window" src="{{root}}img/window-{{lang}}.webp" width="1920" height="1080" alt="{{altWindow}}">
 </section>
 
 <section class="band" id="features">
   <h2>{{protoTitle}}</h2>
   <div class="protocols">
     <article class="sftp">
-      <img src="{{root}}img/sftp.webp" width="560" height="420" loading="lazy" alt="{{altSftp}}">
+      <img src="{{root}}img/sftp-{{lang}}.webp" width="560" height="420" loading="lazy" alt="{{altSftp}}">
       <h3>SFTP</h3>
       <p>{{sftp}}</p>
     </article>
     <article class="s3">
-      <img src="{{root}}img/s3.webp" width="560" height="420" loading="lazy" alt="{{altS3}}">
+      <img src="{{root}}img/s3-{{lang}}.webp" width="560" height="420" loading="lazy" alt="{{altS3}}">
       <h3>S3</h3>
       <p>{{s3}}</p>
     </article>
     <article class="k8s">
-      <img src="{{root}}img/kubernetes.webp" width="560" height="420" loading="lazy" alt="{{altK8s}}">
+      <img src="{{root}}img/kubernetes-{{lang}}.webp" width="560" height="420" loading="lazy" alt="{{altK8s}}">
       <h3>Kubernetes</h3>
       <p>{{k8s}}</p>
     </article>
@@ -89,7 +89,7 @@
 
 <section class="band day">
   <h2>{{dayTitle}}</h2>
-  <video id="demo" poster="{{root}}img/demo.webp" width="1200" height="675" muted loop playsinline controls preload="metadata" aria-label="{{altDemo}}"><source src="{{root}}img/demo.webm" type="video/webm"><source src="{{root}}img/demo.mp4" type="video/mp4"></video>
+  <video id="demo" poster="{{root}}img/demo-{{lang}}.webp" width="1440" height="810" muted loop playsinline controls preload="metadata" aria-label="{{altDemo}}"><source src="{{root}}img/demo-{{lang}}.webm" type="video/webm"><source src="{{root}}img/demo-{{lang}}.mp4" type="video/mp4"></video>
   <dl>
     <div><dt>{{f1t}}</dt><dd>{{f1}}</dd></div>
     <div><dt>{{f2t}}</dt><dd>{{f2}}</dd></div>
@@ -137,6 +137,7 @@
     </article>
   </div>
   <p class="note"><span>{{verify}}</span> <a href="https://github.com/matryt/Orbit#%EF%B8%8F-verify-download-integrity--provenance">{{verifyLink}}</a></p>
+  {{virustotalLinks}}
 </section>
 
 </main>

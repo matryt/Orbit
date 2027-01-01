@@ -30,9 +30,9 @@
   "f4": "Placez la liste des connexions dans un dépôt Git, sans secrets. Chacun garde son identifiant et sa clé.",
   "speedTitle": "Aussi rapide que FileZilla en SFTP dans nos tests sous Linux",
   "speedText": "Les deux applications ont tourné à tour de rôle sur la même machine, avec leur vraie interface. Chaque fichier a été vérifié après son transfert.",
-  "speedMemory": "L’interface moderne d’Orbit a un coût : jusqu’à 517 à 563 Mio de mémoire, contre 81 à 103 pour FileZilla.",
+  "speedMemory": "Le moteur de transfert, écrit en Rust, est optimisé pour rester léger : moins de 20 Mio de mémoire en SFTP. L’interface s’y ajoute, et en demande plus que celle de FileZilla.",
   "speedLink": "Méthode et résultats complets",
-  "speedNote": "Orbit 0.8.0 en version de développement et FileZilla 3.66.5 sous Ubuntu 24.04, janvier 2027. Médianes de 3 ou 4 exécutions. Latence simulée. Petits fichiers : 5 000 fichiers de 10 Ko, 8 transferts simultanés dans les deux applications. Chaque paire de barres a sa propre échelle.",
+  "speedNote": "Orbit 0.8.0 en version de développement et FileZilla 3.66.5 sous Ubuntu 24.04, janvier 2027. Médianes de 3 ou 4 exécutions. Latence simulée. Petits fichiers : 5 000 fichiers de 10 Ko, 8 transferts simultanés dans les deux applications. Chaque paire de barres a sa propre échelle. La mémoire du moteur a été mesurée avec 3 transferts simultanés.",
   "farDown": "Gros fichier, réception",
   "farUp": "Gros fichier, envoi",
   "far": "Serveur éloigné, 100 ms",
@@ -59,5 +59,6 @@
   "changelog": "Nouveautés",
   "privacy": "Confidentialité",
   "bug": "Signaler un bug",
-  "description": "Orbit est une application gratuite et open source pour parcourir, transférer et modifier des fichiers en SFTP, sur S3 et dans des conteneurs Kubernetes. Pour macOS, Windows et Linux."
+  "description": "Orbit est une application gratuite et open source pour parcourir, transférer et modifier des fichiers en SFTP, sur S3 et dans des conteneurs Kubernetes. Pour macOS, Windows et Linux.",
+  "virustotal": "Aucun antivirus de VirusTotal n’a signalé ces fichiers le {date}. Voir les rapports :"
 }
