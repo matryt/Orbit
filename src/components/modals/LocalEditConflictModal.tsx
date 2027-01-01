@@ -1,14 +1,19 @@
 import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GitCompare } from 'lucide-react';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields } from '../../store/useOrbitStore';
 import { pendingConflict } from '../../lib/localEdits';
 import { errorMessage } from '../../i18n/errors';
 
 /** Asks what to do when a locally edited file also changed on the server. */
 export const LocalEditConflictModal: React.FC = () => {
-  const { localEdits, dismissedLocalEditConflicts, resolveLocalEdit, dismissLocalEditConflict, profiles } =
-    useOrbitStore();
+  const { localEdits, dismissedLocalEditConflicts, resolveLocalEdit, dismissLocalEditConflict, profiles } = useOrbitFields(
+    'localEdits',
+    'dismissedLocalEditConflicts',
+    'resolveLocalEdit',
+    'dismissLocalEditConflict',
+    'profiles',
+  );
   const { t } = useTranslation('transfers');
   const conflict = pendingConflict(localEdits, dismissedLocalEditConflicts);
 

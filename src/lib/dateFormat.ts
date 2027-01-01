@@ -1,3 +1,28 @@
+const FORMATS = {
+  time: { hour: '2-digit', minute: '2-digit' },
+  date: { month: 'short', day: 'numeric', year: 'numeric' },
+  full: { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' },
+} satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * Same result as `date.toLocaleString()`, which builds a formatter on each call: most of the time
+ * spent drawing a folder of a thousand files.
+ *
+ * A formatter keeps the time zone it was created in, which the user can change while Orbit runs.
+ * These all work in UTC, on a date shifted by the local offset.
+ */
+function format(date: Date, style: keyof typeof FORMATS, locale?: string): string {
+  const key = `${style}|${locale ?? ''}`;
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { ...FORMATS[style], timeZone: 'UTC' });
+    formatters.set(key, formatter);
+  }
+  return formatter.format(date.getTime() - date.getTimezoneOffset() * 60_000);
+}
+
 /**
  * Formats a file modification timestamp for the explorer columns.
  *
@@ -24,9 +49,9 @@ export function formatDate(
     date.getDate() === now.getDate();
 
   if (isToday) {
-    return date.toLocaleTimeString(locale ?? [], { hour: '2-digit', minute: '2-digit' });
+    return format(date, 'time', locale);
   }
-  return date.toLocaleDateString(locale ?? [], { month: 'short', day: 'numeric', year: 'numeric' });
+  return format(date, 'date', locale);
 }
 
 /** Full local date and time, for tooltips. */
@@ -37,5 +62,5 @@ export function formatDateTimeFull(
   if (!isoString) return undefined;
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return undefined;
-  return date.toLocaleString(locale ?? []);
+  return format(date, 'full', locale);
 }

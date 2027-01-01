@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { collapsedIndicatorLabel, findFileDirCollisions, folderDestination, isGroupSettled, localDownloadTarget, needsConflictPlanning, listingToRefresh, shouldRefreshAfterSettle, planFolderTransfer, summarizeGroup, withSafeLocalDestination } from './transferGroups.ts';
+import { LiveTransfers } from './liveTransfers.ts';
 import type { TransferItem, WalkEntry } from '../types/index.ts';
 
 const child = (status: TransferItem['status'], bytes = 0, total = 100, speed = 0) => ({
@@ -141,39 +142,49 @@ describe('folderDestination', () => {
 });
 
 describe('shouldRefreshAfterSettle', () => {
-  const tx = (id: string, status: TransferItem['status'], groupId?: string) => ({ id, status, groupId });
+  const tx = (id: string, status: TransferItem['status'], groupId?: string): TransferItem => ({
+    ...child(status),
+    id,
+    groupId,
+    direction: 'upload',
+    fileName: id,
+    localPath: `/src/${id}`,
+    remotePath: `/dst/${id}`,
+  });
+  const refreshAfter = (settled: TransferItem, queue: TransferItem[]) =>
+    shouldRefreshAfterSettle(settled, new LiveTransfers(queue).folderCounts(settled.groupId ?? ''));
 
   it('refreshes after a standalone file only when it completed', () => {
-    assert.equal(shouldRefreshAfterSettle(tx('a', 'completed'), [tx('a', 'completed')]), true);
-    assert.equal(shouldRefreshAfterSettle(tx('a', 'failed'), [tx('a', 'failed')]), false);
-    assert.equal(shouldRefreshAfterSettle(tx('a', 'cancelled'), [tx('a', 'cancelled')]), false);
+    assert.equal(refreshAfter(tx('a', 'completed'), [tx('a', 'completed')]), true);
+    assert.equal(refreshAfter(tx('a', 'failed'), [tx('a', 'failed')]), false);
+    assert.equal(refreshAfter(tx('a', 'cancelled'), [tx('a', 'cancelled')]), false);
   });
 
   it('waits for the last file of a folder', () => {
     const queue = [tx('a', 'completed', 'g'), tx('b', 'transferring', 'g')];
-    assert.equal(shouldRefreshAfterSettle(queue[0], queue), false);
+    assert.equal(refreshAfter(queue[0], queue), false);
   });
 
   it('refreshes when the last file of a folder completes', () => {
     const queue = [tx('a', 'completed', 'g'), tx('b', 'completed', 'g')];
-    assert.equal(shouldRefreshAfterSettle(queue[1], queue), true);
+    assert.equal(refreshAfter(queue[1], queue), true);
   });
 
   it('refreshes when the last file fails or is cancelled but an earlier one completed', () => {
     for (const last of ['failed', 'cancelled'] as const) {
       const queue = [tx('a', 'completed', 'g'), tx('b', last, 'g')];
-      assert.equal(shouldRefreshAfterSettle(queue[1], queue), true, last);
+      assert.equal(refreshAfter(queue[1], queue), true, last);
     }
   });
 
   it('does not refresh when no file of the folder completed', () => {
     const queue = [tx('a', 'failed', 'g'), tx('b', 'cancelled', 'g')];
-    assert.equal(shouldRefreshAfterSettle(queue[1], queue), false);
+    assert.equal(refreshAfter(queue[1], queue), false);
   });
 
   it('ignores files of other folders', () => {
     const queue = [tx('a', 'completed', 'other'), tx('b', 'failed', 'g')];
-    assert.equal(shouldRefreshAfterSettle(queue[1], queue), false);
+    assert.equal(refreshAfter(queue[1], queue), false);
   });
 });
 

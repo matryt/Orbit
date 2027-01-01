@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useOrbitStore } from './store/useOrbitStore';
+import { useOrbitFields, useOrbitStore } from './store/useOrbitStore';
 import { isTauri, storageApi } from './services/storageApi';
 import { topOverlay } from './lib/overlay';
 import { Sidebar } from './components/layout/Sidebar';
@@ -67,7 +67,37 @@ export function App() {
     setImportModalOpen,
     setUpdateModalOpen,
     resolveTransferConflict,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'toggleDualPane',
+    'toggleQuickLook',
+    'quickLookFile',
+    'setQuickLookFile',
+    'loadPersistedProfiles',
+    'checkForUpdates',
+    'isNewConnectionModalOpen',
+    'isExportModalOpen',
+    'isSharedSourcesModalOpen',
+    'settingsSection',
+    'openSettings',
+    'isImportModalOpen',
+    'loadLocalEdits',
+    'applyLocalEditStatus',
+    'applyLocalEditClosed',
+    'confirmCloseLocalEdits',
+    'syncSystemTheme',
+    'syncSystemLanguage',
+    'loadHistorySettings',
+    'activeProfileId',
+    'currentPath',
+    'localPath',
+    'setNewConnectionModalOpen',
+    'setExportModalOpen',
+    'setSharedSourcesModalOpen',
+    'closeSettings',
+    'setImportModalOpen',
+    'setUpdateModalOpen',
+    'resolveTransferConflict',
+  );
 
   // Keep resolved theme & native window appearance synced with OS preference changes
   useEffect(() => {

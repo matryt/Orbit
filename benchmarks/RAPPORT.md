@@ -5,11 +5,13 @@ Mesuré le 31 décembre 2026 sur `develop` (`ae8e5e2`). Tableaux complets, avec 
 
 ## L'essentiel
 
+*Constat d'origine, sur Orbit 0.7.0. Pour la version corrigée, voir « Orbit corrigé face à FileZilla ».*
+
 1. **SFTP avec latence : Orbit perd nettement.** À 100 ms, il envoie à 3,2 Mio/s, contre 16 à 17 pour
    les autres, et reçoit à 9,5 Mio/s, contre 17 à 37. Ce sont des réglages : un prototype rejoint les
    autres à l'envoi (16,3) et les dépasse à la réception (58 à 91).
 2. **Beaucoup de petits fichiers en réseau local : l'interface est le frein.** Le code Rust envoie
-   3 600 fichiers/s, la vraie application 92. FileZilla en fait 1 425.
+   3 600 fichiers/s, la vraie application 92. FileZilla en fait 1 425. *Corrigé depuis : voir la section 3.*
 3. **S3 : l'envoi des parties une par une coûte cher.** Avec 8 parties en parallèle, le prototype est
    2,4 fois plus rapide à 0 ms, 3,4 fois à 30 ms et 3,9 fois à 100 ms.
 4. **Orbit est plus lourd que FileZilla** : 358 Mio au repos contre 43, et 1,2 s pour s'afficher
@@ -113,6 +115,19 @@ fois par fichier, et `App`, `Header`, `Sidebar`, `ExplorerView` et `TransferDraw
 `useOrbitStore()` sans sélecteur, donc se redessinent à chaque fois.
 Ce plafond ne se voit qu'en réseau rapide : à 30 ms, la latence limite déjà à 10 à 15 fichiers/s.
 
+**Mise à jour : corrigé depuis.** Même scénario (5 000 × 10 Ko, 0 ms, vraie interface), sur une autre machine
+de 4 cœurs sans carte graphique, médiane de 3 exécutions (une seule avant correction) :
+
+| Sens | Avant | Après | CPU avant | CPU après |
+|---|---|---|---|---|
+| envoi | 84 fichiers/s | **1 180** | 159 s | 9 s |
+| réception | 81 fichiers/s | **1 066** | 177 s | 10 s |
+
+Le profil de WebKit confirme la cause : 90 % du fil JavaScript partait dans des rendus React. Une seconde
+cause était cachée derrière : deux animations permanentes (pulsation du compteur, glissement des barres)
+faisaient redessiner la fenêtre sans arrêt et limitaient à 650 fichiers/s. Ce qui limite maintenant est
+l'aller-retour entre l'interface et le code Rust, fait pour chaque fichier.
+
 ## 4. CPU et mémoire pendant les transferts
 
 Sur 1 Gio à 0 ms ; les autres cas sont en annexe. PSS de tous les processus du client.
@@ -195,9 +210,9 @@ avec une connexion par transfert, d'où son avance à 30 ms.
 | # | Amélioration | Gain mesuré sur prototype | Effort |
 |---|---|---|---|
 | 1 | SFTP : `new_with_config` avec 64 requêtes ou plus, `window_size` de 16 Mio ou plus | à 100 ms : **×5** envoi, **×6 à ×9** réception | faible. Adapter `UPLOAD_RESUME_MARGIN` si plus de 8 Mio peuvent être en route |
-| 2 | Interface : regrouper les mises à jour du store, s'abonner par sélecteurs | plafond actuel d'environ 100 fichiers/s, contre 3 600 pour le Rust ; gain réel à mesurer | moyen |
+| 2 | Interface : regrouper les mises à jour du store, s'abonner par sélecteurs | **fait** : d'environ 85 à plus de 1 000 fichiers/s (section 3) | moyen |
 | 3 | S3 : 4 à 8 parties en parallèle | **×2,4 à ×3,9** | moyen : la reprise suppose des parties envoyées dans l'ordre |
-| 4 | Petits fichiers : 8 transferts simultanés, réglable ; éventuellement plusieurs connexions SSH | **×2,5 à ×3** avec latence | faible à moyen. Attention aux limites des serveurs et à la RAM S3 avec le point 3 |
+| 4 | Petits fichiers : 8 transferts simultanés, réglable ; éventuellement plusieurs connexions SSH | **fait** (8 transferts, une connexion) : ×1,6 à ×2,6 à 30 ms dans l'interface | faible à moyen. Attention à la RAM S3 avec le point 3 |
 | 5 | SFTP : préférer AES-GCM à ChaCha20 | sans latence : **×1,6** envoi, **×1,5** réception (prototype) | faible, mais à réserver aux processeurs avec AES matériel |
 | 6 | SFTP : tampon de 256 Kio au lieu de 64 | sans latence : **×1,5** en réception | très faible |
 | 7 | Affichage : moins de flou (`backdrop-blur`) et d'animations continues pendant un transfert | utile surtout sans carte graphique | faible |
@@ -314,9 +329,133 @@ C'est proche d'une deuxième connexion SSH (0,35 à 0,7 s), sans ses inconvénie
 
 Mesures : `results/browse.jsonl` (`paced` et `channel-rerun`) et `results/sftp-paced.jsonl`.
 
+## Après le quatrième correctif : 8 transferts simultanés
+
+Orbit passe de 3 à 8 transferts à la fois, toujours sur une seule connexion SSH et un seul canal SFTP. Le
+nombre se règle de 1 à 10. Mesuré sur la machine de la mise à jour de la section 3, SHA-256 vérifié.
+
+**Vraie interface**, exécutions alternées, médianes de 3 (fichiers de 10 Ko, fichiers/s) :
+
+| | Envoi, 3 | Envoi, 8 | Réception, 3 | Réception, 8 |
+|---|---|---|---|---|
+| 5 000 fichiers, 0 ms | 916 | **1 250** | 789 | **1 298** |
+| 300 fichiers, 30 ms | 10,9 | **28,6** | 14,5 | **23,2** |
+
+La version à 3 transferts est plus lente ici que dans la section 3 (1 180 et 1 066) : la machine varie d'un
+moment à l'autre, donc seules les colonnes d'un même tableau se comparent.
+
+**Moteur seul** :
+
+| | Envoi, 3 | Envoi, 8 | Réception, 3 | Réception, 8 |
+|---|---|---|---|---|
+| SFTP, 100 petits fichiers, 100 ms (fichiers/s) | 5,7 | 12,8 | 6,1 | 9,0 |
+| SFTP, 8 × 128 Mio, 0 ms (Mio/s) | 534 | 547 | 591 | 573 |
+| SFTP, 8 × 32 Mio, 30 ms (Mio/s) | 53 | 56 | 125 | 144 |
+| SFTP, 8 × 16 Mio, 100 ms (Mio/s) | 15 | 16 | 28 | 35 |
+| S3, 300 petits fichiers, 30 ms (fichiers/s) | 89 | 224 | 90 | 223 |
+| S3, 8 × 64 Mio, 30 ms (Mio/s) | 218 | 314 | 1 013 | 1 161 |
+
+Médianes de 3 pour les petits fichiers à 100 ms et les gros à 0 ms, moyennes de 2 pour le reste.
+
+- **Connexions lentes** (2 à 20 Mbit/s, 30 ms, 8 fichiers, un essai par cas) : aucun échec de transfert à 8, lien
+  occupé à 89 % ou plus, et un dossier s'ouvre aussi vite qu'à 3 (0,6 à 1,9 s, médianes).
+- **Mémoire** : 8 gros envois S3 prennent environ 220 Mio au lieu de 120, chacun gardant ses parties de 8 Mio.
+  En SFTP, l'application ne prend pas plus de mémoire sur les petits fichiers.
+- **Pas testé à 8** : Kubernetes, qui lance un `kubectl` par transfert, et les serveurs qui limitent le débit
+  ou les demandes par compte.
+
+## Après le cinquième correctif : petits paquets envoyés sans attendre
+
+Orbit demandait `nodelay` à russh, mais russh ne l'applique que dans `connect`, pas dans `connect_stream`,
+qu'Orbit utilise. Le système retenait donc les petits paquets (algorithme de Nagle) jusqu'à l'acquittement du
+précédent, que le serveur peut différer de 40 ms. C'est l'effet constaté plus haut dans « Petits fichiers avec
+latence ». Orbit règle maintenant l'option lui-même sur la connexion.
+
+Avant et après, exécutions alternées, médianes de 3 (9 pour l'interface à 0 ms), fichiers/s, SHA-256 vérifié :
+
+| | Envoi avant | Envoi après | Réception avant | Réception après |
+|---|---|---|---|---|
+| Vraie interface, 5 000 fichiers, 0 ms | 1 883 | 1 947 | 1 631 | 1 737 |
+| Vraie interface, 300 fichiers, 30 ms | 28,9 | **47,4** | 24,7 | **42,2** |
+| Moteur seul, 300 fichiers, 30 ms, 3 transferts | 10,3 | **19,3** | 13,8 | **23,4** |
+| Moteur seul, 300 fichiers, 30 ms, 8 transferts | 30,0 | **50,1** | 25,7 | **37,7** |
+| Moteur seul, 100 fichiers, 100 ms, 8 transferts | 13,1 | 14,2 | 8,9 | 9,5 |
+
+La machine était plus rapide que pour la section précédente : ne comparer que les colonnes d'un même tableau.
+Sur une connexion lente (4,8 et 20 Mbit/s, un essai par cas), le débit et l'ouverture des dossiers ne changent pas.
+
+## Après le sixième correctif : parties S3 gardées une seule fois
+
+Orbit lisait chaque partie de 8 Mio dans un tampon réutilisé, puis en donnait une copie au SDK S3. Il lui donne
+maintenant le tampon lui-même et en crée un autre pour la partie suivante. Envoi de 8 × 64 Mio, moteur seul,
+pic de mémoire (RSS), médiane [min - max] de 5 exécutions alternées :
+
+| Envois simultanés, latence | Avant (Mio) | Après (Mio) |
+|---|---|---|
+| 1, 0 ms | 60 [59 - 62] | **44** [43 - 44] |
+| 3, 0 ms | 130 [122 - 140] | **106** [90 - 114] |
+| 8, 0 ms | 211 [202 - 219] | **170** [154 - 194] |
+| 8, 30 ms | 219 [210 - 242] | **162** [139 - 184] |
+
+Le débit ne change pas : 119 et 117 Mio/s pour un envoi à la fois (15 exécutions chacun), 305 et 305 pour 8 à
+0 ms, 267 et 258 pour 8 à 30 ms (5 exécutions).
+
+## Orbit corrigé face à FileZilla
+
+Les deux applications dans leur vraie interface, à tour de rôle sur la même machine (4 cœurs, sans carte
+graphique), le 1er janvier 2027. Médianes de 3 exécutions, 72 transferts, SHA-256 vérifié. Orbit avec les
+correctifs SFTP ci-dessus (`4b66ba3`) et son réglage par défaut ; FileZilla 3.66.5, dont le défaut est de 2 transferts.
+
+**Petits fichiers de 10 Ko (fichiers/s)**
+
+| | Orbit (8) | FileZilla réglé sur 8 | FileZilla réglé sur 3 |
+|---|---|---|---|
+| 5 000, 0 ms, envoi | **1 367** | 1 259 | 821 |
+| 5 000, 0 ms, réception | **1 188** | 927 | 649 |
+| 300, 30 ms, envoi | 46,6 | **52,9** | 22,6 |
+| 300, 30 ms, réception | **41,2** | 38,0 | 15,2 |
+
+**Un gros fichier (Mio/s)**
+
+| | Orbit | FileZilla |
+|---|---|---|
+| 1 Gio, 0 ms, envoi | 401 | 404 |
+| 1 Gio, 0 ms, réception | 450 | 434 |
+| 256 Mio, 30 ms, envoi | 51,0 | 52,4 |
+| 256 Mio, 30 ms, réception | **104,6** | 82,9 |
+| 256 Mio, 100 ms, envoi | 16,0 | 16,3 |
+| 256 Mio, 100 ms, réception | **33,2** | 28,2 |
+
+- Le temps de FileZilla comprend l'ouverture de ses connexions, celui d'Orbit non : il est déjà connecté pour
+  afficher les dossiers. Les écarts de moins de 10 % ne départagent personne.
+- **Mémoire au plus haut** : 517 à 563 Mio pour Orbit, 81 à 103 pour FileZilla (médianes).
+- **Pourquoi FileZilla envoie mieux les petits fichiers à 30 ms** : il fait 4 allers-retours par fichier, Orbit 5.
+  Le journal du serveur (un envoi de 300 fichiers par application) montre `realpath`, `open`, `write`, `close` pour
+  FileZilla, et `stat`, `open`, `write`, `close`, `rename` pour Orbit. Un fichier occupe sa place 131 ms contre 163,
+  soit 4,4 et 5,4 fois 30 ms.
+- Ces étapes ne sont pas du gaspillage : Orbit écrit dans un fichier temporaire puis le renomme, et garde les
+  permissions du fichier remplacé. FileZilla ouvre la destination avec `TRUNCATE` : un envoi coupé laisse un
+  fichier incomplet à la place de l'ancien.
+- **Corrigé depuis** : `stat` et `open` du fichier temporaire ne dépendent pas l'un de l'autre. Orbit les envoie
+  maintenant ensemble, soit 4 allers-retours, avec les mêmes protections. Voir ci-dessous.
+
+**Après ce correctif**, envoi de petits fichiers (fichiers/s) :
+
+| | Orbit avant | Orbit après | FileZilla réglé sur 8 |
+|---|---|---|---|
+| Vraie interface, 300 fichiers, 30 ms | 46,5 | **57,3** | 53,2 |
+| Vraie interface, 5 000 fichiers, 0 ms | 1 378 | 1 368 | 1 271 |
+| Moteur seul, 300 fichiers, 30 ms | 49,2 | **61,1** | |
+| Moteur seul, 100 fichiers, 100 ms | 14,1 | **17,3** | |
+
+Exécutions alternées, médianes de 4 pour l'interface et de 3 pour le moteur. Ces mesures ne sont pas dans
+`versus.jsonl`.
+
+Données : `results/versus.jsonl`. Pour rejouer : `versus.py` (voir [README.md](README.md)).
+
 ## Ce qu'on peut dire en public
 
-À jour après les trois correctifs SFTP. « Par rapport à avant » désigne Orbit 0.7.0.
+À jour après les six correctifs. « Par rapport à avant » désigne Orbit 0.7.0.
 
 **Honnête aujourd'hui**, en citant la méthode :
 - « Vers un serveur éloigné, les gros fichiers partent environ 5 fois plus vite qu'avant et arrivent environ
@@ -324,6 +463,8 @@ Mesures : `results/browse.jsonl` (`paced` et `channel-rerun`) et `results/sftp-p
 - « On peut parcourir ses dossiers pendant les transferts, même sur une connexion lente » : 9 à 42 s → environ
   1 s pendant trois transferts. Préciser : lien simulé de 8 à 20 Mbit/s, moteur seul, et serveur qui accepte
   deux canaux.
+- « Aussi rapide que FileZilla en SFTP dans nos tests sous Linux » : voir la section précédente. Préciser la version
+  (3.66.5, pas la dernière) et la latence simulée.
 - « Le contenu des fichiers a été vérifié par somme de contrôle après chaque transfert mesuré. »
 - « Le moteur SFTP d'Orbit, écrit en Rust, utilise moins de 20 Mio de mémoire » (17,2 au maximum), ou « moins de
   60 Mio » avec S3 : providers seuls, à ne jamais présenter comme la mémoire de l'application.
@@ -331,20 +472,14 @@ Mesures : `results/browse.jsonl` (`paced` et `channel-rerun`) et `results/sftp-p
   sans TLS.
 - « Le binaire fait environ 25 Mo », en précisant qu'il s'appuie sur WebKitGTK.
 
-**À remesurer avant de le publier**
-- « Au niveau de FileZilla pour un gros fichier vers un serveur éloigné » : dans la vraie interface, à 100 ms,
-  16,5 Mio/s pour les deux en envoi, et 35,4 contre 28,5 en réception. Mais FileZilla date de la première
-  campagne, et Orbit d'avant les deux derniers correctifs, qui coûtent quelques pour cent en réception.
-  Mesurer les deux applications le même jour, avec la version à publier.
-
 **À éviter**
-- « Plus rapide que FileZilla », sans précision : avec 5 000 petits fichiers en réseau local, l'interface
-  d'Orbit traitait environ 90 fichiers/s, contre 1 015 à 1 425. Ce frein n'est pas corrigé.
+- « Plus rapide que FileZilla », sans précision : vrai pour recevoir un gros fichier d'un serveur éloigné, faux pour
+  l'envoi d'un gros fichier (à égalité). Pour les petits fichiers, l'avance est faible à 8 transferts chacun.
 - « Plus rapide que rclone » en SFTP : à 100 ms, il reçoit un gros fichier à 37 Mio/s avec ses réglages par défaut.
 - « Navigation plus fluide que FileZilla » pendant les transferts : pas comparée. FileZilla ouvre une
   connexion par transfert, donc il n'a probablement pas ce problème.
 - « Léger » ou « peu gourmand » : environ 8 fois la RAM de FileZilla au repos.
-- « Des milliers de fichiers par seconde » : vrai du code Rust, pas de l'application.
+- « Des milliers de fichiers par seconde » : vrai du code Rust, pas de l'application (un peu plus de 1 000).
 - Tout chiffre S3 absolu, ou toute comparaison avec Cyberduck et WinSCP, pas encore testés.
 
 **Phrase prête à l'emploi** : « Transferts SFTP de gros fichiers environ 5 fois plus rapides en envoi et 3 fois en

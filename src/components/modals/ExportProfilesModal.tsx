@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { savedProfileDefinition, useOrbitStore } from '../../store/useOrbitStore';
+import { savedProfileDefinition, useOrbitFields } from '../../store/useOrbitStore';
 import { X, Copy, Check, Download, Shield } from 'lucide-react';
 import { sanitizeProfileForExport } from '../../lib/profileExport';
 
 export const ExportProfilesModal: React.FC = () => {
-  const { isExportModalOpen, setExportModalOpen, profiles } = useOrbitStore();
+  const { isExportModalOpen, setExportModalOpen, profiles } = useOrbitFields(
+    'isExportModalOpen',
+    'setExportModalOpen',
+    'profiles',
+  );
   const { t } = useTranslation('modals');
   const [copied, setCopied] = useState(false);
 

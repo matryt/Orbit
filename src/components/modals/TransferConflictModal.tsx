@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Copy } from 'lucide-react';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields } from '../../store/useOrbitStore';
 import type { ConflictChoice } from '../../lib/transferConflicts';
 
 export const TransferConflictModal: React.FC = () => {
-  const { transferConflict, resolveTransferConflict } = useOrbitStore();
+  const { transferConflict, resolveTransferConflict } = useOrbitFields(
+    'transferConflict',
+    'resolveTransferConflict',
+  );
   const { t } = useTranslation('transfers');
   const [applyToAll, setApplyToAll] = useState(false);
 

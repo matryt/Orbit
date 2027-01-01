@@ -39,6 +39,14 @@ python3 browse.py results/browse.jsonl ma-version                  # comme Orbit
 python3 browse.py results/browse.jsonl ma-version --mode browse2   # navigation sur une 2e connexion
 ```
 
+Orbit face à FileZilla dans leur vraie interface (environ 20 min, après `servers.sh start` et l'installation d'Orbit
+ci-dessus ; un fichier de résultats neuf, sinon les nouvelles exécutions s'ajoutent aux anciennes) :
+
+```sh
+source env.sh && ./gui-session.sh
+python3 versus.py results/versus-ma-version.jsonl
+```
+
 ## Fichiers
 
 | Fichier | Rôle |
@@ -50,6 +58,7 @@ python3 browse.py results/browse.jsonl ma-version --mode browse2   # navigation 
 | `proto.py` | gain estimé des améliorations |
 | `slow_relay.rs`, `browse.py` | relais TCP qui limite le débit, et temps d'ouverture d'un dossier pendant trois transferts |
 | `gui-session.sh`, `gui.py` | transferts dans la vraie interface, démarrage, RAM au repos |
+| `versus.py` | Orbit et FileZilla dans leur vraie interface, à tour de rôle sur la même machine |
 | `diagnose.py` | part du rendu et du JavaScript dans la lenteur de l'interface |
 | `small_files.py` | allers-retours par petit fichier selon le nombre de transferts simultanés |
 | `common.py` | mesure CPU/PSS d'un arbre de processus, pilotage de FileZilla |

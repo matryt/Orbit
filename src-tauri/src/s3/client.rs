@@ -1902,11 +1902,13 @@ impl StorageProvider for S3Provider {
                             .build()
                     })
                     .collect();
-                let mut buffer = vec![0u8; CHUNK_SIZE];
 
                 loop {
                     transfer.checkpoint().await?;
 
+                    // A new buffer for each part: the SDK takes it over, to send it again after a
+                    // network failure. Reusing one would mean keeping a second copy of the part.
+                    let mut buffer = vec![0u8; CHUNK_SIZE];
                     let mut bytes_read_total = 0;
                     while bytes_read_total < CHUNK_SIZE {
                         let n = file
@@ -1935,7 +1937,8 @@ impl StorageProvider for S3Provider {
                         break;
                     }
 
-                    let part_body = ByteStream::from(buffer[..bytes_read_total].to_vec());
+                    buffer.truncate(bytes_read_total);
+                    let part_body = ByteStream::from(buffer);
                     let part_resp = transfer
                         .guard(async {
                             loc.client

@@ -33,6 +33,11 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
   - La vérification des mises à jour et le téléchargement des mises à jour intégrées passent par ce proxy (le téléchargement est désormais piloté par le backend).
   - Option pour y faire passer aussi les connexions SFTP et S3 qui n'ont pas leur propre proxy, avec une liste d'hôtes joints directement (`localhost`, `.intranet.fr`, `*.lan`...). Un proxy défini dans une connexion reste prioritaire ; S3 n'accepte qu'un proxy HTTP.
 
+* **Transferts simultanés réglables** :
+  - Orbit transfère maintenant 8 fichiers à la fois au lieu de 3. Vers un serveur à 30 ms de latence, un dossier de petits fichiers s'envoie environ 2,6 fois plus vite et se reçoit environ 1,6 fois plus vite.
+  - Une connexion Kubernetes reste à 3 au plus, car chaque transfert y lance son propre `kubectl`.
+  - Le nombre se choisit de 1 à 10 dans Réglages > Général, à baisser si un serveur refuse ou coupe des transferts. Le changement s'applique tout de suite ; les fichiers en cours vont à leur terme.
+
 * **Erreurs d'interface contenues** :
   - Une erreur d'affichage ne vide plus la fenêtre : seule la partie touchée (barre latérale, en-tête, explorateur, transferts ou modale) est remplacée par un message, avec un bouton pour réessayer ou fermer. Si toute l'interface est touchée, un écran de secours propose de réessayer, de recharger ou de fermer Orbit.
   - Les détails techniques peuvent être relus puis copiés pour signaler le problème ; rien n'est envoyé automatiquement.
@@ -46,7 +51,11 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 ### 🐛 Corrections
 
 * **Transferts SFTP lents vers les serveurs éloignés** : Orbit garde davantage de données en route. À 100 ms de latence, l'envoi d'un gros fichier est environ 5 fois plus rapide et la réception environ 3 fois. Sur une connexion lente, plusieurs téléchargements simultanés n'échouent plus parce que le serveur tarde à répondre.
+* **Petits fichiers en SFTP** : le système retenait les petits paquets envoyés au serveur, car le réglage prévu pour l'éviter n'avait pas d'effet. À 30 ms de latence, un dossier de petits fichiers s'envoie environ 1,6 fois plus vite et se reçoit environ 1,7 fois plus vite. Chaque envoi demande aussi un aller-retour de moins : 23 % de gain en plus à l'envoi.
+* **Mémoire des envois S3** : chaque partie de 8 Mio d'un gros fichier n'est plus gardée en double pendant son envoi. Avec 8 gros envois simultanés, Orbit prend environ 40 à 55 Mio de moins.
 * **Navigation SFTP pendant les transferts** : les transferts passent par un second canal SFTP de la même connexion SSH, sans nouvelle authentification. Orbit adapte aussi les données en route à la vitesse de la connexion. Sur une connexion lente (8 à 20 Mbit/s), un dossier s'ouvre en environ 1 s pendant trois transferts, au lieu de 9 à 42 s. Si le serveur n'accepte qu'un canal (`MaxSessions 1`), Orbit garde une seule session, comme avant.
+* **Envoi et réception de nombreux petits fichiers** : l'interface ne freine plus les transferts. En réseau local, un dossier de 5 000 fichiers de 10 Ko passe d'environ 85 à plus de 1 000 fichiers/s. La progression s'affiche par lots, au plus 10 fois par seconde, et les animations permanentes pendant un transfert (pulsation du compteur, glissement des barres) sont supprimées. Pendant l'envoi de fichiers séparés, la liste du dossier se rafraîchit au plus toutes les 2 secondes, puis à la fin.
+* **Pause d'un dossier de petits fichiers** : la pause pouvait être annulée et le transfert rester bloqué quand un fichier se terminait au même moment.
 * **Aperçu SFTP tronqué** : les fichiers de plus de 255 Kio n'étaient affichés qu'en partie ; l'aperçu lit maintenant jusqu'à la limite demandée.
 * **Dossiers sur SeaweedFS (S3)** : copier ou renommer un dossier créé explicitement échouait (`NoSuchKey`), et un dossier supprimé ou renommé restait affiché vide.
 * **Envoi vers un conteneur Kubernetes** : sur certains clusters (constaté avec k3s 1.36), l'envoi d'un fichier de plus de quelques dizaines de Kio échouait (« incomplete upload »).

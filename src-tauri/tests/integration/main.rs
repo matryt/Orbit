@@ -70,6 +70,35 @@ async fn sftp_forbidden_folder_is_a_permission_error() {
 
 #[tokio::test]
 #[ignore = "needs the servers of tests/docker-compose.yml"]
+async fn sftp_replaced_file_keeps_its_permissions() {
+    let (provider, local) = (sftp().await, LocalDir::new());
+    let root = format!("{SFTP_HOME}/{}", unique_name("replace"));
+    provider.create_dir(&root).await.unwrap();
+    let file = format!("{root}/file");
+    put(&provider, &local, &file, b"old").await;
+    provider
+        .set_permissions(&file, Some(0o640), None, None, false)
+        .await
+        .unwrap();
+    let before = provider.list_dir(&root).await.unwrap();
+
+    put(&provider, &local, &file, b"new").await;
+
+    let after = provider.list_dir(&root).await.unwrap();
+    assert_eq!(after.len(), 1, "no temporary file left");
+    assert!(before[0].permissions.is_some());
+    assert_eq!(after[0].permissions, before[0].permissions);
+    assert_same_content(&get(&provider, &local, &file).await, b"new", &file);
+
+    // Without that, a new file gets the default permissions.
+    put(&provider, &local, &format!("{root}/other"), b"new").await;
+    let all = provider.list_dir(&root).await.unwrap();
+    assert!(all.iter().any(|f| f.permissions != before[0].permissions));
+    provider.delete(&root, true).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs the servers of tests/docker-compose.yml"]
 async fn s3_storage_contract() {
     storage_contract(&s3().await, "/").await;
 }

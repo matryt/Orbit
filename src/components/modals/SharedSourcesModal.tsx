@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { X, FolderOpen, Plus, Trash2, RefreshCw, AlertTriangle, CheckCircle2, Loader2, GitBranch } from 'lucide-react';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields } from '../../store/useOrbitStore';
 import { storageApi } from '../../services/storageApi';
 import type { SharedSourcesStatus } from '../../types';
 import { errorMessage } from '../../i18n/errors';
@@ -13,7 +13,10 @@ import { logger } from '../../lib/logger';
  * cloned). Orbit only reads them; pulling the repository stays the user's job.
  */
 export const SharedSourcesModal: React.FC = () => {
-  const { setSharedSourcesModalOpen, refreshProfiles } = useOrbitStore();
+  const { setSharedSourcesModalOpen, refreshProfiles } = useOrbitFields(
+    'setSharedSourcesModalOpen',
+    'refreshProfiles',
+  );
   const { t } = useTranslation('modals');
   const [status, setStatus] = useState<SharedSourcesStatus | null>(null);
   const [newPath, setNewPath] = useState('');

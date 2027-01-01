@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useOrbitStore } from '../../store/useOrbitStore';
+import { useOrbitFields, useOrbitStore } from '../../store/useOrbitStore';
 import { APP_VERSION } from '../../version';
 import { ConnectionProfile } from '../../types';
 import {
@@ -76,7 +76,27 @@ export const Sidebar: React.FC = () => {
     availableUpdate,
     moveProfilesToFolder,
     openNewConnectionInFolder,
-  } = useOrbitStore();
+  } = useOrbitFields(
+    'profiles',
+    'activeProfileId',
+    'setActiveProfile',
+    'deleteProfile',
+    'resetProfileOverride',
+    'setSharedSourcesModalOpen',
+    'openSettings',
+    'disconnectProfile',
+    'confirmCloseLocalEdits',
+    'connectProfile',
+    'setEditingProfile',
+    'setDuplicatingProfile',
+    'setNewConnectionModalOpen',
+    'setExportModalOpen',
+    'setImportModalOpen',
+    'isConnecting',
+    'availableUpdate',
+    'moveProfilesToFolder',
+    'openNewConnectionInFolder',
+  );
 
   const [menuOpenProfileId, setMenuOpenProfileId] = useState<string | null>(null);
   const [profileToDelete, setProfileToDelete] = useState<ConnectionProfile | null>(null);

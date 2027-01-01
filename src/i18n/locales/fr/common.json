@@ -11,6 +11,11 @@
     "fr": "Français",
     "en": "English"
   },
+  "transferLimit": {
+    "label": "Transferts simultanés",
+    "default": "{{value}} (par défaut)",
+    "hint": "Une valeur élevée accélère les dossiers contenant beaucoup de petits fichiers. Baissez-la si un serveur refuse ou coupe des transferts. En SFTP, les transferts partagent une seule connexion au serveur. Une connexion Kubernetes n'en fait jamais plus de 3 à la fois."
+  },
   "editor": {
     "label": "Éditeur pour « Modifier localement »",
     "system": "Éditeur du système",
