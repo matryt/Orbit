@@ -128,6 +128,11 @@ pub trait StorageProvider: Send + Sync {
         false
     }
 
+    /// Whether every change to this storage is refused.
+    fn is_read_only(&self) -> bool {
+        false
+    }
+
     /// The Kubernetes provider behind this session, for the actions specific to it (shell,
     /// logs, port-forward), which must target the cluster this session browses.
     fn as_kubernetes(&self) -> Option<&crate::k8s::client::K8sProvider> {

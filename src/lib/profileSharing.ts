@@ -180,7 +180,7 @@ export function computeSecretReuse(input: SecretReuseInput): SecretReuseFlags {
 function connectionSignature(p: ConnectionProfile): string {
   return JSON.stringify([
     p.type, p.host, p.port, p.username, p.authType, p.keyPath, p.agentSocket, p.useSudo,
-    p.endpoint, p.bucket, p.allBuckets, p.region, p.accessKey, p.bastion ?? null, p.proxy ?? null,
+    p.endpoint, p.bucket, p.allBuckets, Boolean(p.rcloneCrypt), p.region, p.accessKey, p.bastion ?? null, p.proxy ?? null,
     p.kubeContext, p.namespace, p.kubeconfigPath, p.kubectlPath,
   ]);
 }

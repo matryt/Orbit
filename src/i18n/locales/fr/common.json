@@ -113,7 +113,8 @@
     "missingSecret": {
       "main": "Le secret de la connexion d'origine est introuvable dans le trousseau.",
       "bastion": "Le secret du bastion de la connexion d'origine est introuvable dans le trousseau.",
-      "proxy": "Le secret du proxy de la connexion d'origine est introuvable dans le trousseau."
+      "proxy": "Le secret du proxy de la connexion d'origine est introuvable dans le trousseau.",
+      "crypt": "Le mot de passe rclone de la connexion d'origine est introuvable dans le trousseau."
     }
   },
   "folders": {

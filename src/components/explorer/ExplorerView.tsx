@@ -50,6 +50,7 @@ import {
   getDefaultDirection,
 } from '../../lib/fileSort';
 import { localDownloadTarget } from '../../lib/transferGroups';
+import { isRcloneCryptProfile } from '../../lib/s3Utils';
 import { isK8sPodOrBelow, isK8sVirtualListing, isReadOnlyListing, k8sPodPath } from '../../lib/k8sPaths';
 import { errorMessage } from '../../i18n/errors';
 import { MOD_KEY } from '../../lib/platform';
@@ -176,6 +177,8 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
   const isSftp = activeProfile?.type === 'sftp';
   const isS3 = activeProfile?.type === 's3';
   const isK8s = activeProfile?.type === 'k8s';
+  // Bucket encrypted by rclone: files can be opened and downloaded, never changed nor shared.
+  const isRcloneCrypt = isRcloneCryptProfile(activeProfile);
   // Root of an all-buckets S3 connection (its entries are buckets) or a Kubernetes level above
   // the containers' files (namespaces, pods, containers): Orbit neither creates, renames nor
   // deletes these entries, and nothing can be stored next to them.
@@ -505,7 +508,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
     if (isReadOnlyListing(remoteProfile, remoteCurrentPath)) {
       setActionStatus({
         kind: 'error',
-        message: remoteProfile?.type === 'k8s' ? t('actions.containerRequiredSend') : t('actions.bucketRequiredSend'),
+        message: isRcloneCryptProfile(remoteProfile)
+          ? t('actions.cryptReadOnly')
+          : remoteProfile?.type === 'k8s' ? t('actions.containerRequiredSend') : t('actions.bucketRequiredSend'),
       });
       return;
     }
@@ -849,7 +854,9 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
         if (targetPane === 'remote' && isReadOnlyListing(remoteProfile, targetFolder || store.currentPath)) {
           setActionStatus({
             kind: 'error',
-            message: remoteProfile?.type === 'k8s' ? t('actions.containerRequiredDrop') : t('actions.bucketRequiredDrop'),
+            message: isRcloneCryptProfile(remoteProfile)
+              ? t('actions.cryptReadOnly')
+              : remoteProfile?.type === 'k8s' ? t('actions.containerRequiredDrop') : t('actions.bucketRequiredDrop'),
           });
           return;
         }
@@ -1188,7 +1195,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
                     ? t('empty.noMatch', { query: searchQuery })
                     : isK8sVirtual
                       ? t('empty.noK8sEntries')
-                      : isReadOnlyList
+                      : isReadOnlyList && !isRcloneCrypt
                       ? t('empty.noBuckets')
                       : t('empty.emptyFolder')}
                 </p>
@@ -1363,7 +1370,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               )}
 
               {/* Edit in a local text editor (remote files; uploaded back on each save) */}
-              {!isLocal && !contextMenu.file.is_dir && isTauri() && (
+              {!isLocal && !isRcloneCrypt && !contextMenu.file.is_dir && isTauri() && (
                 <button
                   type="button"
                   disabled={isElevated}
@@ -1420,7 +1427,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               )}
 
               {/* Presigned share link (S3 files only) */}
-              {!isLocal && isS3 && !contextMenu.file.is_dir && (
+              {!isLocal && isS3 && !isRcloneCrypt && !contextMenu.file.is_dir && (
                 <button
                   type="button"
                   onClick={() => {

@@ -1,5 +1,5 @@
 import type { ConnectionProfile } from '../types/index.ts';
-import { isAllBucketsRoot } from './s3Utils.ts';
+import { isAllBucketsRoot, isRcloneCryptProfile } from './s3Utils.ts';
 
 /**
  * Level of a Kubernetes virtual path (mirrors `src-tauri/src/k8s/path.rs`).
@@ -60,13 +60,18 @@ export function isK8sPod(profile: K8sProfile | undefined | null, path: string): 
 
 /**
  * True when nothing can be created in `path` nor dropped into it: the root of an all-buckets
- * S3 connection, or a Kubernetes level above a container's file system.
+ * S3 connection, a bucket encrypted by rclone, or a Kubernetes level above a container's file
+ * system.
  */
 export function isReadOnlyListing(
-  profile: Pick<ConnectionProfile, 'type' | 'allBuckets' | 'namespace'> | undefined | null,
+  profile: Pick<ConnectionProfile, 'type' | 'allBuckets' | 'rcloneCrypt' | 'namespace'> | undefined | null,
   path: string
 ): boolean {
-  return isAllBucketsRoot(profile ?? undefined, path) || isK8sVirtualListing(profile, path);
+  return (
+    isAllBucketsRoot(profile ?? undefined, path) ||
+    isRcloneCryptProfile(profile) ||
+    isK8sVirtualListing(profile, path)
+  );
 }
 
 /** Path of the pod a Kubernetes path belongs to (`null` above the pod level). */

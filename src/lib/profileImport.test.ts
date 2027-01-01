@@ -292,6 +292,26 @@ describe('profileImport security & validation', () => {
     assert.ok(imported?.profile);
     assert.equal(imported.profile.allBuckets, true);
     assert.equal(imported.profile.bucket, undefined);
+  });
+
+  it('keeps the rclone crypt option of a single bucket, without its passwords', () => {
+    const exported = sanitizeProfileForExport({
+      id: 'crypt-s3',
+      name: 'Photos',
+      type: 's3',
+      bucket: 'photos',
+      rcloneCrypt: true,
+      cryptPassword: 'secret',
+      isFavorite: false,
+      status: 'idle',
+    } as Parameters<typeof sanitizeProfileForExport>[0]);
+    assert.equal(exported.rcloneCrypt, true);
+    assert.equal('cryptPassword' in exported, false);
+    const rcloneCrypt = (extra: object) =>
+      sanitizeImportedProfile({ ...exported, ...extra }, new Set(), DEFAULT_NAME).profile?.rcloneCrypt;
+    assert.equal(rcloneCrypt({}), true);
+    assert.equal(rcloneCrypt({ allBuckets: true }), undefined);
+    assert.equal(rcloneCrypt({ rcloneCrypt: 'yes' }), undefined);
 
     const pinned = sanitizeImportedProfile(
       { id: 'one', name: 'Un bucket', type: 's3', bucket: 'media', allBuckets: 'yes' },

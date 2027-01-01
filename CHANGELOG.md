@@ -5,6 +5,16 @@ Toutes les modifications notables apportées au projet Orbit sont documentées d
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### 🚀 Nouveautés
+
+* **Buckets S3 chiffrés avec rclone (`crypt`)** :
+  - Nouvelle option « Chiffré avec rclone (crypt) » des connexions S3 : les noms et les contenus sont déchiffrés sur l'ordinateur pour la navigation, l'aperçu, le calcul de taille et le téléchargement (avec pause et reprise).
+  - Lecture seule : envoi, création, renommage, copie, suppression, édition locale et liens de partage sont désactivés.
+  - Réglages `crypt` par défaut uniquement (`filename_encryption = standard`, `directory_name_encryption = true`, `filename_encoding = base32`), sur un bucket entier.
+  - Les deux mots de passe (`password` et `password2`) sont conservés dans le trousseau du système. Un mot de passe incorrect affiche une erreur au lieu d'un dossier vide.
+
 ## [0.8.0] - 2027-01-01
 
 ### 🚀 Nouveautés

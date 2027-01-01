@@ -7,10 +7,10 @@ const SERVICE_NAME: &str = "com.orbit.app";
 const MAX_SECRET_ID_LEN: usize = 128;
 
 /// Suffixes of the secondary secrets stored next to a profile's main secret.
-const SECRET_SUFFIXES: [&str; 2] = [":bastion", ":proxy"];
+const SECRET_SUFFIXES: [&str; 4] = [":bastion", ":proxy", ":crypt", ":crypt-salt"];
 
 /// Checks a keyring account name received over IPC: `<profile id>` or `<profile id>:bastion` /
-/// `<profile id>:proxy`, where the profile ID has no `:` (so `a:bastion` can never be confused
+/// `<profile id>:proxy` / `<profile id>:crypt` / `<profile id>:crypt-salt`, where the profile ID has no `:` (so `a:bastion` can never be confused
 /// with the bastion secret of profile `a`) and no control characters.
 pub fn validate_secret_id(secret_id: &str) -> Result<(), AppError> {
     let profile_id = SECRET_SUFFIXES
@@ -104,6 +104,8 @@ mod tests {
             "prof-1733000000000",
             "prof-1733000000000:bastion",
             "prof-1733000000000:proxy",
+            "prof-1733000000000:crypt",
+            "prof-1733000000000:crypt-salt",
             "ssh_web-01",
             "test-1733000000000",
             "legacy id with spaces",

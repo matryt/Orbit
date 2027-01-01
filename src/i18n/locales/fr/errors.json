@@ -179,6 +179,16 @@
     "share_link_failed": "Impossible de créer le lien de partage de « {{path}} » : {{detail}}",
     "permissions_unsupported": "Le stockage S3 n'a ni permissions ni propriétaires POSIX."
   },
+  "crypt": {
+    "read_only": "Les buckets chiffrés avec rclone sont en lecture seule dans Orbit.",
+    "wrong_password": "Aucun nom de ce dossier n'a pu être déchiffré. Vérifiez les deux mots de passe rclone ; seuls les réglages crypt par défaut sont pris en charge, sur un bucket entier.",
+    "password_missing": "Le mot de passe de chiffrement rclone est absent : saisissez-le dans les réglages de la connexion.",
+    "single_bucket": "Le déchiffrement rclone n'est possible que sur un seul bucket.",
+    "not_encrypted": "Ce fichier n'a pas été chiffré par rclone.",
+    "decrypt_failed": "Impossible de déchiffrer le contenu : mot de passe incorrect, ou fichier endommagé ou tronqué.",
+    "name_too_long": "Nom trop long pour être chiffré : « {{name}} ».",
+    "share_unsupported": "Un lien de partage donnerait accès au fichier chiffré, illisible sans rclone."
+  },
   "remote": {
     "not_found": "Fichier distant introuvable : « {{path}} ».",
     "is_directory": "« {{path}} » est un dossier.",

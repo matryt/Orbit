@@ -13,6 +13,7 @@ mod channels;
 mod common;
 mod k8s;
 mod resume;
+mod s3_crypt;
 mod s3_objects;
 mod sudo;
 

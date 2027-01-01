@@ -37,6 +37,8 @@ export interface ConnectionProfile {
   bucket?: string;
   /** S3 only: browse every bucket the credentials can list instead of `bucket`. */
   allBuckets?: boolean;
+  /** S3 only: the bucket holds an rclone `crypt` remote, browsed decrypted and read-only. */
+  rcloneCrypt?: boolean;
   region?: string;
   accessKey?: string;
   host?: string;
@@ -211,6 +213,10 @@ export interface S3ConnectParams {
   accessKey: string;
   secretKey?: string;
   forcePathStyle?: boolean;
+  rcloneCrypt?: boolean;
+  /** rclone's `password` and `password2`; read from the OS keyring when absent. */
+  cryptPassword?: string;
+  cryptSalt?: string;
 }
 
 export interface K8sConnectParams {

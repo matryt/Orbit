@@ -104,6 +104,7 @@
   "actions": {
     "bucketRequiredSend": "Open a bucket first before sending an item to the server.",
     "bucketRequiredDrop": "Open a bucket first (or drop onto one): nothing can be sent to the root.",
+    "cryptReadOnly": "This bucket encrypted with rclone is read-only: nothing can be sent to it.",
     "duplicateOne": "Duplicating “{{name}}”…",
     "duplicateMany": "Duplicating {{count}} items…",
     "pasteLocal_one": "Copying {{count}} item to the local disk…",

@@ -17,7 +17,7 @@ use crate::models::{
 use crate::network_settings::{self, NetworkSettings, NetworkSettingsState, ProxyUsage};
 use crate::provider::StorageProvider;
 use crate::redact;
-use crate::s3::client::S3Provider;
+use crate::s3::crypt_provider;
 use crate::session::{Reconnector, SessionManager};
 use crate::sftp::client::SftpProvider;
 use crate::sftp::host_key::{HostKeyPromptManager, TauriHostKeyPromptHandler};
@@ -340,6 +340,29 @@ async fn s3_proxy(
     network_settings::proxy_for(app, ProxyUsage::Connection, &host).await
 }
 
+/// Reads the rclone `crypt` passwords from the keyring when the user did not type them.
+/// `password2` belongs to the password it was saved with: a typed password is used alone.
+async fn resolve_crypt_secrets(config: &mut S3ConnectConfig) -> Result<(), AppError> {
+    let typed = |secret: &Option<String>| secret.as_deref().is_some_and(|s| !s.is_empty());
+    if !config.rclone_crypt || typed(&config.crypt_password) {
+        return Ok(());
+    }
+    let pid = config.profile_id.clone();
+    let (password, salt) = tokio::task::spawn_blocking(move || {
+        Ok::<_, AppError>((
+            KeyringService::get_secret(&format!("{pid}:crypt"))?,
+            KeyringService::get_secret(&format!("{pid}:crypt-salt"))?,
+        ))
+    })
+    .await
+    .map_err(|e| AppError::Keyring(internal(format!("Keyring task failed: {e}"))))??;
+    config.crypt_password = password;
+    if !typed(&config.crypt_salt) {
+        config.crypt_salt = salt;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn test_s3_connection(
     app: tauri::AppHandle,
@@ -357,8 +380,15 @@ pub async fn test_s3_connection(
     }
 
     config.proxy = s3_proxy(&app, &config).await;
-    match S3Provider::test_connection(config).await {
-        Ok((_provider, logs)) => Ok(ConnectionTestResult {
+    let tested = match resolve_crypt_secrets(&mut config).await {
+        Ok(()) => crypt_provider::test_connection(config).await,
+        Err(err) => {
+            let logs = vec![LogLine::error(&err)];
+            Err((err, logs))
+        }
+    };
+    match tested {
+        Ok(logs) => Ok(ConnectionTestResult {
             success: true,
             message: "S3 connection established.".into(),
             logs,
@@ -395,9 +425,8 @@ pub async fn connect_s3(
         }
 
         config.proxy = s3_proxy(&app, &config).await;
-        let provider = S3Provider::new(config).await?;
-        provider.validate_access().await?;
-        Ok::<S3Provider, AppError>(provider)
+        resolve_crypt_secrets(&mut config).await?;
+        crypt_provider::connect(config).await
     };
 
     tokio::select! {
@@ -407,7 +436,7 @@ pub async fn connect_s3(
         res = connect_task => {
             let provider = res.inspect_err(log_connection_failure)?;
             if !state
-                .complete_connecting(&profile_id, generation, Arc::new(provider), None)
+                .complete_connecting(&profile_id, generation, provider, None)
                 .await
             {
                 return Err(connection_cancelled());
@@ -1120,6 +1149,11 @@ pub async fn delete_profile(profile_id: String, app: tauri::AppHandle) -> Result
     if let Err(e) = KeyringService::delete_secret(&format!("{profile_id}:proxy")) {
         if err.is_none() {
             err = Some(e);
+        }
+    }
+    for suffix in ["crypt", "crypt-salt"] {
+        if let Err(e) = KeyringService::delete_secret(&format!("{profile_id}:{suffix}")) {
+            err.get_or_insert(e);
         }
     }
     if let Some(e) = err {

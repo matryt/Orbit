@@ -29,6 +29,7 @@
 
 - 🔑 **SFTP**: password, SSH key (OpenSSH or PuTTY `.ppk`) or SSH agent (ssh-agent, 1Password, Secretive, Pageant). Supports bastions (ProxyJump), SOCKS5 and HTTP proxies, `known_hosts` verification and an optional sudo mode for protected files.
 - 🪣 **S3 and compatible storage**: AWS S3, Cloudflare R2, MinIO, Scaleway, Wasabi, Ceph... with custom endpoints and regions. Open a single bucket or browse all of them from one connection, and share files with presigned links (up to 7 days).
+- 🔐 **Buckets encrypted with rclone**: browse, preview and download the decrypted files of an [rclone `crypt`](https://rclone.org/crypt/) remote, read-only. Supports the default `crypt` settings on a whole bucket; decryption happens on your computer.
 - ☸️ **Kubernetes containers**: browse the files of running containers through your own `kubectl` and kubeconfig (namespaces → pods → containers → files), with upload, download, preview and local editing. Open a `kubectl exec` shell, follow logs or forward a port in your terminal. Containers need a `sh` shell (GNU or BusyBox).
 - 🗂️ **Organized connections**: group them into collapsible folders, duplicate them, import them from `~/.ssh/config`, or export and import them as JSON without secrets.
 - 🌐 **Shared profiles**: read connections from JSON files, for example in a Git repository your team clones. See [Shared Profiles](#-shared-profiles).

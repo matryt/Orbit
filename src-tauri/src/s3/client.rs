@@ -17,6 +17,7 @@ use crate::connection_log::{LogLine, Logs};
 use crate::error::{AppError, ErrorDetail, coded, internal};
 use crate::models::{DirSize, FileEntry, ProxyConfig, RemoteFingerprint, S3ConnectConfig};
 use crate::provider::StorageProvider;
+use crate::s3::crypt::{self, Cipher, Decryptor};
 use crate::timestamp::rfc3339_from_millis;
 use crate::transfer::{
     LocalFileStamp, ResumePoint, TransferHandle, create_partial_download_file,
@@ -253,6 +254,47 @@ fn s3_failed<E: ProvideErrorMetadata + std::fmt::Display>(
             .with("path", path)
             .with("detail", detail),
     )
+}
+
+/// The object at `path` cannot be a file encrypted by rclone.
+fn not_rclone_encrypted(path: &str) -> AppError {
+    AppError::Config(
+        coded(
+            "crypt.not_encrypted",
+            format!("'{path}' is not a file encrypted by rclone"),
+        )
+        .with("path", path),
+    )
+}
+
+/// Reads at most `len` bytes of `body`, with a hard cap: a server ignoring `Range` must not
+/// make us buffer the object.
+async fn read_body_head(
+    mut body: ByteStream,
+    len: usize,
+    failure: ErrorDetail,
+    path: &str,
+) -> Result<Vec<u8>, AppError> {
+    let mut data = Vec::new();
+    while data.len() < len {
+        let Some(chunk) = body.next().await else {
+            break;
+        };
+        let chunk = chunk.map_err(|e| {
+            let message = format!("{} '{path}': {e}", failure.message);
+            AppError::S3(
+                ErrorDetail {
+                    message,
+                    ..failure.clone()
+                }
+                .with("path", path)
+                .with("detail", e),
+            )
+        })?;
+        let remaining = len - data.len();
+        data.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+    }
+    Ok(data)
 }
 
 fn already_exists(path: &str) -> AppError {
@@ -586,6 +628,9 @@ impl S3Provider {
     /// body of the remaining bytes; `None` when the download must start over (no usable point,
     /// object replaced). An error means S3 could not be reached: the point is then kept on the
     /// handle for the next attempt.
+    ///
+    /// Offset and size count the bytes of the local file. With a `cipher`, they are those of the
+    /// decrypted content, while the body holds encrypted blocks.
     #[allow(clippy::type_complexity)]
     async fn resume_download(
         loc: &Location,
@@ -594,6 +639,7 @@ impl S3Provider {
         local_path: &std::path::Path,
         partial_path: &std::path::Path,
         transfer: &mut TransferHandle,
+        cipher: Option<&Cipher>,
     ) -> Result<Option<(tokio::fs::File, u64, u64, Option<String>, ByteStream)>, AppError> {
         let Some(point) = transfer.take_resume_from() else {
             return Ok(None);
@@ -611,7 +657,15 @@ impl S3Provider {
             }
             _ => None,
         };
-        let Some((offset, size, etag)) = usable else {
+        // Encrypted content can only be read from the start of a block.
+        let usable = usable.and_then(|(offset, size, etag)| {
+            let start = match cipher {
+                Some(_) => crypt::encrypted_offset(offset)?,
+                None => offset,
+            };
+            Some((offset, start, size, etag))
+        });
+        let Some((offset, start, size, etag)) = usable else {
             crate::provider::discard_local_partial(&point).await;
             return Ok(None);
         };
@@ -628,7 +682,7 @@ impl S3Provider {
                     .get_object()
                     .bucket(&loc.bucket)
                     .key(key)
-                    .range(format!("bytes={offset}-"))
+                    .range(format!("bytes={start}-"))
                     .if_match(&etag)
                     .send()
                     .await)
@@ -885,6 +939,281 @@ impl S3Provider {
         } else {
             format!("{}/", trimmed)
         }
+    }
+
+    /// Recursive size of the folder at `path`; `size_of` converts the size of each object.
+    pub(super) async fn measure(
+        &self,
+        path: &str,
+        size_of: fn(u64) -> u64,
+    ) -> Result<DirSize, AppError> {
+        let loc = self.locate(path).await?;
+        let prefix = Self::normalize_prefix(&loc.path);
+        let mut total = DirSize::default();
+        let mut dirs = HashSet::new();
+        let mut continuation_token = None;
+        loop {
+            let mut req = loc
+                .client
+                .list_objects_v2()
+                .bucket(&loc.bucket)
+                .prefix(&prefix);
+            if let Some(token) = continuation_token {
+                req = req.continuation_token(token);
+            }
+            let resp = req.send().await.map_err(|e| {
+                s3_failed(
+                    coded("s3.list_failed", "Cannot compute the size of"),
+                    path,
+                    &e,
+                )
+            })?;
+            for obj in resp.contents() {
+                let Some(relative) = obj.key().and_then(|k| k.strip_prefix(prefix.as_str())) else {
+                    continue;
+                };
+                if relative.is_empty() {
+                    continue;
+                }
+                let trimmed = relative.trim_end_matches('/');
+                let segments: Vec<&str> = trimmed.split('/').collect();
+                for depth in 1..segments.len() {
+                    dirs.insert(segments[..depth].join("/"));
+                }
+                if relative.ends_with('/') {
+                    dirs.insert(trimmed.to_string());
+                } else {
+                    total.file_count += 1;
+                    total.total_bytes += size_of(obj.size().unwrap_or(0).max(0) as u64);
+                }
+            }
+            match resp.next_continuation_token() {
+                Some(token) if resp.is_truncated() == Some(true) => {
+                    continuation_token = Some(token.to_string());
+                }
+                _ => break,
+            }
+        }
+        total.dir_count = dirs.len() as u64;
+        Ok(total)
+    }
+
+    /// Nonce stored in the header of the rclone-encrypted object `key`.
+    async fn read_crypt_nonce(
+        loc: &Location,
+        key: &str,
+        remote_path: &str,
+        etag: Option<&str>,
+    ) -> Result<crypt::Nonce, AppError> {
+        let failed = || coded("s3.download_failed", "Cannot download");
+        let resp = loc
+            .client
+            .get_object()
+            .bucket(&loc.bucket)
+            .key(key)
+            .range(format!("bytes=0-{}", crypt::HEADER_SIZE - 1))
+            .set_if_match(etag.map(String::from))
+            .send()
+            .await
+            .map_err(|e| s3_failed(failed(), remote_path, &e))?;
+        let header = read_body_head(resp.body, crypt::HEADER_SIZE, failed(), remote_path).await?;
+        crypt::parse_header(&header)
+    }
+
+    /// Reads at most the first `len` bytes (at least 1) of the object at `path`.
+    pub(super) async fn read_head(&self, path: &str, len: usize) -> Result<Vec<u8>, AppError> {
+        let loc = self.locate(path).await?;
+        let key = Self::normalize_key(&loc.path);
+        let failed = || coded("s3.preview_failed", "Cannot preview");
+        let resp = loc
+            .client
+            .get_object()
+            .bucket(&loc.bucket)
+            .key(key)
+            .range(format!("bytes=0-{}", len - 1))
+            .send()
+            .await
+            .map_err(|e| s3_failed(failed(), path, &e))?;
+        read_body_head(resp.body, len, failed(), path).await
+    }
+
+    /// Downloads the object at `storage_path`, decrypting it when a `cipher` is given.
+    /// `remote_path` is the path shown to the user, which differs when names are encrypted.
+    pub(super) async fn download(
+        &self,
+        storage_path: &str,
+        remote_path: String,
+        local_path: PathBuf,
+        transfer: &mut TransferHandle,
+        cipher: Option<&Cipher>,
+    ) -> Result<(), AppError> {
+        let loc = self.locate(storage_path).await?;
+        let key = Self::normalize_key(&loc.path);
+        if key.is_empty() || key.ends_with('/') {
+            return Err(is_directory(&remote_path));
+        }
+
+        if let Some(parent) = local_path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let partial_path = partial_download_path(&local_path, transfer.id());
+
+        let resumed = Self::resume_download(
+            &loc,
+            &key,
+            &remote_path,
+            &local_path,
+            &partial_path,
+            transfer,
+            cipher,
+        )
+        .await?;
+        let (mut file, offset, total_bytes, etag, mut body) = match resumed {
+            Some(resumed) => resumed,
+            None => {
+                let resp = transfer
+                    .guard(async {
+                        loc.client
+                            .get_object()
+                            .bucket(&loc.bucket)
+                            .key(&key)
+                            .send()
+                            .await
+                            .map_err(|e| {
+                                s3_failed(
+                                    coded("s3.download_failed", "Cannot download"),
+                                    &remote_path,
+                                    &e,
+                                )
+                            })
+                    })
+                    .await?;
+                let object_bytes = resp.content_length().unwrap_or(0) as u64;
+                let total_bytes = match cipher {
+                    Some(_) => crypt::decrypted_size(object_bytes)
+                        .ok_or_else(|| not_rclone_encrypted(&remote_path))?,
+                    None => object_bytes,
+                };
+                let etag = resp.e_tag().map(String::from);
+                let file = create_partial_download_file(&partial_path).await?;
+                (file, 0, total_bytes, etag, resp.body)
+            }
+        };
+
+        transfer.start_at(total_bytes, offset);
+
+        let mut written = offset;
+        let mut decryptor = match cipher {
+            Some(cipher) if offset > 0 => {
+                // The nonce is in the header, before the range being resumed.
+                match transfer
+                    .guard(Self::read_crypt_nonce(
+                        &loc,
+                        &key,
+                        &remote_path,
+                        etag.as_deref(),
+                    ))
+                    .await
+                {
+                    Ok(nonce) => Some(Decryptor::resume(cipher, nonce, offset)),
+                    Err(err) => {
+                        drop(file);
+                        if matches!(err, AppError::S3(_)) {
+                            transfer.save_resume_point(ResumePoint::Download {
+                                remote_path,
+                                local_path,
+                                partial_path,
+                                offset,
+                                remote_size: total_bytes,
+                                remote_version: etag,
+                            });
+                        } else {
+                            let _ = tokio::fs::remove_file(&partial_path).await;
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+            Some(cipher) => Some(Decryptor::new(cipher)),
+            None => None,
+        };
+        let copy_result: Result<(), AppError> = async {
+            loop {
+                transfer.checkpoint().await?;
+
+                let next = transfer
+                    .guard(async {
+                        body.next().await.transpose().map_err(|e| {
+                            AppError::S3(
+                                coded(
+                                    "s3.download_failed",
+                                    format!("Cannot download '{remote_path}': {e}"),
+                                )
+                                .with("path", &remote_path)
+                                .with("detail", e),
+                            )
+                        })
+                    })
+                    .await?;
+                let Some(chunk) = next else { break };
+                let chunk = match decryptor.as_mut() {
+                    Some(decryptor) => decryptor.push(&chunk)?.into(),
+                    None => chunk,
+                };
+
+                file.write_all(&chunk).await?;
+                written += chunk.len() as u64;
+                transfer.advance(chunk.len() as u64);
+            }
+            if let Some(decryptor) = decryptor.take() {
+                let last = decryptor.finish()?;
+                file.write_all(&last).await?;
+                written += last.len() as u64;
+                transfer.advance(last.len() as u64);
+                if written != total_bytes {
+                    return Err(AppError::S3(
+                        coded(
+                            "s3.download_failed",
+                            format!("Cannot download '{remote_path}': incomplete object"),
+                        )
+                        .with("path", &remote_path)
+                        .with("detail", format!("{written}/{total_bytes}")),
+                    ));
+                }
+            }
+            file.flush().await?;
+            Ok(())
+        }
+        .await;
+
+        if let Err(err) = copy_result {
+            // Without an ETag a resumed request could not be pinned to this revision of the
+            // object, so the partial data is only kept when there is one.
+            // Content that cannot be decrypted will not be on the next attempt either.
+            let kept = !matches!(err, AppError::Cancelled(_) | AppError::Config(_))
+                && written > 0
+                && etag.is_some()
+                && file.flush().await.is_ok();
+            drop(file);
+            if kept {
+                transfer.save_resume_point(ResumePoint::Download {
+                    remote_path,
+                    local_path,
+                    partial_path,
+                    offset: written,
+                    remote_size: total_bytes,
+                    remote_version: etag,
+                });
+            } else {
+                let _ = tokio::fs::remove_file(&partial_path).await;
+            }
+            return Err(err);
+        }
+        drop(file);
+        finalize_partial_download(&partial_path, &local_path).await?;
+
+        transfer.complete();
+        Ok(())
     }
 }
 
@@ -1390,55 +1719,7 @@ impl StorageProvider for S3Provider {
     }
 
     async fn dir_size(&self, path: &str) -> Result<DirSize, AppError> {
-        let loc = self.locate(path).await?;
-        let prefix = Self::normalize_prefix(&loc.path);
-        let mut total = DirSize::default();
-        let mut dirs = HashSet::new();
-        let mut continuation_token = None;
-        loop {
-            let mut req = loc
-                .client
-                .list_objects_v2()
-                .bucket(&loc.bucket)
-                .prefix(&prefix);
-            if let Some(token) = continuation_token {
-                req = req.continuation_token(token);
-            }
-            let resp = req.send().await.map_err(|e| {
-                s3_failed(
-                    coded("s3.list_failed", "Cannot compute the size of"),
-                    path,
-                    &e,
-                )
-            })?;
-            for obj in resp.contents() {
-                let Some(relative) = obj.key().and_then(|k| k.strip_prefix(prefix.as_str())) else {
-                    continue;
-                };
-                if relative.is_empty() {
-                    continue;
-                }
-                let trimmed = relative.trim_end_matches('/');
-                let segments: Vec<&str> = trimmed.split('/').collect();
-                for depth in 1..segments.len() {
-                    dirs.insert(segments[..depth].join("/"));
-                }
-                if relative.ends_with('/') {
-                    dirs.insert(trimmed.to_string());
-                } else {
-                    total.file_count += 1;
-                    total.total_bytes += obj.size().unwrap_or(0).max(0) as u64;
-                }
-            }
-            match resp.next_continuation_token() {
-                Some(token) if resp.is_truncated() == Some(true) => {
-                    continuation_token = Some(token.to_string());
-                }
-                _ => break,
-            }
-        }
-        total.dir_count = dirs.len() as u64;
-        Ok(total)
+        self.measure(path, |size| size).await
     }
 
     async fn fingerprint(&self, path: &str) -> Result<RemoteFingerprint, AppError> {
@@ -1483,38 +1764,7 @@ impl StorageProvider for S3Provider {
         if max_bytes == 0 {
             return Ok(Vec::new());
         }
-        let loc = self.locate(path).await?;
-        let key = Self::normalize_key(&loc.path);
-        let range = format!("bytes=0-{}", max_bytes - 1);
-
-        let resp = loc
-            .client
-            .get_object()
-            .bucket(&loc.bucket)
-            .key(key)
-            .range(range)
-            .send()
-            .await
-            .map_err(|e| s3_failed(coded("s3.preview_failed", "Cannot preview"), path, &e))?;
-
-        // Stream with a hard cap: a server ignoring `Range` must not make us buffer the object.
-        let mut body = resp.body;
-        let mut data = Vec::new();
-        while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(|e| {
-                AppError::S3(
-                    coded("s3.preview_failed", format!("Cannot preview '{path}': {e}"))
-                        .with("path", path)
-                        .with("detail", e),
-                )
-            })?;
-            let remaining = max_bytes - data.len();
-            data.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
-            if data.len() >= max_bytes {
-                break;
-            }
-        }
-        Ok(data)
+        self.read_head(path, max_bytes).await
     }
 
     async fn discard_resume_point(&self, point: ResumePoint) -> bool {
@@ -1667,112 +1917,9 @@ impl StorageProvider for S3Provider {
         local_path: PathBuf,
         transfer: &mut TransferHandle,
     ) -> Result<(), AppError> {
-        let loc = self.locate(&remote_path).await?;
-        let key = Self::normalize_key(&loc.path);
-        if key.is_empty() || key.ends_with('/') {
-            return Err(is_directory(&remote_path));
-        }
-
-        if let Some(parent) = local_path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-        let partial_path = partial_download_path(&local_path, transfer.id());
-
-        let resumed = Self::resume_download(
-            &loc,
-            &key,
-            &remote_path,
-            &local_path,
-            &partial_path,
-            transfer,
-        )
-        .await?;
-        let (mut file, offset, total_bytes, etag, mut body) = match resumed {
-            Some(resumed) => resumed,
-            None => {
-                let resp = transfer
-                    .guard(async {
-                        loc.client
-                            .get_object()
-                            .bucket(&loc.bucket)
-                            .key(&key)
-                            .send()
-                            .await
-                            .map_err(|e| {
-                                s3_failed(
-                                    coded("s3.download_failed", "Cannot download"),
-                                    &remote_path,
-                                    &e,
-                                )
-                            })
-                    })
-                    .await?;
-                let total_bytes = resp.content_length().unwrap_or(0) as u64;
-                let etag = resp.e_tag().map(String::from);
-                let file = create_partial_download_file(&partial_path).await?;
-                (file, 0, total_bytes, etag, resp.body)
-            }
-        };
-
-        transfer.start_at(total_bytes, offset);
-
-        let mut written = offset;
-        let copy_result: Result<(), AppError> = async {
-            loop {
-                transfer.checkpoint().await?;
-
-                let next = transfer
-                    .guard(async {
-                        body.next().await.transpose().map_err(|e| {
-                            AppError::S3(
-                                coded(
-                                    "s3.download_failed",
-                                    format!("Cannot download '{remote_path}': {e}"),
-                                )
-                                .with("path", &remote_path)
-                                .with("detail", e),
-                            )
-                        })
-                    })
-                    .await?;
-                let Some(chunk) = next else { break };
-
-                file.write_all(&chunk).await?;
-                written += chunk.len() as u64;
-                transfer.advance(chunk.len() as u64);
-            }
-            file.flush().await?;
-            Ok(())
-        }
-        .await;
-
-        if let Err(err) = copy_result {
-            // Without an ETag a resumed request could not be pinned to this revision of the
-            // object, so the partial data is only kept when there is one.
-            let kept = !matches!(err, AppError::Cancelled(_))
-                && written > 0
-                && etag.is_some()
-                && file.flush().await.is_ok();
-            drop(file);
-            if kept {
-                transfer.save_resume_point(ResumePoint::Download {
-                    remote_path,
-                    local_path,
-                    partial_path,
-                    offset: written,
-                    remote_size: total_bytes,
-                    remote_version: etag,
-                });
-            } else {
-                let _ = tokio::fs::remove_file(&partial_path).await;
-            }
-            return Err(err);
-        }
-        drop(file);
-        finalize_partial_download(&partial_path, &local_path).await?;
-
-        transfer.complete();
-        Ok(())
+        let storage_path = remote_path.clone();
+        self.download(&storage_path, remote_path, local_path, transfer, None)
+            .await
     }
 
     async fn upload_file(
@@ -2158,6 +2305,9 @@ mod tests {
             access_key: "dummy".into(),
             secret_key: Some("dummy".into()),
             force_path_style: None,
+            rclone_crypt: false,
+            crypt_password: None,
+            crypt_salt: None,
             proxy: None,
         })
         .await
@@ -2210,6 +2360,9 @@ mod tests {
             access_key: "AK".into(),
             secret_key: Some("SK".into()),
             force_path_style: None,
+            rclone_crypt: false,
+            crypt_password: None,
+            crypt_salt: None,
             proxy: None,
         })
         .await;
@@ -2226,6 +2379,9 @@ mod tests {
             access_key: "AKIDEXAMPLE".into(),
             secret_key: Some("secret".into()),
             force_path_style: None,
+            rclone_crypt: false,
+            crypt_password: None,
+            crypt_salt: None,
             proxy: None,
         })
         .await
@@ -2274,6 +2430,9 @@ mod tests {
             access_key: "AKIDEXAMPLE".into(),
             secret_key: Some("secret".into()),
             force_path_style: None,
+            rclone_crypt: false,
+            crypt_password: None,
+            crypt_salt: None,
             proxy: None,
         })
         .await
@@ -2328,6 +2487,9 @@ mod tests {
             access_key: "dummy".into(),
             secret_key: Some("dummy".into()),
             force_path_style: None,
+            rclone_crypt: false,
+            crypt_password: None,
+            crypt_salt: None,
             proxy: None,
         })
         .await;

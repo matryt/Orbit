@@ -228,6 +228,9 @@ impl LocalEditManager {
             .get_provider(Some(profile_id))
             .await?;
         ensure_not_elevated(provider.as_ref())?;
+        if provider.is_read_only() {
+            return Err(crate::s3::crypt_provider::read_only());
+        }
 
         let baseline = provider.fingerprint(remote_path).await?;
         if baseline.size > MAX_EDIT_SIZE {

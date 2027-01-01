@@ -1134,6 +1134,7 @@ mod tests {
     ) -> ConnectionProfile {
         ConnectionProfile {
             all_buckets: false,
+            rclone_crypt: false,
             id: id.to_string(),
             name: id.to_string(),
             storage_type: storage_type.to_string(),

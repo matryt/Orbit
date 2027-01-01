@@ -108,6 +108,25 @@ export interface CopySecretsFrom {
   main?: string;
   bastion?: string;
   proxy?: string;
+  /** Profile whose rclone `crypt` passwords are copied. */
+  cryptProfileId?: string;
+}
+
+/** Passwords of an rclone `crypt` remote, saved together in the OS keyring. */
+export interface CryptSecrets {
+  /** Empty: both are deleted. */
+  password: string;
+  /** rclone's optional `password2`. */
+  salt: string;
+}
+
+/** Saves the passwords of `profileId`, leaving none of the previous ones. */
+async function storeCryptSecrets(profileId: string, { password, salt }: CryptSecrets): Promise<void> {
+  const entries = [['crypt', password], ['crypt-salt', password && salt]] as const;
+  for (const [suffix, value] of entries) {
+    if (value) await storageApi.saveSecret(`${profileId}:${suffix}`, value);
+    else await storageApi.deleteSecret(`${profileId}:${suffix}`);
+  }
 }
 
 interface OrbitState {
@@ -121,10 +140,18 @@ interface OrbitState {
     secret?: string,
     bastionSecret?: string,
     proxySecret?: string,
-    copySecretsFrom?: CopySecretsFrom
+    copySecretsFrom?: CopySecretsFrom,
+    cryptSecrets?: CryptSecrets
   ) => Promise<void>;
   importProfiles: (profiles: ConnectionProfile[]) => Promise<number>;
-  updateProfile: (profile: ConnectionProfile, secret?: string, bastionSecret?: string, proxySecret?: string) => Promise<void>;
+  updateProfile: (
+    profile: ConnectionProfile,
+    secret?: string,
+    bastionSecret?: string,
+    proxySecret?: string,
+    /** Absent: the saved passwords are kept. */
+    cryptSecrets?: CryptSecrets
+  ) => Promise<void>;
   deleteProfile: (id: string) => Promise<void>;
   /** Drops the local customisations of a shared profile, then reloads profiles. */
   resetProfileOverride: (id: string) => Promise<void>;
@@ -860,13 +887,13 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     }
   },
 
-  addProfile: async (profile, secret, bastionSecret, proxySecret, copySecretsFrom) => {
+  addProfile: async (profile, secret, bastionSecret, proxySecret, copySecretsFrom, cryptSecrets) => {
     const writtenSecretIds: string[] = [];
     const writeOrCopySecret = async (
       targetId: string,
       explicitSecret: string | undefined,
       sourceId: string | undefined,
-      kind: 'main' | 'bastion' | 'proxy'
+      kind: 'main' | 'bastion' | 'proxy' | 'crypt'
     ) => {
       if (explicitSecret) {
         await storageApi.saveSecret(targetId, explicitSecret);
@@ -884,6 +911,16 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       await writeOrCopySecret(profile.id, secret, copySecretsFrom?.main, 'main');
       await writeOrCopySecret(`${profile.id}:bastion`, bastionSecret, copySecretsFrom?.bastion, 'bastion');
       await writeOrCopySecret(`${profile.id}:proxy`, proxySecret, copySecretsFrom?.proxy, 'proxy');
+      if (cryptSecrets) {
+        writtenSecretIds.push(`${profile.id}:crypt`, `${profile.id}:crypt-salt`);
+        await storeCryptSecrets(profile.id, cryptSecrets);
+      } else if (copySecretsFrom?.cryptProfileId) {
+        const sourceId = copySecretsFrom.cryptProfileId;
+        await writeOrCopySecret(`${profile.id}:crypt`, undefined, `${sourceId}:crypt`, 'crypt');
+        // `password2` is optional: nothing to copy is not an error.
+        writtenSecretIds.push(`${profile.id}:crypt-salt`);
+        await storageApi.copySecret(`${sourceId}:crypt-salt`, `${profile.id}:crypt-salt`);
+      }
       await storageApi.saveProfile(profile);
     } catch (err) {
       await Promise.allSettled(writtenSecretIds.map((id) => storageApi.deleteSecret(id)));
@@ -935,7 +972,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   setDuplicatingProfile: (profile) =>
     set({ duplicatingProfile: profile && savedProfileDefinition(profile), editingProfile: null, isNewConnectionModalOpen: profile !== null }),
 
-  updateProfile: async (profile, secret, bastionSecret, proxySecret) => {
+  updateProfile: async (profile, secret, bastionSecret, proxySecret, cryptSecrets) => {
     // Compare with the definition the live session was opened with, before it is replaced.
     const previous = get().profiles.find((p) => p.id === profile.id);
     const staleSession = editInvalidatesSession(previous, profile, elevatedProfileIds);
@@ -969,6 +1006,8 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       }
     }
 
+    if (cryptSecrets) await storeCryptSecrets(profile.id, cryptSecrets);
+
     // Close a session opened with the old definition *before* publishing the new one, so it can
     // never be used under the edited definition (even if the reload below fails).
     if (staleSession) {
@@ -998,7 +1037,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
     // Reconnect only when needed: an edit that keeps the connection definition and secrets
     // (name, folder, favorite...) must not restart a live session and reset its view.
-    const newSecret = Boolean(secret || bastionSecret || proxySecret);
+    const newSecret = Boolean(secret || bastionSecret || proxySecret || cryptSecrets?.password);
     const needsConnection = staleSession || newSecret || !wasConnected;
     if (needsConnection && get().activeProfileId === profile.id && isConnectableProfile(profile)) {
       await get().connectProfile(profile.id, secret);
@@ -1119,6 +1158,7 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
           region: profile.region,
           accessKey: profile.accessKey || '',
           secretKey: secretVal,
+          rcloneCrypt: Boolean(profile.rcloneCrypt),
         });
       } else {
         const isAgentAuth = profile.authType === 'agent';
