@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orbit, SFTP, S3 and Kubernetes client</title>
+<meta name="claude:search" content="Landing page for Orbit, a free and open source desktop client for SFTP servers, S3 storage and Kubernetes containers. Shows the app, its features, a benchmark against FileZilla and the downloads for macOS, Windows and Linux. Dark look taken from the app, in English and French.">
+<meta name="description" content="Orbit is a free, open source desktop app to browse, transfer and edit files over SFTP, S3 and in Kubernetes containers. For macOS, Windows and Linux.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="img/logo.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="band">
+  <a class="brand" href="#top"><img src="img/logo.svg" alt="" width="36" height="36">Orbit</a>
+  <nav>
+    <a class="wide" href="#features" data-t="navFeatures">Features</a>
+    <a class="wide" href="#speed" data-t="navSpeed">Speed</a>
+    <a class="wide" href="#download" data-t="navDownload">Download</a>
+    <a href="https://github.com/matryt/Orbit">GitHub</a>
+    <button id="lang" type="button" lang="fr">Français</button>
+  </nav>
+</header>
+
+<main id="top">
+
+<section class="hero band">
+  <svg class="sky" viewBox="0 0 1440 900" aria-hidden="true">
+    <defs>
+      <radialGradient id="glow" cx="1040" cy="620" r="620" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#6366f1" stop-opacity=".42"/><stop offset="1" stop-color="#6366f1" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="1440" height="900" fill="url(#glow)"/>
+    <g fill="none" stroke="#a5a8ff">
+      <circle cx="1040" cy="620" r="270" stroke-opacity=".5" stroke-width="2"/>
+      <circle cx="1040" cy="620" r="400" stroke-opacity=".34" stroke-width="2"/>
+      <circle cx="1040" cy="620" r="530" stroke-opacity=".2" stroke-width="2"/>
+    </g>
+    <g class="sats">
+      <circle cx="960" cy="362" r="17" fill="#38bdf8"/><text x="988" y="368">SFTP</text>
+      <circle cx="1120" cy="228" r="20" fill="#f59e0b"/><text x="1150" y="234">S3</text>
+      <circle cx="904" cy="108" r="13" fill="#a78bfa"/><text x="928" y="114">Kubernetes</text>
+    </g>
+  </svg>
+  <div class="pitch">
+    <h1 data-t="title">Your servers, buckets and containers in one window</h1>
+    <p data-t="lead">Orbit is a desktop app to browse, transfer and edit files over SFTP, S3 and inside Kubernetes containers. Free and open source, on macOS, Windows and Linux.</p>
+    <div class="actions">
+      <a class="button" id="get" href="#download" data-t="getAny">Download Orbit</a>
+      <a class="plain" href="#download" id="others" data-t="others" hidden>Other systems</a>
+    </div>
+  </div>
+  <img class="window" src="img/window.webp" width="1920" height="1079" data-alt="altWindow" alt="Orbit with local files on the left, an SFTP server on the right and a folder upload in progress">
+</section>
+
+<section class="band" id="features">
+  <h2 data-t="protoTitle">Three kinds of storage, the same gestures</h2>
+  <div class="protocols">
+    <article class="sftp">
+      <img src="img/sftp.webp" width="560" height="420" loading="lazy" data-alt="altSftp" alt="Preview of a YAML file stored on a server">
+      <h3>SFTP</h3>
+      <p data-t="sftp">Passwords, SSH keys or your SSH agent, through a bastion or a proxy if needed. Change permissions and owners, or open a terminal in the current folder.</p>
+    </article>
+    <article class="s3">
+      <img src="img/s3.webp" width="560" height="420" loading="lazy" data-alt="altS3" alt="Menu of an S3 object, with the option to share a link">
+      <h3>S3</h3>
+      <p data-t="s3">AWS, Cloudflare R2, MinIO, Scaleway and other compatible services. Browse every bucket from one connection and share a file with a temporary link.</p>
+    </article>
+    <article class="k8s">
+      <img src="img/kubernetes.webp" width="560" height="420" loading="lazy" data-alt="altK8s" alt="Menu of a Kubernetes pod: terminal, logs and port forward">
+      <h3>Kubernetes</h3>
+      <p data-t="k8s">Go from namespace to pod to file with your own kubectl. Open a shell, follow logs or forward a port with a right-click.</p>
+    </article>
+  </div>
+</section>
+
+<section class="band day">
+  <h2 data-t="dayTitle">Drag a folder in, press Space to look at a file</h2>
+  <video id="demo" poster="img/demo.webp" width="1200" height="675" muted loop playsinline controls preload="metadata" data-label="altDemo" aria-label="Dragging a local folder onto a server, then previewing a remote file"><source src="img/demo.webm" type="video/webm"><source src="img/demo.mp4" type="video/mp4"></video>
+  <dl>
+    <div><dt data-t="f1t">Edit in your own editor</dt><dd data-t="f1">Open a remote file in VS Code, Zed or any other editor. Each save is sent back, and Orbit warns you if the server copy changed in the meantime.</dd></div>
+    <div><dt data-t="f2t">Transfers that resume</dt><dd data-t="f2">Pause, resume or retry. An interrupted transfer picks up where it stopped.</dd></div>
+    <div><dt data-t="f3t">Secrets stay in your keychain</dt><dd data-t="f3">Passwords and keys go to the macOS, Windows or Linux keychain, never to a plain text file.</dd></div>
+    <div><dt data-t="f4t">Connections shared by a team</dt><dd data-t="f4">Put the connection list in a Git repository, without secrets. Everyone keeps their own username and key.</dd></div>
+  </dl>
+</section>
+
+<section class="band speed" id="speed">
+  <div>
+    <h2 data-t="speedTitle">As fast as FileZilla over SFTP in our Linux tests</h2>
+    <p data-t="speedText">Both apps ran in turn on the same machine, with their real interface. Every file was checked after its transfer.</p>
+    <p data-t="speedMemory">Orbit’s modern interface has a cost: it peaked at 517 to 563 MiB of memory, against 81 to 103 for FileZilla.</p>
+    <p><a class="plain" href="https://github.com/matryt/Orbit/blob/main/benchmarks/RAPPORT.md" data-t="speedLink">Full method and results (in French)</a></p>
+  </div>
+  <div>
+    <div class="charts" id="charts"></div>
+    <p class="note" data-t="speedNote">Orbit 0.8.0 development build and FileZilla 3.66.5 on Ubuntu 24.04, January 2027. Medians of 3 or 4 runs. Simulated latency. Small files: 5,000 files of 10 KB, 8 transfers at once in both apps. Each pair of bars has its own scale.</p>
+  </div>
+</section>
+
+<section class="band" id="download">
+  <h2 data-t="dlTitle">Download Orbit <span class="v"></span></h2>
+  <div class="systems">
+    <article data-os="win">
+      <h3>Windows</h3>
+      <p data-t="win">Windows 10 and 11, 64-bit.</p>
+      <a class="button" data-file="Orbit_{v}_x64-setup.exe" data-t="dlWin">Download the installer</a>
+      <p data-t="winget">Or with WinGet:</p>
+      <div class="cmd"><code>winget install Matryt.Orbit</code><button type="button" data-t="copy">Copy</button></div>
+    </article>
+    <article data-os="mac">
+      <h3>macOS</h3>
+      <p data-t="mac">Macs with an Apple Silicon chip (M1 or later).</p>
+      <a class="button" data-file="Orbit_{v}_aarch64.dmg" data-t="dlMac">Download the DMG</a>
+      <p data-t="gate">Orbit does not have a paid Apple certificate, so macOS blocks its first launch. Run this once after installing:</p>
+      <div class="cmd"><code>xattr -cr /Applications/Orbit.app</code><button type="button" data-t="copy">Copy</button></div>
+    </article>
+    <article data-os="linux">
+      <h3>Linux</h3>
+      <p data-t="linux">64-bit, glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36).</p>
+      <a class="button" data-file="Orbit_{v}_amd64.AppImage" data-t="dlLinux">Download the AppImage</a>
+      <p data-t="packages">Or the package for your distribution:</p>
+      <p class="packages"><a class="plain" data-file="Orbit_{v}_amd64.deb">Debian, Ubuntu (.deb)</a><a class="plain" data-file="Orbit-{v}-1.x86_64.rpm">Fedora, openSUSE (.rpm)</a></p>
+    </article>
+  </div>
+  <p class="note"><span data-t="verify">Every file is built in public by GitHub Actions and can be verified.</span> <a href="https://github.com/matryt/Orbit#%EF%B8%8F-verify-download-integrity--provenance" data-t="verifyLink">How to check a download</a></p>
+</section>
+
+</main>
+
+<footer class="band">
+  <a class="brand" href="#top"><img src="img/logo.svg" alt="" width="36" height="36">Orbit</a>
+  <p data-t="foot">MIT license. This site has no tracker and no cookie.</p>
+  <nav>
+    <a href="https://github.com/matryt/Orbit">GitHub</a>
+    <a href="https://github.com/matryt/Orbit/blob/main/CHANGELOG.md" data-t="changelog">Changelog</a>
+    <a href="https://github.com/matryt/Orbit/blob/main/PRIVACY.md" data-t="privacy">Privacy</a>
+    <a href="https://github.com/matryt/Orbit/issues/new/choose" data-t="bug">Report a bug</a>
+  </nav>
+</footer>
+
+<script src="main.js"></script>
+</body>
+</html>
