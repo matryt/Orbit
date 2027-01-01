@@ -52,9 +52,9 @@ def check(data, result):
         raise RuntimeError(f"integrity check failed: {len(got)} files, {len(want)} expected")
 
 
-def fz_run(port, up, local, remote, src):
+def fz_run(port, up, local, remote, src, parallel=3):
     files = sorted(src.iterdir()) if src.is_dir() else [src]
-    fz_config(port, [(up, local, remote, f.name, f.stat().st_size) for f in files])
+    fz_config(port, [(up, local, remote, f.name, f.stat().st_size) for f in files], parallel)
     dest = pathlib.Path(remote if up else local)
     dest.mkdir(parents=True, exist_ok=True)
     shutil.chown(dest, "bench", "bench")
@@ -107,7 +107,7 @@ def cli_run(cmd, env, stdin=None):
     return dt, round(cpu, 2), peak, detail, extra
 
 
-def one(proto, data, rtt, direction, client):
+def one(proto, data, rtt, direction, client, fz_parallel=3):
     s3, up = proto == "s3", direction == "up"
     port = (9000 if s3 else 2200) + rtt
     src = ROOT / "src" / data
@@ -158,7 +158,7 @@ def one(proto, data, rtt, direction, client):
         base = lambda p: str(p) if folder else str(pathlib.Path(p).parent)
         if not up:
             shutil.chown(dst, "bench", "bench")
-        r = fz_run(port, up, base(local), base(remote), src)
+        r = fz_run(port, up, base(local), base(remote), src, fz_parallel)
 
     if s3 and up:
         subprocess.run([RCLONE, "copyto", f"R:bench-up{remote}", dst / data],

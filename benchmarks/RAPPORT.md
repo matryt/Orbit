@@ -5,6 +5,8 @@ Mesuré le 31 décembre 2026 sur `develop` (`ae8e5e2`). Tableaux complets, avec 
 
 ## L'essentiel
 
+*Constat d'origine, sur Orbit 0.7.0. Pour la version corrigée, voir « Orbit corrigé face à FileZilla ».*
+
 1. **SFTP avec latence : Orbit perd nettement.** À 100 ms, il envoie à 3,2 Mio/s, contre 16 à 17 pour
    les autres, et reçoit à 9,5 Mio/s, contre 17 à 37. Ce sont des réglages : un prototype rejoint les
    autres à l'envoi (16,3) et les dépasse à la réception (58 à 91).
@@ -398,6 +400,47 @@ pic de mémoire (RSS), médiane [min - max] de 5 exécutions alternées :
 Le débit ne change pas : 119 et 117 Mio/s pour un envoi à la fois (15 exécutions chacun), 305 et 305 pour 8 à
 0 ms, 267 et 258 pour 8 à 30 ms (5 exécutions).
 
+## Orbit corrigé face à FileZilla
+
+Les deux applications dans leur vraie interface, à tour de rôle sur la même machine (4 cœurs, sans carte
+graphique), le 1er janvier 2027. Médianes de 3 exécutions, 72 transferts, SHA-256 vérifié. Orbit avec les
+correctifs SFTP ci-dessus (`4b66ba3`) et son réglage par défaut ; FileZilla 3.66.5, dont le défaut est de 2 transferts.
+
+**Petits fichiers de 10 Ko (fichiers/s)**
+
+| | Orbit (8) | FileZilla réglé sur 8 | FileZilla réglé sur 3 |
+|---|---|---|---|
+| 5 000, 0 ms, envoi | **1 367** | 1 259 | 821 |
+| 5 000, 0 ms, réception | **1 188** | 927 | 649 |
+| 300, 30 ms, envoi | 46,6 | **52,9** | 22,6 |
+| 300, 30 ms, réception | **41,2** | 38,0 | 15,2 |
+
+**Un gros fichier (Mio/s)**
+
+| | Orbit | FileZilla |
+|---|---|---|
+| 1 Gio, 0 ms, envoi | 401 | 404 |
+| 1 Gio, 0 ms, réception | 450 | 434 |
+| 256 Mio, 30 ms, envoi | 51,0 | 52,4 |
+| 256 Mio, 30 ms, réception | **104,6** | 82,9 |
+| 256 Mio, 100 ms, envoi | 16,0 | 16,3 |
+| 256 Mio, 100 ms, réception | **33,2** | 28,2 |
+
+- Le temps de FileZilla comprend l'ouverture de ses connexions, celui d'Orbit non : il est déjà connecté pour
+  afficher les dossiers. Les écarts de moins de 10 % ne départagent personne.
+- **Mémoire au plus haut** : 517 à 563 Mio pour Orbit, 81 à 103 pour FileZilla (médianes).
+- **Pourquoi FileZilla envoie mieux les petits fichiers à 30 ms** : il fait 4 allers-retours par fichier, Orbit 5.
+  Le journal du serveur (un envoi de 300 fichiers par application) montre `realpath`, `open`, `write`, `close` pour
+  FileZilla, et `stat`, `open`, `write`, `close`, `rename` pour Orbit. Un fichier occupe sa place 131 ms contre 163,
+  soit 4,4 et 5,4 fois 30 ms.
+- Ces étapes ne sont pas du gaspillage : Orbit écrit dans un fichier temporaire puis le renomme, et garde les
+  permissions du fichier remplacé. FileZilla ouvre la destination avec `TRUNCATE` : un envoi coupé laisse un
+  fichier incomplet à la place de l'ancien.
+- **Piste** : `stat` et `open` du fichier temporaire ne dépendent pas l'un de l'autre. Les envoyer ensemble
+  ramènerait Orbit à 4 allers-retours sans rien perdre. Non mesuré.
+
+Données : `results/versus.jsonl`. Pour rejouer : `versus.py` (voir [README.md](README.md)).
+
 ## Ce qu'on peut dire en public
 
 À jour après les six correctifs. « Par rapport à avant » désigne Orbit 0.7.0.
@@ -408,6 +451,8 @@ Le débit ne change pas : 119 et 117 Mio/s pour un envoi à la fois (15 exécuti
 - « On peut parcourir ses dossiers pendant les transferts, même sur une connexion lente » : 9 à 42 s → environ
   1 s pendant trois transferts. Préciser : lien simulé de 8 à 20 Mbit/s, moteur seul, et serveur qui accepte
   deux canaux.
+- « Aussi rapide que FileZilla en SFTP dans nos tests sous Linux » : voir la section précédente. Préciser la version
+  (3.66.5, pas la dernière) et la latence simulée.
 - « Le contenu des fichiers a été vérifié par somme de contrôle après chaque transfert mesuré. »
 - « Le moteur SFTP d'Orbit, écrit en Rust, utilise moins de 20 Mio de mémoire » (17,2 au maximum), ou « moins de
   60 Mio » avec S3 : providers seuls, à ne jamais présenter comme la mémoire de l'application.
@@ -415,17 +460,9 @@ Le débit ne change pas : 119 et 117 Mio/s pour un envoi à la fois (15 exécuti
   sans TLS.
 - « Le binaire fait environ 25 Mo », en précisant qu'il s'appuie sur WebKitGTK.
 
-**À remesurer avant de le publier**
-- « Au niveau de FileZilla pour un gros fichier vers un serveur éloigné » : dans la vraie interface, à 100 ms,
-  16,5 Mio/s pour les deux en envoi, et 35,4 contre 28,5 en réception. Mais FileZilla date de la première
-  campagne, et Orbit d'avant les deux derniers correctifs, qui coûtent quelques pour cent en réception.
-  Mesurer les deux applications le même jour, avec la version à publier.
-
 **À éviter**
-- « Plus rapide que FileZilla », sans précision : avec 5 000 petits fichiers en réseau local, Orbit est passé
-  d'environ 90 à 1 250 - 1 950 fichiers/s en envoi et 1 300 - 1 740 en réception selon le moment, contre 1 425 et 1 015 pour FileZilla. Avec
-  30 ms de latence : 47,4 et 42,2, contre 23,1 et 15,7. Mais FileZilla a été mesuré sur une autre machine, et
-  réglé sur 3 transferts contre 8 pour Orbit. À comparer sur la même machine avant d'en parler.
+- « Plus rapide que FileZilla », sans précision : vrai pour recevoir un gros fichier d'un serveur éloigné, faux pour l'envoi de
+  petits fichiers à 30 ms (46,6 contre 52,9 fichiers/s, à 8 transferts chacun).
 - « Plus rapide que rclone » en SFTP : à 100 ms, il reçoit un gros fichier à 37 Mio/s avec ses réglages par défaut.
 - « Navigation plus fluide que FileZilla » pendant les transferts : pas comparée. FileZilla ouvre une
   connexion par transfert, donc il n'a probablement pas ce problème.
