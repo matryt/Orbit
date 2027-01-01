@@ -1,6 +1,6 @@
 // Writes the English page to dist-site/ and the French one to dist-site/fr/.
 // Usage: npm run site. ORBIT_VERSION sets the version offered for download (default: package.json).
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 const here = new URL('./', import.meta.url);
 const out = new URL('../dist-site/', here);
@@ -27,6 +27,15 @@ const charts = (lang, t) => tests.map(([name, where, orbit, filezilla, unit]) =>
   return `<div><h3>${t[name]}<small>${t[where]}</small></h3>${bar('Orbit', orbit)}${bar('FileZilla', filezilla)}</div>`;
 }).join('\n');
 
+// Only present when virustotal.mjs found every file of this version clean.
+const scan = existsSync(new URL('virustotal.json', here)) ? JSON.parse(read('virustotal.json')) : null;
+const virustotal = (lang, t) => {
+  if (scan?.version !== version) return '';
+  const date = new Date(scan.date).toLocaleDateString(lang, { dateStyle: 'long', timeZone: 'UTC' });
+  const links = scan.files.map(f => `<a href="https://www.virustotal.com/gui/file/${f.sha256}">.${f.name.split('.').pop()}</a>`);
+  return `<p class="note">${t.virustotal.replace('{date}', date)} ${links.join(', ')}</p>`;
+};
+
 const template = read('index.html');
 const texts = { en: JSON.parse(read('en.json')), fr: JSON.parse(read('fr.json')) };
 for (const key of new Set([...Object.keys(texts.en), ...Object.keys(texts.fr)])) {
@@ -34,7 +43,7 @@ for (const key of new Set([...Object.keys(texts.en), ...Object.keys(texts.fr)]))
 }
 
 const page = (lang, extra) => {
-  const values = { ...texts[lang], ...extra, lang, site, version, charts: charts(lang, texts[lang]) };
+  const values = { ...texts[lang], ...extra, lang, site, version, charts: charts(lang, texts[lang]), virustotalLinks: virustotal(lang, texts[lang]) };
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
     if (values[key] === undefined) throw new Error(`Unknown key in index.html: ${key}`);
     return values[key];

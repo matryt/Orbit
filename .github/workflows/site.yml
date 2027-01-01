@@ -40,13 +40,21 @@ jobs:
           node-version: 22
 
       # The latest published release, not package.json: its files are sure to exist.
-      - name: Build the site
+      - name: Find the latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ORBIT_VERSION="$(gh release view --json tagName --jq .tagName)"
-          export ORBIT_VERSION
-          npm run site
+          echo "ORBIT_VERSION=$ORBIT_VERSION" >> "$GITHUB_ENV"
+
+      # Optional: without the secret, the site has no VirusTotal links.
+      - name: Check the release on VirusTotal
+        env:
+          VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+        run: node site/virustotal.mjs "$ORBIT_VERSION"
+
+      - name: Build the site
+        run: npm run site
 
       - name: Upload the site
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
