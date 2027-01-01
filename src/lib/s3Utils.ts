@@ -90,6 +90,13 @@ export function isAllBucketsRoot(
   );
 }
 
+/** True for an S3 bucket encrypted by rclone: Orbit decrypts it but never writes to it. */
+export function isRcloneCryptProfile(
+  profile?: Pick<ConnectionProfile, 'type' | 'rcloneCrypt'> | null
+): boolean {
+  return profile?.type === 's3' && Boolean(profile.rcloneCrypt);
+}
+
 /**
  * Identifies the path namespace of a connection profile so clipboard entries copied in one
  * namespace (e.g. a pinned S3 bucket) cannot be pasted into a different one (e.g. all-buckets).
@@ -97,7 +104,7 @@ export function isAllBucketsRoot(
 export function storageNamespaceKey(
   profile?: Pick<
     ConnectionProfile,
-    'type' | 'endpoint' | 'bucket' | 'allBuckets' | 'host' | 'port' | 'username'
+    'type' | 'endpoint' | 'bucket' | 'allBuckets' | 'rcloneCrypt' | 'host' | 'port' | 'username'
     | 'kubeContext' | 'namespace' | 'kubeconfigPath'
   >
 ): string | null {
@@ -112,7 +119,9 @@ export function storageNamespaceKey(
   }
   if (profile.type === 's3') {
     const scope = profile.allBuckets ? '*' : `bucket:${(profile.bucket || '').trim()}`;
-    return `s3:${normalizeS3Endpoint(profile.endpoint) ?? ''}:${scope}`;
+    // Names are not the same in the decrypted view of a bucket.
+    const view = profile.rcloneCrypt ? ':crypt' : '';
+    return `s3:${normalizeS3Endpoint(profile.endpoint) ?? ''}:${scope}${view}`;
   }
   return `sftp:${(profile.host || '').trim()}:${profile.port || 22}:${(profile.username || '').trim()}`;
 }

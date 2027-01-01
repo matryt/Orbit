@@ -352,6 +352,7 @@ export function sanitizeImportedProfile(
       endpoint,
       bucket: allBuckets ? undefined : bucket,
       ...(allBuckets ? { allBuckets: true } : {}),
+      ...(raw.rcloneCrypt === true && !allBuckets ? { rcloneCrypt: true } : {}),
       region,
       accessKey,
       isFavorite,

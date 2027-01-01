@@ -50,6 +50,8 @@ test('isReadOnlyListing covers S3 bucket lists and Kubernetes levels', () => {
   assert.equal(isReadOnlyListing(scoped, '/'), true);
   assert.equal(isReadOnlyListing(scoped, '/api-1/app'), false);
   assert.equal(isReadOnlyListing({ type: 'sftp' }, '/'), false);
+  assert.equal(isReadOnlyListing({ type: 's3' }, '/a'), false);
+  assert.equal(isReadOnlyListing({ type: 's3', rcloneCrypt: true }, '/a'), true);
   assert.equal(isReadOnlyListing(null, '/'), false);
 });
 

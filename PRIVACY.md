@@ -15,7 +15,7 @@ Orbit is a free, open-source desktop client for SFTP, S3-compatible storage and 
 
 | Data | Where | How long |
 | --- | --- | --- |
-| Secrets you save: SSH passwords, SSH key passphrases, S3 secret access keys, bastion and proxy passwords, global proxy password | Your operating system's credential store: Windows Credential Manager, macOS Keychain, or the Linux Secret Service (GNOME Keyring, KWallet, KeePassXC) | Until you delete the connection profile or remove the entry from the credential store |
+| Secrets you save: SSH passwords, SSH key passphrases, S3 secret access keys, rclone encryption passwords, bastion and proxy passwords, global proxy password | Your operating system's credential store: Windows Credential Manager, macOS Keychain, or the Linux Secret Service (GNOME Keyring, KWallet, KeePassXC) | Until you delete the connection profile or remove the entry from the credential store |
 | Connection profiles: name, host, port, username, S3 endpoint, bucket, region and access key ID, path to your SSH key, bastion and proxy settings, Kubernetes context, namespace, and paths to your kubeconfig and `kubectl` | `connections.json` in the configuration folder | Until you delete the profile |
 | Shared profile sources (file paths) and your local customizations of shared profiles | `shared_sources.json` and `overrides.json` in the configuration folder | Until you remove the source or reset the customization |
 | Application settings: global proxy (without its password), text editor, history preferences | `network.json`, `editor.json` and `history_settings.json` in the configuration folder | Until you delete the application data |

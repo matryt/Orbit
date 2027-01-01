@@ -50,6 +50,20 @@ services:
       timeout: 2s
       retries: 60
 
+  # Bucket `orbit-crypt`, encrypted by rclone.
+  rclone:
+    image: rclone/rclone:1.76.1
+    entrypoint: ["/entrypoint.sh"]
+    ports:
+      - "127.0.0.1:22834:8333"
+    volumes:
+      - ./servers/rclone/entrypoint.sh:/entrypoint.sh:ro
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8333"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+
   # Kubernetes in one container. The tests read its kubeconfig with `docker compose exec`:
   # they never use the one of the machine.
   k3s:

@@ -429,6 +429,7 @@ pub fn parse_ssh_config(
 
         let profile = ConnectionProfile {
             all_buckets: false,
+            rclone_crypt: false,
             id: safe_id,
             name: alias.clone(),
             storage_type: "sftp".to_string(),

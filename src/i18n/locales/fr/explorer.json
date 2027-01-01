@@ -104,6 +104,7 @@
   "actions": {
     "bucketRequiredSend": "Ouvrez d'abord un bucket avant d'envoyer un élément vers le serveur.",
     "bucketRequiredDrop": "Ouvrez d'abord un bucket (ou déposez sur l'un d'eux) : rien ne peut être envoyé à la racine.",
+    "cryptReadOnly": "Ce bucket chiffré avec rclone est en lecture seule : rien ne peut y être envoyé.",
     "duplicateOne": "Duplication de « {{name}} »…",
     "duplicateMany": "Duplication de {{count}} éléments…",
     "pasteLocal_one": "Copie de {{count}} élément sur le disque local…",

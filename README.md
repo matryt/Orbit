@@ -29,6 +29,7 @@
 
 - 🔑 **SFTP**: password, SSH key (OpenSSH or PuTTY `.ppk`) or SSH agent (ssh-agent, 1Password, Secretive, Pageant). Supports bastions (ProxyJump), SOCKS5 and HTTP proxies, `known_hosts` verification and an optional sudo mode for protected files.
 - 🪣 **S3 and compatible storage**: AWS S3, Cloudflare R2, MinIO, Scaleway, Wasabi, Ceph... with custom endpoints and regions. Open a single bucket or browse all of them from one connection, and share files with presigned links (up to 7 days).
+- 🔐 **Buckets encrypted with rclone**: browse, preview and download the decrypted files of an [rclone `crypt`](https://rclone.org/crypt/) remote, read-only. Supports the default `crypt` settings on a whole bucket; decryption happens on your computer.
 - ☸️ **Kubernetes containers**: browse the files of running containers through your own `kubectl` and kubeconfig (namespaces → pods → containers → files), with upload, download, preview and local editing. Open a `kubectl exec` shell, follow logs or forward a port in your terminal. Containers need a `sh` shell (GNU or BusyBox).
 - 🗂️ **Organized connections**: group them into collapsible folders, duplicate them, import them from `~/.ssh/config`, or export and import them as JSON without secrets.
 - 🌐 **Shared profiles**: read connections from JSON files, for example in a Git repository your team clones. See [Shared Profiles](#-shared-profiles).
@@ -38,7 +39,7 @@
 
 - 🖱️ **Drag & drop**: between the local and remote panes, or from Finder, Windows Explorer and Linux file managers.
 - ⚡ **Streaming transfers**: files and whole folders are streamed without being loaded into RAM, 8 at a time by default (adjustable from 1 to 10). Pause, resume and retry them; interrupted transfers pick up where they stopped. On a name conflict, replace, skip or keep both.
-- 👁️ **Quick Look**: preview source code, JSON, YAML, Markdown, logs and other text files without saving them locally (first 2 MB).
+- 👁️ **Quick Look**: preview source code, JSON, YAML, Markdown, logs and other text files without saving them locally (first 2 MB), and images up to 32 MB (JPEG, PNG, WebP, GIF, SVG... and HEIC on macOS).
 - ✏️ **Edit locally**: open a remote file in your system text editor, or in the one chosen in the settings (VS Code, Zed, Sublime Text...). Every save is uploaded back, with conflict detection if the server copy changed meanwhile. The local copy lives in a private cache folder and is deleted when you finish, disconnect or quit. Not available in sudo mode.
 - 🏷️ **Permissions and ownership**: change modes (grid or octal, including SUID, SGID and sticky bits), owner and group, recursively if needed.
 - 📂 **File operations**: create, rename, copy, duplicate and delete files and folders, or compute the size of a folder. S3 copies run server-side.
@@ -295,8 +296,9 @@ docker build -t orbit-ci .
 
 Orbit is developed as an open-source project to solve the daily frustration of slow, outdated file transfer clients.
 
+- **Built for my own needs first**: I add what I use, and I'm open to ideas I don't need today but could see myself using one day, or that make Orbit genuinely better. What I won't take on is maintaining something niche I would never touch, like WebDAV. If that is what you need, the MIT license lets you fork Orbit and add it.
 - **Zero Feature Creep**: Orbit focuses strictly on being fast, beautiful, and rock-solid for SFTP, S3 and Kubernetes containers. We intentionally avoid legacy protocols (FTP, WebDAV, etc.).
-- **Pull Requests Welcome**: Contributions that fix bugs, improve performance, or refine UX are warmly welcomed! Please open an issue first to discuss substantial additions.
+- **Pull Requests Welcome**: Contributions that fix bugs, improve performance, or refine UX are warmly welcomed! Please open an issue first to discuss substantial additions. Suggestions are open too, as long as they fit a simple, fast tool.
 
 See the [changelog](CHANGELOG.md) (in French) for what each version brought and what is coming in the next one.
 

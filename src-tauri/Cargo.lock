@@ -3883,10 +3883,12 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 name = "orbit"
 version = "0.8.0"
 dependencies = [
+ "aes",
  "async-trait",
  "aws-config",
  "aws-sdk-s3",
  "aws-smithy-http-client",
+ "data-encoding",
  "dirs",
  "fastrand",
  "getrandom 0.4.4",
@@ -3895,10 +3897,13 @@ dependencies = [
  "libc",
  "log",
  "notify",
+ "poly1305",
  "regex",
  "reqwest",
  "russh",
  "russh-sftp",
+ "salsa20",
+ "scrypt",
  "serde",
  "serde_json",
  "tauri",
