@@ -62,35 +62,41 @@ jobs:
         run: |
           ORBIT_VERSION="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" | jq -er -f "$SCRIPTS/latest-release.jq")"
           echo "ORBIT_VERSION=$ORBIT_VERSION" >> "$GITHUB_ENV"
+          # Changes when a file of the release is replaced: its old VirusTotal result no longer applies.
+          DIGESTS="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$ORBIT_VERSION" --jq '[.assets[] | "\(.name) \(.digest)"] | sort | .[]')"
+          echo "SCAN_KEY=virustotal-$ORBIT_VERSION-$(sha256sum <<< "$DIGESTS" | cut -c1-16)" >> "$GITHUB_ENV"
 
-      # A push to develop reuses the last result for this version instead of a new scan, which can
-      # take 25 minutes. `checked` is there even when the links must stay hidden.
+      # A push to develop reuses the last result for these files instead of a new scan, which can
+      # take 25 minutes. A scan that did not finish is not saved, so the next run tries again.
       - name: Restore the last VirusTotal result
         id: scan
         if: github.ref_name == 'develop'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: virustotal
-          key: virustotal-${{ env.ORBIT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: virustotal-${{ env.ORBIT_VERSION }}-
+          key: ${{ env.SCAN_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ env.SCAN_KEY }}-
 
       # Optional: without the secret, the site has no VirusTotal links.
       - name: Check the release on VirusTotal
+        id: check
         if: steps.scan.outputs.cache-matched-key == ''
         env:
           VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
         run: |
           node "$SCRIPTS/virustotal.mjs" "$ORBIT_VERSION"
-          mkdir virustotal
-          touch virustotal/checked
-          if [ -f "$SCRIPTS/virustotal.json" ]; then mv "$SCRIPTS/virustotal.json" virustotal/; fi
+          if [ -f "$SCRIPTS/virustotal.json" ]; then
+            mkdir virustotal
+            mv "$SCRIPTS/virustotal.json" virustotal/
+            echo "finished=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Save the VirusTotal result
-        if: steps.scan.outputs.cache-matched-key == ''
+        if: steps.check.outputs.finished == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: virustotal
-          key: virustotal-${{ env.ORBIT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ env.SCAN_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Build the site from main
         run: |

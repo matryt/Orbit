@@ -30,10 +30,10 @@ const charts = (lang, t) => tests.map(([name, where, orbit, filezilla, unit]) =>
   return `<div><h3>${t[name]}<small>${t[where]}</small></h3>${bar('Orbit', orbit)}${bar('FileZilla', filezilla)}</div>`;
 }).join('\n');
 
-// Only present when virustotal.mjs found every file of this version clean.
+// Written by virustotal.mjs, without any file if one of them was flagged.
 const scan = existsSync(new URL('virustotal.json', here)) ? JSON.parse(read('virustotal.json')) : null;
 const virustotal = (lang, t) => {
-  if (scan?.version !== version) return '';
+  if (scan?.version !== version || !scan.files.length) return '';
   const date = new Date(scan.date).toLocaleDateString(lang, { dateStyle: 'long', timeZone: 'UTC' });
   const links = scan.files.map(f => `<a href="https://www.virustotal.com/gui/file/${f.sha256}">.${f.name.split('.').pop()}</a>`);
   return `<p class="note">${t.virustotal.replace('{date}', date)} ${links.join(', ')}</p>`;
