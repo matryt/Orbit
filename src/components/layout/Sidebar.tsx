@@ -31,6 +31,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { ProfileLabelBadge } from '../profiles/ProfileLabel';
 import { isOrphanProfile, isSharedProfile, profileActions } from '../../lib/profileSharing';
 import {
   MAX_FOLDER_NAME_LENGTH,
@@ -370,6 +371,7 @@ export const Sidebar: React.FC = () => {
                 <span className="truncate">{profile.name}</span>
               </div>
               <div className={`text-[10px] truncate mt-0.5 font-mono ${isOrphan ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>
+                <ProfileLabelBadge profile={profile} className="mr-1.5" />
                 {isOrphan
                   ? t('profiles.orphanSubtitle')
                   : profile.type === 'k8s'

@@ -64,12 +64,30 @@ export interface ConnectionProfile {
   kubectlPath?: string;
   /** Sidebar folder (flat); absent = top level. See `lib/profileFolders.ts`. */
   folder?: string;
+  /** Short text shown next to the connection, e.g. "prod". See `lib/profileLabel.ts`. */
+  label?: string;
+  /** One of `LABEL_COLORS`; anything else (newer or hand-written file) is shown in gray. */
+  labelColor?: string;
+  /** Ask before sending, copying or editing files on this connection. */
+  confirmChanges?: boolean;
   /** Set by the backend: shared file this profile comes from (absent for local profiles). */
   sharedSource?: string;
   /** Set by the backend: fields of a shared profile customised locally. */
   overriddenFields?: string[];
   /** Set by the backend: local override whose shared profile no longer exists. Unusable. */
   orphan?: boolean;
+}
+
+/** Change waiting for the user's approval, on a connection with `confirmChanges`. */
+export interface ChangePrompt {
+  id: number;
+  profileId: string;
+  action: 'upload' | 'copy' | 'edit';
+  count: number;
+  /** Name of the first (or only) item. */
+  name: string;
+  /** Remote folder, or the remote file for 'edit'. */
+  destination: string;
 }
 
 export interface SharedSourceStatus {

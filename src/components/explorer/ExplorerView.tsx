@@ -51,6 +51,7 @@ import {
 } from '../../lib/fileSort';
 import { localDownloadTarget } from '../../lib/transferGroups';
 import { isRcloneCryptProfile } from '../../lib/s3Utils';
+import { ProfileLabelBadge, ProfileReminder } from '../profiles/ProfileLabel';
 import { isK8sPodOrBelow, isK8sVirtualListing, isReadOnlyListing, k8sPodPath } from '../../lib/k8sPaths';
 import { errorMessage } from '../../i18n/errors';
 import { MOD_KEY } from '../../lib/platform';
@@ -868,6 +869,17 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           targetFolder ||
           (targetPane === 'remote' ? store.currentPath : store.localPath);
 
+        if (targetPane === 'remote') {
+          // One question for the whole drop.
+          const change = {
+            action: 'upload' as const,
+            count: dragFiles.length,
+            name: dragFiles[0].name,
+            destination: targetBaseDir,
+          };
+          if (!(await store.confirmRemoteChange(profileId, change))) return;
+        }
+
         const requests: TransferRequest[] = [];
         for (const item of dragFiles) {
           if (item.is_dir) {
@@ -877,6 +889,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               destDir: targetBaseDir,
               name: item.name,
               profileId,
+              confirmed: true,
             });
           } else if (isLocal && targetPane === 'remote') {
             const remoteTarget =
@@ -889,7 +902,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
             requests.push({ direction: 'download', localPath: localTarget, remotePath: item.path, fileName: item.name });
           }
         }
-        await store.enqueueTransfers(requests, { profileId });
+        await store.enqueueTransfers(requests, { profileId, confirmed: true });
       }
     };
 
@@ -928,6 +941,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               <HardDrive className="w-3.5 h-3.5 text-fg-muted" />
               <span>{title}</span>
             </div>
+            {!isLocal && <ProfileLabelBadge profile={activeProfile} />}
             <span className="text-fg-subtle flex-shrink-0">/</span>
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-[11px] min-w-0">
               <button
@@ -1788,6 +1802,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               </button>
             </div>
 
+            {!isLocal && <ProfileReminder profile={activeProfile} />}
             {modalError && (
               <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
@@ -1868,6 +1883,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               </button>
             </div>
 
+            {!isLocal && <ProfileReminder profile={activeProfile} />}
             {modalError && (
               <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
@@ -1958,6 +1974,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               </button>
             </div>
 
+            {!isLocal && <ProfileReminder profile={activeProfile} />}
             {modalError && (
               <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
@@ -2060,6 +2077,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
               </p>
             )}
 
+            {!isLocal && <ProfileReminder profile={activeProfile} />}
             {modalError && (
               <div className="mb-3 p-2 rounded bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
@@ -2096,6 +2114,7 @@ export const ExplorerView: React.FC<ExplorerViewProps> = ({
           file={permissionsTarget}
           isOpen={Boolean(permissionsTarget)}
           isLocal={isLocal}
+          profile={isLocal ? undefined : activeProfile}
           profileId={activeProfileId}
           directoryFiles={files}
           onClose={() => setPermissionsTarget(null)}

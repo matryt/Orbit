@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ConnectionProfile, FileEntry, HistoryFileFailure, K8sTerminalAction, HistorySettings, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult, UpdateInstallPhase } from '../types';
+import { ChangePrompt, ConnectionProfile, FileEntry, HistoryFileFailure, K8sTerminalAction, HistorySettings, LocalEditAction, LocalEditInfo, NavigationError, SudoCapability, TransferGroup, TransferItem, UpdateCheckResult, UpdateInstallPhase } from '../types';
 import {
   ResolvedTheme,
   ThemePreference,
@@ -287,7 +287,12 @@ interface OrbitState {
   enqueueTransfers: (
     requests: TransferRequest[],
     /** `profileId` defaults to the active profile at call time. */
-    options?: { checkConflicts?: boolean; profileId?: string }
+    options?: {
+      checkConflicts?: boolean;
+      profileId?: string;
+      /** The user already approved this change (see `confirmRemoteChange`). */
+      confirmed?: boolean;
+    }
   ) => Promise<void>;
   /**
    * Transfers a whole folder: walks the source, asks about conflicts if the destination folder
@@ -302,6 +307,8 @@ interface OrbitState {
     name: string;
     /** Defaults to the active profile at call time. */
     profileId?: string;
+    /** The user already approved this change (see `confirmRemoteChange`). */
+    confirmed?: boolean;
   }) => Promise<void>;
   transferGroups: TransferGroup[];
   pauseTransferGroup: (groupId: string) => void;
@@ -312,6 +319,15 @@ interface OrbitState {
   transferConflict: TransferConflictPrompt | null;
   /** Answers the current conflict prompt; `null` cancels the whole batch. */
   resolveTransferConflict: (decision: ConflictDecision | null) => void;
+
+  /** Changes waiting for approval, the first one being shown. */
+  changePrompts: ChangePrompt[];
+  /** Asks before a change if the connection has `confirmChanges`; resolves to `true` to go ahead. */
+  confirmRemoteChange: (
+    profileId: string | null | undefined,
+    change: Omit<ChangePrompt, 'id' | 'profileId'>
+  ) => Promise<boolean>;
+  resolveChangePrompt: (id: number, confirmed: boolean) => void;
 
   // Action history (opt-in)
   /** null until loaded from the backend. */
@@ -777,6 +793,19 @@ async function copyEntriesInto(
   if (errors.length > 0) {
     throw new Error(i18n.t('copy.failed', { ns: 'explorer', count: errors.length, errors: errors.join('; ') }));
   }
+}
+
+/** Answers awaited by the pending `changePrompts`. */
+const changeResolvers = new Map<number, (confirmed: boolean) => void>();
+let nextChangePromptId = 1;
+
+/** Copies inside a pane, after asking when the connection requires it. */
+async function confirmedCopy(get: StoreGet, pane: Pane, entries: Pick<FileEntry, 'name'>[], destination: string): Promise<boolean> {
+  if (pane !== 'remote' || entries.length === 0) return true;
+  const { activeProfileId, confirmRemoteChange } = get();
+  const change = { action: 'copy' as const, count: entries.length, name: entries[0].name, destination };
+  // The copy runs on the active connection: give up if it changed meanwhile.
+  return (await confirmRemoteChange(activeProfileId, change)) && get().activeProfileId === activeProfileId;
 }
 
 /** Bumped by each history settings load or save, so a stale response is ignored. */
@@ -1604,9 +1633,11 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     const { clipboard, canPaste, currentPath, localPath } = get();
     if (!clipboard || !canPaste(pane)) return;
     const target = destDir ?? (pane === 'remote' ? currentPath || '/' : localPath);
+    if (!(await confirmedCopy(get, pane, clipboard.entries, target))) return;
     await copyEntriesInto(get, pane, clipboard.entries, target);
   },
   duplicateItems: async (pane, entries) => {
+    if (!(await confirmedCopy(get, pane, entries, parentPath(entries[0]?.path ?? '/')))) return;
     // Group by parent so each entry is duplicated next to itself.
     const byParent = new Map<string, FileEntry[]>();
     for (const entry of entries) {
@@ -1778,6 +1809,19 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
     const profileId = options?.profileId ?? get().activeProfileId;
     const checkConflicts = options?.checkConflicts ?? true;
 
+    const uploads = requests.filter((r) => r.direction === 'upload');
+    if (uploads.length > 0 && !options?.confirmed && get().profiles.find((p) => p.id === profileId)?.confirmChanges) {
+      const change = {
+        action: 'upload' as const,
+        count: uploads.length,
+        name: uploads[0].fileName,
+        destination: parentPath(uploads[0].remotePath),
+      };
+      return get()
+        .confirmRemoteChange(profileId, change)
+        .then((ok) => (ok ? get().enqueueTransfers(requests, { ...options, profileId, confirmed: true }) : undefined));
+    }
+
     const run = async () => {
       const profile = get().profiles.find((p) => p.id === profileId);
       if (!profile || profile.status !== 'connected') return;
@@ -1797,9 +1841,16 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
 
   transferGroups: [],
 
-  enqueueFolder: ({ direction, sourcePath, destDir, name, profileId: pinnedProfileId }) => {
+  enqueueFolder: ({ direction, sourcePath, destDir, name, profileId: pinnedProfileId, confirmed }) => {
     const profileId = pinnedProfileId ?? get().activeProfileId;
     const profile = get().profiles.find((p) => p.id === profileId);
+    if (direction === 'upload' && !confirmed && profile?.confirmChanges) {
+      return get()
+        .confirmRemoteChange(profileId, { action: 'upload', count: 1, name, destination: destDir })
+        .then((ok) =>
+          ok ? get().enqueueFolder({ direction, sourcePath, destDir, name, profileId, confirmed: true }) : undefined
+        );
+    }
     const groupId = generateTransferId();
     const remoteDest = direction === 'upload';
     const destRoot = folderDestination(direction, destDir, name);
@@ -1965,6 +2016,21 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
       transferDrawerTab: 'transfers',
     }));
     get().processTransferQueue();
+  },
+
+  changePrompts: [],
+  confirmRemoteChange: (profileId, change) => {
+    if (!profileId || !get().profiles.find((p) => p.id === profileId)?.confirmChanges) return Promise.resolve(true);
+    const id = nextChangePromptId++;
+    return new Promise((resolve) => {
+      changeResolvers.set(id, resolve);
+      set((state) => ({ changePrompts: [...state.changePrompts, { id, profileId, ...change }] }));
+    });
+  },
+  resolveChangePrompt: (id, confirmed) => {
+    set((state) => ({ changePrompts: state.changePrompts.filter((p) => p.id !== id) }));
+    changeResolvers.get(id)?.(confirmed);
+    changeResolvers.delete(id);
   },
 
   transferConflict: null,
@@ -2137,8 +2203,14 @@ export const useOrbitStore = create<OrbitState>((set, get) => ({
   },
 
   openLocalEdit: async (remotePath: string) => {
-    const { activeProfileId } = get();
+    const { activeProfileId, localEdits } = get();
     if (!activeProfileId) return;
+    // Reopening a file already being edited does not ask again.
+    if (!localEdits.some((e) => e.profile_id === activeProfileId && e.remote_path === remotePath)) {
+      const name = remotePath.split('/').pop() || remotePath;
+      const change = { action: 'edit' as const, count: 1, name, destination: remotePath };
+      if (!(await get().confirmRemoteChange(activeProfileId, change))) return;
+    }
     try {
       const info = await storageApi.localEditOpen(activeProfileId, remotePath);
       get().applyLocalEditStatus(info);

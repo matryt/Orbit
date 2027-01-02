@@ -1,3 +1,4 @@
+import { labelFields } from './profileLabel.ts';
 import type { ConnectionProfile, BastionConfig, ProxyConfig, SshAuthType, StorageType } from '../types/index.ts';
 import { normalizeFolderName, truncateFolderName } from './profileFolders.ts';
 
@@ -231,6 +232,7 @@ export function sanitizeImportedProfile(
       namespace,
       isFavorite,
       ...(folder ? { folder } : {}),
+      ...labelFields(raw),
       status: 'idle',
     };
     return { profile, warnings, originalId: rawId };
@@ -324,6 +326,7 @@ export function sanitizeImportedProfile(
       agentSocket,
       isFavorite,
       ...(folder ? { folder } : {}),
+      ...labelFields(raw),
       status: 'idle',
       useSudo,
       bastion,
@@ -357,6 +360,7 @@ export function sanitizeImportedProfile(
       accessKey,
       isFavorite,
       ...(folder ? { folder } : {}),
+      ...labelFields(raw),
       status: 'idle',
     };
 

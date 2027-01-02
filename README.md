@@ -31,6 +31,7 @@
 - 🪣 **S3 and compatible storage**: AWS S3, Cloudflare R2, MinIO, Scaleway, Wasabi, Ceph... with custom endpoints and regions. Open a single bucket or browse all of them from one connection, and share files with presigned links (up to 7 days).
 - 🔐 **Buckets encrypted with rclone**: browse, preview and download the decrypted files of an [rclone `crypt`](https://rclone.org/crypt/) remote, read-only. Supports the default `crypt` settings on a whole bucket; decryption happens on your computer.
 - ☸️ **Kubernetes containers**: browse the files of running containers through your own `kubectl` and kubeconfig (namespaces → pods → containers → files), with upload, download, preview and local editing. Open a `kubectl exec` shell, follow logs or forward a port in your terminal. Containers need a `sh` shell (GNU or BusyBox).
+- 🚦 **Labels and confirmations**: give a connection a colored label such as `prod`, shown in the sidebar and above its files. Orbit can also ask before it uploads, copies or edits files there.
 - 🗂️ **Organized connections**: group them into collapsible folders, duplicate them, import them from `~/.ssh/config`, or export and import them as JSON without secrets.
 - 🌐 **Shared profiles**: read connections from JSON files, for example in a Git repository your team clones. See [Shared Profiles](#-shared-profiles).
 - 🔒 **Secrets in the OS keyring**: passwords, passphrases and secret keys go to the macOS Keychain, Windows Credential Manager or the Secret Service on Linux (GNOME Keyring, KWallet, KeePassXC). Never in plain text on disk.
@@ -87,6 +88,9 @@ A shared file uses the same format as the profile export (a bare array also work
       "port": 22,
       "username": "${USER}",
       "folder": "Production",
+      "label": "prod",
+      "labelColor": "red",
+      "confirmChanges": true,
       "authType": "key",
       "keyPath": "~/.ssh/${env:ORBIT_SSH_KEY}"
     }
@@ -96,7 +100,8 @@ A shared file uses the same format as the profile export (a bare array also work
 
 - `id` must be stable: local customisations and keyring secrets are attached to it.
 - `${USER}` and `${env:NAME}` are resolved on each machine; unresolved variables are reported.
-- Each user can **customise** a shared profile (*Customize...*): name, username, auth method, key path, agent socket, sudo, S3 access key, folder. Only the differences are stored locally in `overrides.json` (app config directory); *Reset* drops them. Host, port, endpoint, bastion and proxy stay owned by the shared file.
+- `label` (up to 16 characters) is shown next to the connection, in the `labelColor`: `red`, `orange`, `green`, `blue`, `purple` or `gray`. `confirmChanges` makes Orbit ask before uploading, copying or editing files. Older versions ignore these three fields.
+- Each user can **customise** a shared profile (*Customize...*): name, username, auth method, key path, agent socket, sudo, S3 access key, folder, label, confirmation before changes. Only the differences are stored locally in `overrides.json` (app config directory); *Reset* drops them. Host, port, endpoint, bastion and proxy stay owned by the shared file.
 - On an `id` collision, the local profile wins and the shared one is ignored (with a warning).
 - If a shared profile disappears (removed from the file, or the source is removed) while you had customised it, it shows up as **orphan**: it can no longer be connected to or edited, only deleted (which also clears its keyring secrets). If the source file is merely unreadable (e.g. moved), its profiles are hidden and the error is shown in *Sources* instead.
 

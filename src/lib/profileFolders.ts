@@ -35,11 +35,11 @@ export function folderKey(name: string): string {
 }
 
 /**
- * Caps a folder name at `MAX_FOLDER_NAME_LENGTH` UTF-16 units without splitting a surrogate
+ * Caps a name at `max` UTF-16 units without splitting a surrogate
  * pair (a lone surrogate is rejected by the backend), then trims it.
  */
-export function truncateFolderName(name: string): string {
-  let cut = name.slice(0, MAX_FOLDER_NAME_LENGTH);
+export function truncateFolderName(name: string, max = MAX_FOLDER_NAME_LENGTH): string {
+  let cut = name.slice(0, max);
   const last = cut.charCodeAt(cut.length - 1);
   if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
   return cut.trim();

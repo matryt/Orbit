@@ -7,6 +7,8 @@ import i18n from '../../i18n';
 import { parsePortInput, resolvePort } from '../../lib/portUtils';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { computeSecretReuse, isSharedProfile, suggestDuplicateName } from '../../lib/profileSharing';
+import { LABEL_COLORS, type LabelColor, MAX_LABEL_LENGTH, labelFields, profileLabel } from '../../lib/profileLabel';
+import { LABEL_DOT_COLORS, ProfileLabelBadge } from '../profiles/ProfileLabel';
 import { MAX_FOLDER_NAME_LENGTH, listFolders, resolveFolderName, validateFolderName } from '../../lib/profileFolders';
 import {
   X,
@@ -80,6 +82,9 @@ export const NewConnectionModal: React.FC = () => {
   const [type, setType] = useState<StorageType>('sftp');
   const [name, setName] = useState('');
   const [folder, setFolder] = useState('');
+  const [label, setLabel] = useState('');
+  const [labelColor, setLabelColor] = useState<LabelColor>('red');
+  const [confirmChanges, setConfirmChanges] = useState(false);
   const existingFolders = React.useMemo(() => listFolders(profiles), [profiles]);
 
   // S3 state
@@ -240,6 +245,9 @@ export const NewConnectionModal: React.FC = () => {
             })
       );
       setFolder(target.folder || '');
+      setLabel(target.label || '');
+      setLabelColor(profileLabel(target)?.color ?? 'red');
+      setConfirmChanges(Boolean(target.confirmChanges));
       setEndpoint(target.endpoint || '');
       setBucket(target.bucket || '');
       setAllBuckets(Boolean(target.allBuckets));
@@ -343,6 +351,9 @@ export const NewConnectionModal: React.FC = () => {
       setType('sftp');
       setName('');
       setFolder(newConnectionFolder || '');
+      setLabel('');
+      setLabelColor('red');
+      setConfirmChanges(false);
       setEndpoint('');
       setBucket('');
       setAllBuckets(false);
@@ -872,10 +883,19 @@ export const NewConnectionModal: React.FC = () => {
       // the folder field itself was edited.
       const folderUntouched = folder.trim() === (editingProfile.folder ?? '').trim();
       const liveFolder = profiles.find((p) => p.id === editingProfile.id)?.folder;
+      // Kept as written in a shared file (e.g. without a color): saving another field must not
+      // customise the label.
+      const labelUntouched =
+        label === (editingProfile.label ?? '') && labelColor === (profileLabel(editingProfile)?.color ?? 'red');
       const updatedProfile: ConnectionProfile = {
         ...editingProfile,
         name: name.trim(),
         folder: folderUntouched ? liveFolder : resolvedFolder,
+        label: undefined,
+        labelColor: undefined,
+        confirmChanges: undefined,
+        ...labelFields({ label, labelColor, confirmChanges }),
+        ...(labelUntouched ? { label: editingProfile.label, labelColor: editingProfile.labelColor } : {}),
         type,
         ...(type === 'k8s'
           ? {
@@ -964,6 +984,7 @@ export const NewConnectionModal: React.FC = () => {
         id: `prof-${Date.now()}`,
         name: name.trim(),
         ...(resolvedFolder ? { folder: resolvedFolder } : {}),
+        ...labelFields({ label, labelColor, confirmChanges }),
         type,
         status: 'idle',
         isFavorite: duplicatingProfile ? duplicatingProfile.isFavorite : true,
@@ -1169,6 +1190,73 @@ export const NewConnectionModal: React.FC = () => {
                 <option key={f} value={f} />
               ))}
             </datalist>
+          </div>
+
+          {/* Label and confirmation */}
+          <div className="space-y-3">
+            <div>
+              <div className="flex items-center gap-2 mb-1.5">
+                <label htmlFor="connection-label" className="text-xs font-medium text-fg-secondary">
+                  <Trans
+                    t={t}
+                    i18nKey="form.label.label"
+                    components={{ muted: <span className="text-fg-subtle font-normal" /> }}
+                  />
+                </label>
+                <ProfileLabelBadge profile={{ name, label, labelColor }} />
+              </div>
+              <div className="flex items-center gap-3">
+                <input
+                  id="connection-label"
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={MAX_LABEL_LENGTH}
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder={t('form.label.placeholder')}
+                  className="flex-1 min-w-0 bg-surface-muted border border-border-light rounded-md px-3 py-1.5 text-xs text-fg placeholder-fg-subtle focus:outline-none focus:border-indigo-500/50"
+                />
+                <div role="radiogroup" aria-label={t('form.label.color')} className="flex items-center gap-1.5">
+                  {LABEL_COLORS.map((color) => (
+                    <label key={color} title={t(`form.label.colors.${color}`)} className="cursor-pointer">
+                      <input
+                        type="radio"
+                        name="connection-label-color"
+                        aria-label={t(`form.label.colors.${color}`)}
+                        checked={labelColor === color}
+                        onChange={() => setLabelColor(color)}
+                        className="peer sr-only"
+                      />
+                      <span
+                        className={`block h-5 w-5 rounded-full ring-offset-2 ring-offset-surface-elevated peer-checked:ring-2 peer-checked:ring-fg-muted peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500 ${LABEL_DOT_COLORS[color]}`}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex-1">
+                <span id="confirm-changes-label" className="text-xs font-medium text-fg-secondary">
+                  {t('form.confirmChanges.label')}
+                </span>
+                <p className="text-[11px] text-fg-subtle mt-0.5">{t('form.confirmChanges.hint')}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={confirmChanges}
+                aria-labelledby="confirm-changes-label"
+                onClick={() => setConfirmChanges((v) => !v)}
+                className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 ${confirmChanges ? 'bg-indigo-600' : 'bg-zinc-300 dark:bg-zinc-700'}`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${confirmChanges ? 'translate-x-4' : 'translate-x-0.5'}`}
+                />
+              </button>
+            </div>
           </div>
 
           {type === 'k8s' ? (

@@ -171,7 +171,24 @@
     "browse": "Browse...",
     "browseTitle": "Open the native file picker",
     "showSecret": "Show",
-    "hideSecret": "Hide"
+    "hideSecret": "Hide",
+    "label": {
+      "label": "Label <muted>(optional)</muted>",
+      "placeholder": "e.g. prod",
+      "color": "Label color",
+      "colors": {
+        "red": "Red",
+        "orange": "Orange",
+        "green": "Green",
+        "blue": "Blue",
+        "purple": "Purple",
+        "gray": "Gray"
+      }
+    },
+    "confirmChanges": {
+      "label": "Confirm before changes",
+      "hint": "Orbit names the connection and asks before uploading, copying or editing a file."
+    }
   },
   "s3": {
     "endpointLabel": "Endpoint URL (optional for standard AWS)",

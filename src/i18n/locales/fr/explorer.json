@@ -176,5 +176,24 @@
   "elevation": {
     "failed": "Échec du passage en mode sudo : {{error}}"
   },
-  "invalidFileName": "Nom de fichier invalide."
+  "invalidFileName": "Nom de fichier invalide.",
+  "confirmChange": {
+    "on": "Connexion :",
+    "upload": {
+      "one": "Envoyer « {{name}} » ?",
+      "many": "Envoyer {{n}} éléments ?",
+      "submit": "Envoyer"
+    },
+    "copy": {
+      "one": "Copier « {{name}} » ?",
+      "many": "Copier {{n}} éléments ?",
+      "submit": "Copier"
+    },
+    "edit": {
+      "one": "Modifier « {{name}} » ?",
+      "many": "Modifier {{n}} fichiers ?",
+      "submit": "Ouvrir",
+      "hint": "Chaque enregistrement dans votre éditeur sera envoyé sans redemander."
+    }
+  }
 }

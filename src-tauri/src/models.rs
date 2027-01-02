@@ -43,6 +43,23 @@ pub struct ConnectionProfile {
     pub is_favorite: bool,
     #[serde(rename = "useSudo", default)]
     pub use_sudo: bool,
+    /// Short text shown next to the connection, e.g. "prod".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Color name of `label`; the frontend shows an unknown one in gray.
+    #[serde(
+        rename = "labelColor",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub label_color: Option<String>,
+    /// The frontend asks before changing files on this connection.
+    #[serde(
+        rename = "confirmChanges",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub confirm_changes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bastion: Option<BastionConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

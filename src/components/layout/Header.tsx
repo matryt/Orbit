@@ -22,6 +22,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '../../services/storageApi';
 import { LocalEditsIndicator } from '../localEdit/LocalEditsIndicator';
 import { useTranslation } from 'react-i18next';
+import { ProfileLabelBadge } from '../profiles/ProfileLabel';
 import { MOD_KEY } from '../../lib/platform';
 import { logger } from '../../lib/logger';
 
@@ -187,6 +188,8 @@ export const Header: React.FC = () => {
             {isLocalActive ? t('header.paneLocal') : t('header.paneRemote')}
           </span>
         )}
+
+        {!isDualPane && <ProfileLabelBadge profile={activeProfile} />}
 
         <button
           onClick={() => handleBreadcrumbClick(-1)}
