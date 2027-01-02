@@ -54,7 +54,10 @@ features:
     { id: 'k8s', name: 'Shop cluster', type: 'k8s', folder: 'Production' },
     { id: 's3', name: 'Object storage', type: 's3', endpoint: 'https://s3.example.com', allBuckets: true, region: 'eu-west-3', accessKey: 'DEMO', folder: 'Production' },
     { id: 'staging', name: 'Staging web', type: 'sftp', host: 'staging.example.com', port: 22, username: 'deploy', authType: 'agent', folder: 'Staging' },
-  ].map(p => ({ status: 'idle', isFavorite: false, ...p }));
+  ].map(p => ({
+    status: 'idle', isFavorite: false, confirmChanges: Boolean(window.__demoConfirm),
+    ...(p.folder === 'Staging' ? { label: 'staging', labelColor: 'orange' } : { label: 'prod', labelColor: 'red' }), ...p,
+  }));
 
   const list = (tree, path) => {
     const clean = path.length > 1 ? path.replace(/\/+$/, '') : path;

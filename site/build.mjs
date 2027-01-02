@@ -36,7 +36,10 @@ const virustotal = (lang, t) => {
   return `<p class="note">${t.virustotal.replace('{date}', date)} ${links.join(', ')}</p>`;
 };
 
-const template = read('index.html');
+// `<!-- after X -->` … `<!-- /after -->`: left out until a release newer than X is offered for download.
+const newer = (a, b) => a.localeCompare(b, 'en', { numeric: true }) > 0;
+const template = read('index.html').replace(/<!-- after (\S+) -->\n([\s\S]*?)<!-- \/after -->\n\n/g, (_, since, html) =>
+  newer(version, since) ? `${html}\n` : '');
 const texts = { en: JSON.parse(read('en.json')), fr: JSON.parse(read('fr.json')) };
 for (const key of new Set([...Object.keys(texts.en), ...Object.keys(texts.fr)])) {
   if (!texts.en[key] || !texts.fr[key]) throw new Error(`Missing translation: ${key}`);
