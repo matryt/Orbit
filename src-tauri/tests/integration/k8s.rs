@@ -11,22 +11,23 @@ use orbit_lib::provider::StorageProvider;
 use crate::common::proxy::{Fault, FaultProxy};
 use crate::common::*;
 
-const K8S_PORT: u16 = 22864;
+pub const K8S_PORT: u16 = 22864;
 const NAMESPACE: &str = "orbit-tests";
 /// Containers with a shell: GNU coreutils, then BusyBox.
 const CONTAINERS: [&str; 2] = ["debian", "alpine"];
 
-struct Cluster {
-    provider: K8sProvider,
-    local: LocalDir,
+pub struct Cluster {
+    pub provider: K8sProvider,
+    /// Holds the kubeconfig the provider reads at each command.
+    pub local: LocalDir,
 }
 
 impl Cluster {
-    async fn connect() -> Self {
+    pub async fn connect() -> Self {
         Self::with_kubeconfig(Some(NAMESPACE), |config| config).await
     }
 
-    async fn through(proxy: &FaultProxy) -> Self {
+    pub async fn through(proxy: &FaultProxy) -> Self {
         Self::with_kubeconfig(Some(NAMESPACE), |config| {
             config.replace(&format!(":{K8S_PORT}"), &format!(":{}", proxy.port))
         })
@@ -357,36 +358,16 @@ async fn interrupted_upload_keeps_the_previous_file() {
     direct.provider.delete(&path, true).await.unwrap();
 }
 
+/// Files of `/sys` announce 4096 bytes and hold a few: they end where they end.
 #[tokio::test]
 #[ignore = "needs the servers of tests/docker-compose.yml"]
-async fn interrupted_download_leaves_nothing() {
-    let direct = Cluster::connect().await;
-    let proxy = FaultProxy::start(K8S_PORT).await;
-    let proxied = Cluster::through(&proxy).await;
-    let (path, _) = direct.folder("debian").await;
-    let remote = format!("{path}/big.bin");
-    put(
-        &direct.provider,
-        &direct.local,
-        &remote,
-        &random_content(SIZE, 1),
-    )
-    .await;
-    let target = LocalDir::new();
-    let local = target.join("down.bin");
-
-    // A truncated file must never look like a finished download.
-    proxy.break_after(BREAK_AT, Fault::Cut);
-    let result = download(&proxied.provider, &remote, &local).await;
-    assert!(result.is_err(), "a cut download must fail");
-    assert_eq!(target.names(), Vec::<String>::new());
-    proxy.restore();
-
-    proxy.break_after(BREAK_AT, Fault::Stall);
-    let mut attempt = Attempt::new(None).await;
-    let cancel = attempt.cancel_when_stalled(&proxy);
-    let (result, ()) = tokio::join!(attempt.download(&proxied.provider, &remote, &local), cancel);
-    assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
-    assert_eq!(target.names(), Vec::<String>::new());
-    direct.provider.delete(&path, true).await.unwrap();
+async fn file_shorter_than_its_size_is_downloaded() {
+    let cluster = Cluster::connect().await;
+    for container in CONTAINERS {
+        let inside = "/sys/kernel/mm/transparent_hugepage/enabled";
+        let expected = cluster.sh(container, &format!("cat {inside}")).await;
+        let remote = format!("/files/{container}{inside}");
+        let received = get(&cluster.provider, &cluster.local, &remote).await;
+        assert_eq!(String::from_utf8(received).unwrap(), expected);
+    }
 }

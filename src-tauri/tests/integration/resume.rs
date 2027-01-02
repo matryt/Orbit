@@ -1,5 +1,7 @@
 //! Transfers interrupted by a lost connection, then resumed, restarted, discarded or cancelled.
 
+use std::sync::Mutex;
+
 use orbit_lib::error::AppError;
 use orbit_lib::provider::StorageProvider;
 use orbit_lib::s3::client::S3Provider;
@@ -8,6 +10,7 @@ use orbit_lib::transfer::ResumePoint;
 
 use crate::common::proxy::{Fault, FaultProxy};
 use crate::common::*;
+use crate::k8s::{Cluster, K8S_PORT};
 
 const MIB: usize = 1024 * 1024;
 
@@ -20,6 +23,8 @@ const BREAK_AT: usize = 20 * MIB;
 enum Kind {
     Sftp,
     S3,
+    /// In this container of the test pod.
+    K8s(&'static str),
 }
 
 /// A storage reached through a proxy, and a direct connection to check the server's state.
@@ -30,13 +35,25 @@ struct Setup {
     local: LocalDir,
     /// Remote folder of this test.
     root: String,
+    /// Kubeconfigs of the Kubernetes connections, read at each command.
+    kubeconfigs: Mutex<Vec<LocalDir>>,
 }
 
 impl Setup {
     async fn new(kind: Kind) -> Self {
+        let mut kubeconfigs = Vec::new();
         let (port, direct, parent): (_, Box<dyn StorageProvider>, _) = match kind {
-            Kind::Sftp => (SFTP_PORT, Box::new(sftp().await), SFTP_HOME),
-            Kind::S3 => (S3_PORT, Box::new(s3().await), ""),
+            Kind::Sftp => (SFTP_PORT, Box::new(sftp().await), SFTP_HOME.into()),
+            Kind::S3 => (S3_PORT, Box::new(s3().await), String::new()),
+            Kind::K8s(container) => {
+                let cluster = Cluster::connect().await;
+                kubeconfigs.push(cluster.local);
+                (
+                    K8S_PORT,
+                    Box::new(cluster.provider),
+                    format!("/files/{container}/tmp"),
+                )
+            }
         };
         let root = format!("{parent}/{}", unique_name("resume"));
         direct.create_dir(&root).await.unwrap();
@@ -46,6 +63,7 @@ impl Setup {
             direct,
             local: LocalDir::new(),
             root,
+            kubeconfigs: Mutex::new(kubeconfigs),
         }
     }
 
@@ -60,6 +78,11 @@ impl Setup {
                 let mut config = s3_config("orbit-secret");
                 config.endpoint = Some(format!("http://127.0.0.1:{}", self.proxy.port));
                 Box::new(S3Provider::new(config).await.unwrap())
+            }
+            Kind::K8s(_) => {
+                let cluster = Cluster::through(&self.proxy).await;
+                self.kubeconfigs.lock().unwrap().push(cluster.local);
+                Box::new(cluster.provider)
             }
         }
     }
@@ -228,7 +251,7 @@ async fn download_restarts_when_the_remote_file_changed(kind: Kind) {
     )
     .await;
     let point = setup.interrupted_download().await;
-    // Same size: only the modification time (one-second resolution on SFTP) or ETag differs.
+    // Same size: only the modification time (one-second resolution on SFTP and Kubernetes) or ETag differs.
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let changed = random_content(SIZE, 2);
     put(&*setup.direct, &setup.local, &remote, &changed).await;
@@ -259,8 +282,8 @@ async fn cancelled_download_leaves_nothing(kind: Kind) {
     assert_eq!(target.names(), Vec::<String>::new());
 }
 
-/// Runs each scenario on both storages.
-macro_rules! on_both {
+/// Runs each scenario on every storage.
+macro_rules! on_all {
     ($($scenario:ident),+ $(,)?) => {
         mod over_sftp {
             $(
@@ -280,10 +303,28 @@ macro_rules! on_both {
                 }
             )+
         }
+        mod over_k8s_gnu {
+            $(
+                #[tokio::test]
+                #[ignore = "needs the servers of tests/docker-compose.yml"]
+                async fn $scenario() {
+                    super::$scenario(super::Kind::K8s("debian")).await;
+                }
+            )+
+        }
+        mod over_k8s_busybox {
+            $(
+                #[tokio::test]
+                #[ignore = "needs the servers of tests/docker-compose.yml"]
+                async fn $scenario() {
+                    super::$scenario(super::Kind::K8s("alpine")).await;
+                }
+            )+
+        }
     };
 }
 
-on_both!(
+on_all!(
     upload_resumes,
     upload_restarts_when_the_local_file_changed,
     discarded_upload_leaves_nothing,

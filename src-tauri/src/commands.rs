@@ -688,7 +688,7 @@ fn is_network_error(err: &AppError) -> bool {
     matches!(
         err,
         AppError::Sftp(_) | AppError::Ssh(_) | AppError::S3(_) | AppError::Transfer(_)
-    )
+    ) || crate::k8s::kubectl::is_network_failure(err)
 }
 
 enum TransferJob {
@@ -1462,6 +1462,20 @@ mod retry_tests {
         assert!(is_network_error(&AppError::Sftp(internal("x"))));
         assert!(is_network_error(&AppError::S3(internal("x"))));
         assert!(!is_network_error(&AppError::Io(internal("disk full"))));
+        assert!(is_network_error(&AppError::NotConnected(coded(
+            "k8s.connection_lost",
+            "x"
+        ))));
+        assert!(is_network_error(&AppError::NotConnected(coded(
+            "k8s.unreachable",
+            "x"
+        ))));
+        // The user disconnected the profile.
+        assert!(!is_network_error(&AppError::NotConnected(coded(
+            "session.not_connected",
+            "x"
+        ))));
+        assert!(!is_network_error(&AppError::Kubernetes(internal("x"))));
         assert!(!is_network_error(&AppError::PermissionDenied(internal(
             "x"
         ))));
