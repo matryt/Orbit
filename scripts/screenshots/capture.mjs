@@ -1,7 +1,7 @@
 // Retakes every screenshot and the demo video of the README and the site, in both languages.
 // The interface is the real one; its backend is replaced by demo-backend.js.
 //
-//   npm run screenshots                       (needs Playwright with Chromium, and ffmpeg)
+//   npm run screenshots                       (needs ffmpeg, and `npx playwright install chromium` once)
 //   npm run screenshots -- --no-video         (images only)
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

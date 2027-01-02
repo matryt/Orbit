@@ -39,12 +39,13 @@ jobs:
         with:
           node-version: 22
 
-      # The latest published release, not package.json: its files are sure to exist.
+      # The newest x.y.z release holding every file the site links to: an unfinished or failed
+      # release, or a suffixed tag such as v1.2.3-rc.1, leaves the previous one on the site.
       - name: Find the latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ORBIT_VERSION="$(gh release view --json tagName --jq .tagName)"
+          ORBIT_VERSION="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" | jq -er -f site/latest-release.jq)"
           echo "ORBIT_VERSION=$ORBIT_VERSION" >> "$GITHUB_ENV"
 
       # Optional: without the secret, the site has no VirusTotal links.
