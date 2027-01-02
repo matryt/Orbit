@@ -882,20 +882,21 @@ export const NewConnectionModal: React.FC = () => {
       // The sidebar may have moved the profile while the form was open: keep that move unless
       // the folder field itself was edited.
       const folderUntouched = folder.trim() === (editingProfile.folder ?? '').trim();
-      const liveFolder = profiles.find((p) => p.id === editingProfile.id)?.folder;
-      // Kept as written in a shared file (e.g. without a color): saving another field must not
-      // customise the label.
+      const live = profiles.find((p) => p.id === editingProfile.id);
+      // Same for the label and the confirmation, which a shared file may also have changed. An
+      // untouched label is kept as written there (e.g. without a color), not customised.
       const labelUntouched =
         label === (editingProfile.label ?? '') && labelColor === (profileLabel(editingProfile)?.color ?? 'red');
       const updatedProfile: ConnectionProfile = {
         ...editingProfile,
         name: name.trim(),
-        folder: folderUntouched ? liveFolder : resolvedFolder,
+        folder: folderUntouched ? live?.folder : resolvedFolder,
         label: undefined,
         labelColor: undefined,
         confirmChanges: undefined,
         ...labelFields({ label, labelColor, confirmChanges }),
-        ...(labelUntouched ? { label: editingProfile.label, labelColor: editingProfile.labelColor } : {}),
+        ...(labelUntouched ? { label: live?.label, labelColor: live?.labelColor } : {}),
+        ...(confirmChanges === Boolean(editingProfile.confirmChanges) ? { confirmChanges: live?.confirmChanges } : {}),
         type,
         ...(type === 'k8s'
           ? {

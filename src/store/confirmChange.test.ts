@@ -10,10 +10,16 @@ describe('confirmation before changing a connection', () => {
   let vite: ViteDevServer;
   let store: Store;
   let commands: string[] = [];
+  let copies: [string, string][] = [];
 
   before(async () => {
-    const invoke = async (command: string) => {
+    const invoke = async (command: string, args: any) => {
       commands.push(command);
+      if (command === 'storage_copy') {
+        copies.push([args.profileId, args.srcPath]);
+        // The user switches to another connection during the copy.
+        store.setState({ activeProfileId: 'dev' });
+      }
       if (command === 'storage_list_dir') return [];
       if (command === 'local_walk') return { is_dir: true, entries: [] };
       if (command === 'local_edit_open') return { id: 'e', profile_id: 'prod', remote_path: '/a/app.yaml', status: 'synced' };
@@ -45,6 +51,7 @@ describe('confirmation before changing a connection', () => {
       changePrompts: [],
     });
     commands = [];
+    copies = [];
   });
 
   const upload = (name: string) => ({ direction: 'upload' as const, localPath: `/tmp/${name}`, remotePath: `/a/${name}`, fileName: name });
@@ -83,6 +90,7 @@ describe('confirmation before changing a connection', () => {
       () => duplicateItems('remote', [entry]),
       () => openLocalEdit('/a/app.yaml'),
     ]) {
+      store.setState({ activeProfileId: 'prod' });
       commands = [];
       const done = run();
       await answer(false);
@@ -95,6 +103,21 @@ describe('confirmation before changing a connection', () => {
     // Already being edited: reopening it does not ask again.
     await openLocalEdit('/a/app.yaml');
     assert.equal(store.getState().changePrompts.length, 0);
+  });
+
+  it('duplicates on the approved connection, even if another one becomes active', async () => {
+    const entry = (path: string) => ({ name: path.split('/').pop()!, path, is_dir: false, size: 1, modified_at: '' });
+    const done = store.getState().duplicateItems('remote', [entry('/a/1'), entry('/b/2')]);
+    await answer(true);
+    await done;
+    assert.deepEqual(copies, [['prod', '/a/1'], ['prod', '/b/2']]);
+  });
+
+  it('asks once when the same file is opened twice', async () => {
+    void store.getState().openLocalEdit('/a/app.yaml');
+    void store.getState().openLocalEdit('/a/app.yaml');
+    await answer(true);
+    assert.equal(commands.filter((c) => c === 'local_edit_open').length, 1);
   });
 
   it('never asks for a download, a local copy or another connection', async () => {
