@@ -137,7 +137,9 @@ jobs:
 
             Les versions suivantes s'installent directement depuis Orbit (menu de mise à jour).
           releaseDraft: ${{ inputs.draft || false }}
-          prerelease: false
+          # A suffixed tag such as v1.2.3-rc.1 must not become the latest release: the in-app
+          # updater would offer it to everyone.
+          prerelease: ${{ github.ref_type == 'tag' && contains(github.ref_name, '-') }}
           args: ${{ matrix.platform.args }}
           # Publish latest.json for the in-app updater. Windows only ships the NSIS installer
           # (see src-tauri/tauri.windows.conf.json). Linux entries are keyed by bundle type

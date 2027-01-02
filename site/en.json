@@ -65,5 +65,7 @@
   "prod1": "Give each connection a colored label. It stays visible in the sidebar and above the files.",
   "prod2": "On sensitive connections, Orbit can ask before it uploads, copies or edits a file. Drop 200 files and it asks only once.",
   "prod3": "Set the label and the confirmation in your shared connections, and the whole team gets them.",
-  "altProd": "Orbit asking before it uploads a folder to a connection with a red “prod” label"
+  "altProd": "Orbit asking before it uploads a folder to a connection with a red “prod” label",
+  "preview": "Preview of the site: some features shown here are not in the version you can download yet.",
+  "previewLink": "See the current site"
 }

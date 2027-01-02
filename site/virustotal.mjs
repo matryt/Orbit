@@ -1,5 +1,6 @@
 // Checks the files of a release on VirusTotal, sending those it does not know yet.
-// Writes virustotal.json only if no antivirus flags any of them; build.mjs then shows the links.
+// Writes virustotal.json once every file is checked. Its list of files is empty if an antivirus flags
+// one of them: build.mjs only shows the links of a clean release.
 // A problem here never blocks the site: it is deployed without the links.
 // Usage: VIRUSTOTAL_API_KEY=... GITHUB_REPOSITORY=matryt/Orbit node site/virustotal.mjs v0.8.0
 import { rmSync, writeFileSync } from 'node:fs';
@@ -76,8 +77,10 @@ if (!key) {
     const files = [];
     for (const asset of (await response.json()).assets.filter(a => isDownload(a.name))) files.push(await check(asset));
     const flagged = files.filter(f => f.flagged).map(f => f.name);
-    if (flagged.length || !files.length) console.log(`::warning::VirusTotal links hidden. Flagged: ${flagged.join(', ') || 'no file found'}`);
-    else writeFileSync(out, JSON.stringify({ version: tag.replace(/^v/, ''), date: new Date().toISOString().slice(0, 10), files }, null, 2));
+    if (!files.length) throw new Error('No file found in the release');
+    if (flagged.length) console.log(`::warning::VirusTotal links hidden. Flagged: ${flagged.join(', ')}`);
+    const date = new Date().toISOString().slice(0, 10);
+    writeFileSync(out, JSON.stringify({ version: tag.replace(/^v/, ''), date, files: flagged.length ? [] : files }, null, 2));
   } catch (error) {
     console.log(`::warning::VirusTotal links hidden. ${error.message}`);
   }
