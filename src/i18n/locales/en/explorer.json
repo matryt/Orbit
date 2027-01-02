@@ -176,5 +176,24 @@
   "elevation": {
     "failed": "Could not switch to sudo mode: {{error}}"
   },
-  "invalidFileName": "Invalid file name."
+  "invalidFileName": "Invalid file name.",
+  "confirmChange": {
+    "on": "Connection:",
+    "upload": {
+      "one": "Upload “{{name}}”?",
+      "many": "Upload {{n}} items?",
+      "submit": "Upload"
+    },
+    "copy": {
+      "one": "Copy “{{name}}”?",
+      "many": "Copy {{n}} items?",
+      "submit": "Copy"
+    },
+    "edit": {
+      "one": "Edit “{{name}}”?",
+      "many": "Edit {{n}} files?",
+      "submit": "Open",
+      "hint": "Every save in your editor will be uploaded without asking again."
+    }
+  }
 }

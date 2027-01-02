@@ -60,5 +60,10 @@
   "privacy": "Privacy",
   "bug": "Report a bug",
   "description": "Orbit is a free, open source desktop app to browse, transfer and edit files over SFTP, S3 and in Kubernetes containers. For macOS, Windows and Linux.",
-  "virustotal": "No antivirus on VirusTotal flagged these files on {date}. See the reports:"
+  "virustotal": "No antivirus on VirusTotal flagged these files on {date}. See the reports:",
+  "prodTitle": "Always know when you are in prod",
+  "prod1": "Give each connection a colored label. It stays visible in the sidebar and above the files.",
+  "prod2": "On sensitive connections, Orbit can ask before it uploads, copies or edits a file. Drop 200 files and it asks only once.",
+  "prod3": "Set the label and the confirmation in your shared connections, and the whole team gets them.",
+  "altProd": "Orbit asking before it uploads a folder to a connection with a red “prod” label"
 }

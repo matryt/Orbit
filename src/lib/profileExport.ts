@@ -1,5 +1,6 @@
 import type { ConnectionProfile } from '../types/index.ts';
 import { normalizeFolderName } from './profileFolders.ts';
+import { labelFields } from './profileLabel.ts';
 
 /**
  * Nettoie un profil de connexion avant l'exportation JSON via une liste blanche stricte
@@ -12,6 +13,7 @@ export function sanitizeProfileForExport(profile: ConnectionProfile): Partial<Co
     name: profile.name,
     type: profile.type,
     isFavorite: Boolean(profile.isFavorite),
+    ...labelFields(profile),
   };
 
   const folder = normalizeFolderName(profile.folder);

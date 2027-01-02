@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FileEntry } from '../../types';
+import type { ConnectionProfile, FileEntry } from '../../types';
+import { ProfileReminder } from '../profiles/ProfileLabel';
 import {
   bitsToMode,
   modeToBits,
@@ -121,6 +122,8 @@ interface PermissionsModalProps {
   file: FileEntry | null;
   isOpen: boolean;
   isLocal?: boolean;
+  /** Remote connection the file belongs to. */
+  profile?: ConnectionProfile;
   profileId?: string;
   directoryFiles?: FileEntry[];
   onClose: () => void;
@@ -136,6 +139,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   file,
   isOpen,
   isLocal = false,
+  profile,
   profileId,
   directoryFiles = [],
   onClose,
@@ -374,6 +378,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <ProfileReminder profile={profile} />
           {submitError && (
             <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 flex-shrink-0" />

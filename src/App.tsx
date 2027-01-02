@@ -16,6 +16,7 @@ import { ImportProfilesModal } from './components/modals/ImportProfilesModal';
 import { HostKeyVerificationModal } from './components/modals/HostKeyVerificationModal';
 import { UpdateModal } from './components/modals/UpdateModal';
 import { TransferConflictModal } from './components/modals/TransferConflictModal';
+import { ConfirmChangeModal } from './components/modals/ConfirmChangeModal';
 import { LocalEditConflictModal } from './components/modals/LocalEditConflictModal';
 import { HistoryConsentModal } from './components/modals/HistoryConsentModal';
 import { ErrorBoundary } from './components/errors/ErrorBoundary';
@@ -213,9 +214,14 @@ export function App() {
                 }
               }
 
+              const baseName = (path: string) => path.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || 'file';
+              // One question for the whole drop.
+              const change = { action: 'upload' as const, count: paths.length, name: baseName(paths[0]), destination: targetDir };
+              if (!(await store.confirmRemoteChange(profileId, change))) return;
+
               const files: { path: string; name: string }[] = [];
               for (const filePath of paths) {
-                const name = filePath.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || 'file';
+                const name = baseName(filePath);
                 let isDir = false;
                 try {
                   isDir = await storageApi.localIsDir(filePath);
@@ -223,7 +229,7 @@ export function App() {
                   // Unreadable path: let the upload report the error.
                 }
                 if (isDir) {
-                  await enqueueFolder({ direction: 'upload', sourcePath: filePath, destDir: targetDir, name, profileId });
+                  await enqueueFolder({ direction: 'upload', sourcePath: filePath, destDir: targetDir, name, profileId, confirmed: true });
                 } else {
                   files.push({ path: filePath, name });
                 }
@@ -235,7 +241,7 @@ export function App() {
                   remotePath: targetDir === '/' ? `/${name}` : `${targetDir.replace(/\/+$/, '')}/${name}`,
                   fileName: name,
                 })),
-                { profileId }
+                { profileId, confirmed: true }
               );
             }
           }
@@ -391,6 +397,16 @@ export function App() {
       </DialogBoundary>
       <DialogBoundary area="local-edit-conflict" onClose={dismissCurrentLocalEditConflict}>
         <LocalEditConflictModal />
+      </DialogBoundary>
+      {/* Closing answers "cancel", like the dialog's own button. */}
+      <DialogBoundary
+        area="confirm-change"
+        onClose={() => {
+          const { changePrompts, resolveChangePrompt } = useOrbitStore.getState();
+          if (changePrompts[0]) resolveChangePrompt(changePrompts[0].id, false);
+        }}
+      >
+        <ConfirmChangeModal />
       </DialogBoundary>
       {/* Unanswered consent: nothing is recorded, and the question comes back at the next start. */}
       <DialogBoundary area="history-consent" onClose={() => useOrbitStore.setState({ historySettings: null })}>

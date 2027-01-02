@@ -28,6 +28,9 @@ pub const OVERRIDABLE_FIELDS: &[&str] = &[
     "isFavorite",
     "accessKey",
     "folder",
+    "label",
+    "labelColor",
+    "confirmChanges",
 ];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -92,6 +95,13 @@ pub struct ProfileOverride {
     /// `Some("")` moves a shared profile out of the folder its shared file puts it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// `Some("")` removes the label set by the shared file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm_changes: Option<bool>,
     /// Metadata kept so an orphan can still be displayed and attributed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -185,6 +195,16 @@ pub fn apply_override(profile: &mut ConnectionProfile, ov: &ProfileOverride) {
         profile.normalize_folder();
         fields.push("folder");
     }
+    if apply_str(&mut profile.label, &ov.label) {
+        fields.push("label");
+    }
+    if apply_str(&mut profile.label_color, &ov.label_color) {
+        fields.push("labelColor");
+    }
+    if let Some(v) = ov.confirm_changes {
+        profile.confirm_changes = v;
+        fields.push("confirmChanges");
+    }
     profile.overridden_fields = fields.into_iter().map(String::from).collect();
 }
 
@@ -218,6 +238,10 @@ pub fn compute_override(
             &normalize_folder_name(base.folder.as_deref()),
             &normalize_folder_name(edited.folder.as_deref()),
         ),
+        label: diff_str(&base.label, &edited.label),
+        label_color: diff_str(&base.label_color, &edited.label_color),
+        confirm_changes: (base.confirm_changes != edited.confirm_changes)
+            .then_some(edited.confirm_changes),
         ..Default::default()
     };
     if ov == ProfileOverride::default() {
@@ -579,6 +603,9 @@ fn orphan_profile(id: &str, ov: &ProfileOverride) -> ConnectionProfile {
         agent_socket: None,
         is_favorite: false,
         use_sudo: false,
+        label: None,
+        label_color: None,
+        confirm_changes: false,
         bastion: None,
         proxy: None,
         kube_context: None,
@@ -624,6 +651,9 @@ mod tests {
             agent_socket: None,
             is_favorite: false,
             use_sudo: false,
+            label: None,
+            label_color: None,
+            confirm_changes: false,
             bastion: None,
             proxy: None,
             kube_context: None,
@@ -925,6 +955,29 @@ mod tests {
         );
         assert_eq!(overrides["web"].username.as_deref(), Some("bob"));
         assert_eq!(overrides["web"].folder, None);
+    }
+
+    #[test]
+    fn label_and_confirmation_come_from_the_shared_file_and_can_be_customised() {
+        let json = r#"[{"id":"web","name":"Web","type":"sftp","label":"prod","labelColor":"red","confirmChanges":true}]"#;
+        let base = parse_shared_file(json).unwrap().remove(0);
+        assert_eq!(base.label.as_deref(), Some("prod"));
+        assert!(base.confirm_changes);
+        assert_eq!(compute_override(&base, &base.clone(), "s"), None);
+
+        let mut edited = base.clone();
+        edited.label = None;
+        edited.label_color = None;
+        edited.confirm_changes = false;
+        let ov = compute_override(&base, &edited, "s").unwrap();
+        let mut applied = base.clone();
+        apply_override(&mut applied, &ov);
+        assert_eq!(applied.label, None);
+        assert!(!applied.confirm_changes);
+        assert_eq!(
+            applied.overridden_fields,
+            vec!["label", "labelColor", "confirmChanges"]
+        );
     }
 
     #[test]

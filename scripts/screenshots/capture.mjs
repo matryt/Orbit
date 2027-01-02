@@ -1,7 +1,7 @@
 // Retakes every screenshot and the demo video of the README and the site, in both languages.
 // The interface is the real one; its backend is replaced by demo-backend.js.
 //
-//   npm run screenshots                       (needs Playwright with Chromium, and ffmpeg)
+//   npm run screenshots                       (needs ffmpeg, and `npx playwright install chromium` once)
 //   npm run screenshots -- --no-video         (images only)
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,9 +35,10 @@ await server.listen();
 const browser = await chromium.launch();
 const work = mkdtempSync(join(tmpdir(), 'orbit-shots-'));
 
-async function open(lang, { theme = 'dark', width = 1280, height = 720, scale = 1.5 } = {}) {
+async function open(lang, { theme = 'dark', width = 1280, height = 720, scale = 1.5, confirm = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, locale: lang === 'fr' ? 'fr-FR' : 'en-US' });
   await context.addInitScript(([l, t]) => { localStorage.setItem('orbit_language', l); localStorage.setItem('orbit_theme', t); }, [lang, theme]);
+  await context.addInitScript(c => { window.__demoConfirm = c; }, confirm);
   await context.addInitScript(backend);
   const page = await context.newPage();
   page.on('pageerror', e => { throw e; });
@@ -108,6 +109,14 @@ async function images(lang) {
   await wait(4500);
   await page.mouse.move(640, 560);
   await shoot(page, lang, { readme: 'dual-pane.png', web: 'window' });
+  await page.context().close();
+
+  page = await open(lang, { scale: 2, confirm: true });
+  await enter(page, 'var', 'www', 'shop');
+  await page.keyboard.press('Control+b');
+  await wait(400);
+  await drag(page);
+  await shoot(page, lang, { web: 'confirm', crop: '1040:580:760:430' });
   await page.context().close();
 
   if (lang !== 'en') return;
