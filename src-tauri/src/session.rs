@@ -246,7 +246,7 @@ impl SessionManager {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[tokio::test]
@@ -282,14 +282,17 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// Provider whose connection state is driven by the test.
-    struct FakeProvider {
+    pub(crate) struct FakeProvider {
         connected: AtomicBool,
+        /// Errors of the next downloads, last one first.
+        pub(crate) download_errors: std::sync::Mutex<Vec<AppError>>,
     }
 
     impl FakeProvider {
-        fn new(connected: bool) -> Arc<Self> {
+        pub(crate) fn new(connected: bool) -> Arc<Self> {
             Arc::new(Self {
                 connected: AtomicBool::new(connected),
+                download_errors: Default::default(),
             })
         }
     }
@@ -331,7 +334,11 @@ mod tests {
             _: PathBuf,
             _: &mut TransferHandle,
         ) -> Result<(), AppError> {
-            Ok(())
+            self.download_errors
+                .lock()
+                .unwrap()
+                .pop()
+                .map_or(Ok(()), Err)
         }
         async fn set_permissions(
             &self,

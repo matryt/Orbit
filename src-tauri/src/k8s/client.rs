@@ -7,23 +7,26 @@
 //! Debian, Alpine and most base images work. Distroless images have no shell and cannot be
 //! browsed.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
 
 use crate::connection_log::LogLine;
 use crate::error::{AppError, coded};
-use crate::k8s::kubectl::{Kubectl, KubectlSettings, classify_error};
+use crate::k8s::kubectl::{Kubectl, KubectlSettings, classify_error, is_network_failure};
 use crate::k8s::path::{
     self, ExecTarget, Location, cross_container_error, is_valid_name, virtual_level_error,
 };
 use crate::models::{DirSize, FileEntry, K8sConnectConfig, RemoteFingerprint};
 use crate::provider::{StorageProvider, clamp_preview_len};
 use crate::timestamp::rfc3339_from_secs;
-use crate::transfer::{TransferHandle, finalize_partial_download, open_download_target};
+use crate::transfer::{
+    LocalFileStamp, ResumePoint, TransferHandle, download_resume_offset, finalize_partial_download,
+    open_download_target,
+};
 use crate::walk::WalkEntry;
 
 /// Chunk size of the transfers streamed through `kubectl exec`.
@@ -32,6 +35,12 @@ const CHUNK_SIZE: usize = 256 * 1024;
 /// Stat format shared by the scripts: type, size, mtime (epoch), mode string, owner, group,
 /// name. The name comes last so it may contain `|`.
 const STAT_FORMAT: &str = "%F|%s|%Y|%A|%U|%G|%n";
+
+/// Identity of one revision of a file: device, inode, modification and status change times.
+/// The times are compared as text, with their fractions of a second where `stat` gives them.
+/// The size and the modification time in seconds miss a file rewritten within the second, or
+/// the one of a new pod with the same name.
+const REVISION_FORMAT: &str = "%d:%i:%y:%z";
 
 /// Separates the stat lines from the names of the symbolic links in [`LIST_SCRIPT`]'s output.
 /// It contains `/`, which no entry name can.
@@ -99,14 +108,68 @@ t=${d%/*}/$1
     };
 }
 
+/// Line written on stderr by a script that stops reading the upload, see [`stop_upload`].
+const UPLOAD_STOPPED: &str = "//orbit-upload-stopped//";
+
+/// Shell function of the scripts that read an upload, to fail with the exit code `$1`.
+///
+/// Ending while data is still coming blocks `kubectl`, or makes it report a lost connection
+/// that hides the real error (disk full...). The rest is read until Orbit, told by
+/// [`UPLOAD_STOPPED`], stops sending.
+macro_rules! stop_upload {
+    () => {
+        r#"stop() { echo '//orbit-upload-stopped//' >&2; cat > /dev/null; exit "$1"; }
+"#
+    };
+}
+
 /// Streams stdin into the staging file, private from creation: it may sit in a directory
 /// others can read.
 ///
 /// The shell must outlive `cat`: when `cat` replaces it, some clusters (seen with k3s 1.36)
 /// cut stdin after a few tens of KiB. The final `exit` also prevents BusyBox `sh` from doing
 /// that replacement by itself for the last command.
-const SEND_UPLOAD_SCRIPT: &str =
-    concat!(resolve_upload_paths!(), r#"umask 077; cat > "$t"; exit $?"#);
+const SEND_UPLOAD_SCRIPT: &str = concat!(
+    resolve_upload_paths!(),
+    stop_upload!(),
+    r#"umask 077
+cat > "$t" || stop $?
+exit 0"#
+);
+
+/// Block size of `dd` in [`RESUME_UPLOAD_SCRIPT`]: uploads resume on a multiple of it.
+const RESUME_BLOCK: u64 = 64 * 1024;
+
+/// Prints the size of the staging file of an interrupted upload, or exits with
+/// [`EXIT_NOT_FOUND`](crate::k8s::kubectl::EXIT_NOT_FOUND).
+const STAGING_SIZE_SCRIPT: &str = concat!(
+    resolve_upload_paths!(),
+    r#"if [ -h "$t" ] || [ ! -f "$t" ]; then exit 3; fi
+exec stat -c %s -- "$t""#
+);
+
+/// Streams stdin into the staging file from block `$3` (of [`RESUME_BLOCK`] bytes) on.
+///
+/// The command of the interrupted attempt may still run in the container: the cluster does not
+/// always end it when the connection drops. Writing at a fixed position, rather than
+/// appending, makes that harmless: it can only write the same bytes at the same place.
+///
+/// The name of the staging file is no longer a secret at this point. It is checked once open:
+/// whoever can write to the directory could have replaced it with a link to another file.
+///
+/// The shell must outlive `dd`, see [`SEND_UPLOAD_SCRIPT`].
+const RESUME_UPLOAD_SCRIPT: &str = concat!(
+    resolve_upload_paths!(),
+    stop_upload!(),
+    r#"if [ -h "$t" ] || [ ! -f "$t" ]; then stop 3; fi
+exec 3<>"$t" || exit 1
+a=$(stat -L -c %h:%d:%i /proc/self/fd/3) || stop 1
+b=$(stat -c %h:%d:%i -- "$t") || stop 1
+case $a in 1:*) ;; *) a= ;; esac
+if [ "$a" != "$b" ]; then echo "the temporary file was replaced" >&2; stop 1; fi
+dd bs=65536 seek="$3" conv=notrunc >&3 || stop $?
+exit 0"#
+);
 
 /// Removes the staging file of a failed or cancelled upload.
 const REMOVE_STAGING_SCRIPT: &str = concat!(resolve_upload_paths!(), r#"exec rm -f -- "$t""#);
@@ -500,6 +563,33 @@ impl K8sProvider {
         })
     }
 
+    /// Like `stat`, with what tells this revision of the file from another one (see
+    /// [`REVISION_FORMAT`]).
+    async fn stat_revision(
+        &self,
+        target: &ExecTarget,
+        path: &str,
+    ) -> Result<(StatLine, String), AppError> {
+        let script = r#"exec stat -L -c "$2
+$ORBIT_FMT" -- "$1""#;
+        let out = self.exec(target, script, &[path, REVISION_FORMAT]).await?;
+        let text = String::from_utf8_lossy(&out);
+        text.split_once('\n')
+            .and_then(|(revision, rest)| {
+                let info = rest.lines().find_map(parse_stat_line)?;
+                Some((info, revision.to_string()))
+            })
+            .ok_or_else(|| {
+                AppError::Kubernetes(
+                    coded(
+                        "k8s.bad_output",
+                        format!("Unexpected stat output: {}", text.trim()),
+                    )
+                    .with("detail", text.trim()),
+                )
+            })
+    }
+
     /// Two paths that must lie in the same container.
     fn locate_pair(&self, src: &str, dst: &str) -> Result<(ExecTarget, String, String), AppError> {
         let (src_target, src_path) = self.locate_file(src)?;
@@ -540,47 +630,98 @@ impl K8sProvider {
         }
     }
 
-    /// Streams the local file into the staging file `tmp` (a name, see
-    /// [`SEND_UPLOAD_SCRIPT`]) for the destination `dst`. Returns the bytes sent.
+    /// Offset an interrupted upload resumes from, given its point: what its staging file holds,
+    /// rounded down to a whole block. `None` when the upload must start over (other paths, local
+    /// file modified, staging file gone); an abandoned staging file is then removed.
+    ///
+    /// On an error, nothing is known about the staging file: the caller keeps the point.
+    async fn upload_resume_offset(
+        &self,
+        target: &ExecTarget,
+        point: &ResumePoint,
+        local_path: &Path,
+        remote_path: &str,
+        dst: &str,
+        source: &LocalFileStamp,
+    ) -> Result<Option<u64>, AppError> {
+        let ResumePoint::K8sUpload {
+            local_path: lp,
+            remote_path: rp,
+            staging,
+            source: src,
+        } = point
+        else {
+            return Ok(None);
+        };
+        if lp != local_path || rp != remote_path || !src.matches(source) {
+            let (old_target, old_dst) = self.locate_file(rp)?;
+            self.remove_staging(&old_target, staging, &old_dst).await?;
+            return Ok(None);
+        }
+        let out = match self
+            .exec(target, STAGING_SIZE_SCRIPT, &[staging, dst])
+            .await
+        {
+            Ok(out) => out,
+            Err(AppError::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let size = String::from_utf8_lossy(&out).trim().parse::<u64>();
+        match size {
+            Ok(size) if size <= source.size => Ok(Some(size / RESUME_BLOCK * RESUME_BLOCK)),
+            _ => {
+                self.remove_staging(target, staging, dst).await?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Streams the local file, from `offset` on, into the staging file `tmp` (a name, see
+    /// [`SEND_UPLOAD_SCRIPT`]) for the destination `dst`. `offset` is a multiple of
+    /// [`RESUME_BLOCK`]. Returns the size the staging file must have.
     async fn send_file(
         &self,
-        local_path: &PathBuf,
+        mut file: tokio::fs::File,
+        offset: u64,
         target: &ExecTarget,
         tmp: &str,
         dst: &str,
         transfer: &mut TransferHandle,
     ) -> Result<u64, AppError> {
-        let mut file = tokio::fs::File::open(local_path).await.map_err(|e| {
-            AppError::Io(
-                coded(
-                    "transfer.local_read_failed",
-                    format!("Cannot read {}: {e}", local_path.display()),
-                )
-                .with("path", local_path.display())
-                .with("detail", &e),
-            )
-        })?;
         let total = file.metadata().await.map(|m| m.len()).unwrap_or(0);
-        transfer.start(total);
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
+        transfer.start_at(total, offset);
 
-        let mut cmd = self.kubectl.command(&Self::exec_args(
-            target,
-            true,
-            SEND_UPLOAD_SCRIPT,
-            &[tmp, dst],
-        ));
+        let block = (offset / RESUME_BLOCK).to_string();
+        let args = if offset > 0 {
+            Self::exec_args(target, true, RESUME_UPLOAD_SCRIPT, &[tmp, dst, &block])
+        } else {
+            Self::exec_args(target, true, SEND_UPLOAD_SCRIPT, &[tmp, dst])
+        };
+        let mut cmd = self.kubectl.command(&args);
         cmd.stdin(Stdio::piped()).stdout(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| self.kubectl.spawn_error(e))?;
         let mut stdin = piped(child.stdin.take())?;
-        let mut stderr = piped(child.stderr.take())?;
+        let stderr = piped(child.stderr.take())?;
+        let (stopped_tx, mut stopped) = tokio::sync::oneshot::channel::<()>();
         let stderr_task = tokio::spawn(async move {
-            let mut buf = String::new();
-            let _ = stderr.read_to_string(&mut buf).await;
-            buf
+            let mut stopped_tx = Some(stopped_tx);
+            let mut lines = BufReader::new(stderr).split(b'\n');
+            let mut text = String::new();
+            while let Ok(Some(line)) = lines.next_segment().await {
+                let line = String::from_utf8_lossy(&line);
+                if line.trim_end() == UPLOAD_STOPPED {
+                    stopped_tx.take().map(|tx| tx.send(()));
+                } else {
+                    text.push_str(&line);
+                    text.push('\n');
+                }
+            }
+            text
         });
 
         let mut buf = vec![0u8; CHUNK_SIZE];
-        let mut sent = 0u64;
+        let mut sent = offset;
         let streamed: Result<(), AppError> = async {
             loop {
                 transfer.checkpoint().await?;
@@ -589,14 +730,18 @@ impl K8sProvider {
                     break;
                 }
                 let chunk = &buf[..n];
-                let write = transfer
-                    .guard(async { stdin.write_all(chunk).await.map_err(AppError::from) })
-                    .await;
-                if let Err(e) = write {
-                    if matches!(e, AppError::Cancelled(_)) {
-                        return Err(e);
-                    }
-                    // The remote side closed the stream: its error is on stderr.
+                let written = transfer
+                    .guard(async {
+                        tokio::select! {
+                            biased;
+                            // Also when kubectl ended.
+                            _ = &mut stopped => Ok(false),
+                            res = stdin.write_all(chunk) => Ok(res.is_ok()),
+                        }
+                    })
+                    .await?;
+                if !written {
+                    // The remote side stopped: its error is on stderr.
                     break;
                 }
                 sent += n as u64;
@@ -618,32 +763,54 @@ impl K8sProvider {
         Ok(sent)
     }
 
-    /// Best-effort removal of an upload's staging file, bounded in time so that cancelling a
-    /// stalled upload does not wait for another slow command.
-    async fn remove_staging(&self, target: &ExecTarget, tmp: &str, dst: &str) {
-        let _ = tokio::time::timeout(
-            CLEANUP_TIMEOUT,
-            self.exec(target, REMOVE_STAGING_SCRIPT, &[tmp, dst]),
-        )
-        .await;
+    /// Removes an upload's staging file, bounded in time so that cancelling a stalled upload
+    /// does not wait for another slow command.
+    ///
+    /// Fails only when the cluster could not be reached: the removal is then worth another try.
+    /// A cluster that answers but refuses (pod gone, read-only volume...) would do so again.
+    async fn remove_staging(
+        &self,
+        target: &ExecTarget,
+        tmp: &str,
+        dst: &str,
+    ) -> Result<(), AppError> {
+        let args = [tmp, dst];
+        let removal = self.exec(target, REMOVE_STAGING_SCRIPT, &args);
+        match tokio::time::timeout(CLEANUP_TIMEOUT, removal).await {
+            Ok(Err(e)) if is_network_failure(&e) => Err(e),
+            Ok(_) => Ok(()),
+            Err(_) => Err(AppError::NotConnected(coded(
+                "k8s.timeout",
+                "kubectl did not answer in time.",
+            ))),
+        }
     }
 
-    /// Streams `path` from the container into the local `.part` file. Returns the bytes read.
-    async fn receive_file(
+    /// Streams `path` from the container, from `offset` on, into the local `.part` file.
+    /// Returns the bytes read.
+    async fn receive_from(
         &self,
         target: &ExecTarget,
         path: &str,
+        offset: u64,
         out: &mut tokio::fs::File,
         transfer: &mut TransferHandle,
     ) -> Result<u64, AppError> {
-        let mut child = self
-            .kubectl
-            .command(&Self::exec_args(
+        // `tail` counts from 1.
+        let start = format!("+{}", offset + 1);
+        let args = if offset > 0 {
+            Self::exec_args(
                 target,
                 false,
-                r#"exec cat -- "$1""#,
-                &[path],
-            ))
+                r#"exec tail -c "$2" -- "$1""#,
+                &[path, &start],
+            )
+        } else {
+            Self::exec_args(target, false, r#"exec cat -- "$1""#, &[path])
+        };
+        let mut child = self
+            .kubectl
+            .command(&args)
             .spawn()
             .map_err(|e| self.kubectl.spawn_error(e))?;
         let mut stdout = piped(child.stdout.take())?;
@@ -678,6 +845,31 @@ impl K8sProvider {
             return Err(classify_error(&stderr, status.code()));
         }
         Ok(received)
+    }
+
+    /// Receives the whole file, `size` bytes long when it was examined, from `offset` on.
+    ///
+    /// A short output is not trusted even when `kubectl` reports a success: the rest is asked
+    /// for until nothing more comes. The file really ends there when it was truncated
+    /// meanwhile, or when its size is not the one of its content (`/sys`).
+    async fn receive_file(
+        &self,
+        target: &ExecTarget,
+        path: &str,
+        mut offset: u64,
+        size: u64,
+        out: &mut tokio::fs::File,
+        transfer: &mut TransferHandle,
+    ) -> Result<(), AppError> {
+        loop {
+            let received = self
+                .receive_from(target, path, offset, out, transfer)
+                .await?;
+            offset += received;
+            if offset >= size || received == 0 {
+                return Ok(());
+            }
+        }
     }
 }
 
@@ -772,37 +964,86 @@ impl StorageProvider for K8sProvider {
         remote_path: String,
         transfer: &mut TransferHandle,
     ) -> Result<(), AppError> {
-        // Previous attempts never leave anything to resume from.
-        if let Some(point) = transfer.take_resume_from() {
-            crate::provider::discard_local_partial(&point).await;
-        }
+        let previous = transfer.take_resume_from();
         let (target, dst) = self.locate_file(&remote_path)?;
         if dst == "/" {
             return Err(virtual_level_error(&remote_path));
         }
-        // Written next to the (resolved) destination, then renamed: a failed or cancelled
-        // upload never leaves a truncated destination behind.
-        let tmp = format!(".orbit-{}.part", fastrand::u64(..));
-
-        let sent = match self
-            .send_file(&local_path, &target, &tmp, &dst, transfer)
-            .await
-        {
-            Ok(sent) => sent,
+        let read_error = |e: std::io::Error| {
+            AppError::Io(
+                coded(
+                    "transfer.local_read_failed",
+                    format!("Cannot read {}: {e}", local_path.display()),
+                )
+                .with("path", local_path.display())
+                .with("detail", &e),
+            )
+        };
+        let opened = async {
+            let file = tokio::fs::File::open(&local_path).await?;
+            let meta = file.metadata().await?;
+            Ok((file, LocalFileStamp::of(&meta)))
+        };
+        let (file, source) = match opened.await {
+            Ok(opened) => opened,
             Err(e) => {
-                self.remove_staging(&target, &tmp, &dst).await;
-                return Err(e);
+                if let Some(point) = previous {
+                    transfer.save_resume_point(point);
+                }
+                return Err(read_error(e));
             }
         };
 
-        let sent = sent.to_string();
-        // Cancellable: if the cluster stops answering here, cancelling does not wait for the
-        // command timeout. A cancellation that comes after the rename ran is not rolled back.
-        if let Err(e) = transfer
-            .guard(self.exec(&target, FINALIZE_UPLOAD_SCRIPT, &[&tmp, &dst, &sent]))
-            .await
-        {
-            self.remove_staging(&target, &tmp, &dst).await;
+        let mut offset = None;
+        if let Some(point) = &previous {
+            let found = transfer
+                .guard(self.upload_resume_offset(
+                    &target,
+                    point,
+                    &local_path,
+                    &remote_path,
+                    &dst,
+                    &source,
+                ))
+                .await;
+            match found {
+                Ok(found) => offset = found,
+                Err(e) => {
+                    transfer.save_resume_point(point.clone());
+                    return Err(e);
+                }
+            }
+        }
+        // Written next to the (resolved) destination, then renamed: a failed or cancelled
+        // upload never leaves a truncated destination behind.
+        let (tmp, offset) = match (previous, offset) {
+            (Some(ResumePoint::K8sUpload { staging, .. }), Some(offset)) => (staging, offset),
+            _ => (format!(".orbit-{}.part", fastrand::u64(..)), 0),
+        };
+
+        let result = async {
+            let sent = self
+                .send_file(file, offset, &target, &tmp, &dst, transfer)
+                .await?
+                .to_string();
+            // Cancellable: if the cluster stops answering here, cancelling does not wait for the
+            // command timeout. A cancellation that comes after the rename ran is not rolled back.
+            transfer
+                .guard(self.exec(&target, FINALIZE_UPLOAD_SCRIPT, &[&tmp, &dst, &sent]))
+                .await
+        }
+        .await;
+        if let Err(e) = result {
+            // After a lost connection, a retry carries on from the staging file. Otherwise it is
+            // removed; if that fails, the point lets the transfer manager do it later.
+            if is_network_failure(&e) || self.remove_staging(&target, &tmp, &dst).await.is_err() {
+                transfer.save_resume_point(ResumePoint::K8sUpload {
+                    local_path,
+                    remote_path,
+                    staging: tmp,
+                    source,
+                });
+            }
             return Err(e);
         }
         transfer.complete();
@@ -815,29 +1056,81 @@ impl StorageProvider for K8sProvider {
         local_path: PathBuf,
         transfer: &mut TransferHandle,
     ) -> Result<(), AppError> {
-        if let Some(point) = transfer.take_resume_from() {
-            crate::provider::discard_local_partial(&point).await;
-        }
+        let previous = transfer.take_resume_from();
         let (target, fs_path) = self.locate_file(&remote_path)?;
-        let info = self.stat(&target, &fs_path).await?;
+        let stat = self.stat_revision(&target, &fs_path);
+        let (info, revision) = match transfer.guard(stat).await {
+            Ok(found) => found,
+            Err(e) => {
+                // Keep the previous attempt's data for the next retry.
+                if let Some(point) = previous {
+                    transfer.save_resume_point(point);
+                }
+                return Err(e);
+            }
+        };
         if info.is_dir {
+            if let Some(point) = &previous {
+                crate::provider::discard_local_partial(point).await;
+            }
             return Err(not_a_directory(&remote_path));
         }
-        transfer.start(info.size);
+        let remote_version = Some(revision);
 
-        let partial = crate::transfer::partial_download_path(&local_path, transfer.id());
-        let (mut file, _) = open_download_target(&partial, None).await?;
+        let partial_path = crate::transfer::partial_download_path(&local_path, transfer.id());
+        let offset = download_resume_offset(
+            previous,
+            &remote_path,
+            &local_path,
+            info.size,
+            remote_version.as_deref(),
+        )
+        .await;
+        let (mut file, offset) = open_download_target(&partial_path, offset).await?;
+        transfer.start_at(info.size, offset);
+
         let result = self
-            .receive_file(&target, &fs_path, &mut file, transfer)
+            .receive_file(&target, &fs_path, offset, info.size, &mut file, transfer)
             .await;
-        drop(file);
         if let Err(e) = result {
-            let _ = tokio::fs::remove_file(&partial).await;
+            let received = transfer.bytes_transferred();
+            let kept =
+                !matches!(e, AppError::Cancelled(_)) && received > 0 && file.flush().await.is_ok();
+            drop(file);
+            if kept {
+                transfer.save_resume_point(ResumePoint::Download {
+                    remote_path,
+                    local_path,
+                    partial_path,
+                    offset: received,
+                    remote_size: info.size,
+                    remote_version,
+                });
+            } else {
+                let _ = tokio::fs::remove_file(&partial_path).await;
+            }
             return Err(e);
         }
-        finalize_partial_download(&partial, &local_path).await?;
+        drop(file);
+        finalize_partial_download(&partial_path, &local_path).await?;
         transfer.complete();
         Ok(())
+    }
+
+    async fn discard_resume_point(&self, point: ResumePoint) -> bool {
+        crate::provider::discard_local_partial(&point).await;
+        let ResumePoint::K8sUpload {
+            remote_path,
+            staging,
+            ..
+        } = &point
+        else {
+            return true;
+        };
+        let Ok((target, dst)) = self.locate_file(remote_path) else {
+            return true;
+        };
+        self.remove_staging(&target, staging, &dst).await.is_ok()
     }
 
     async fn set_permissions(

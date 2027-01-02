@@ -316,11 +316,13 @@ pub const EXIT_EXISTS: i32 = 17;
 /// Exit code of a shell for a missing command.
 pub const EXIT_MISSING_TOOL: i32 = 127;
 
+/// Last line of `stderr`, but not kubectl's "command terminated with exit code N" when the
+/// command run in the container said more.
 fn last_line(stderr: &str) -> String {
-    stderr
-        .lines()
-        .map(str::trim)
-        .rfind(|l| !l.is_empty())
+    let lines = || stderr.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines()
+        .rfind(|l| !l.starts_with("command terminated with exit code"))
+        .or_else(|| lines().next_back())
         .unwrap_or("")
         .to_string()
 }
@@ -352,6 +354,33 @@ fn is_kubectl_line(line: &str) -> bool {
         && matches!(b[0], b'i' | b'w' | b'e' | b'f')
         && b[1..5].iter().all(u8::is_ascii_digit)
         && b[5] == b' '
+}
+
+/// True when kubectl lost the stream of a running command. `client` holds its own lowercased
+/// lines. Once the exit code of the remote command is known, that command failed by itself: a
+/// stream error is then only a consequence (stdin closed early).
+fn is_connection_lost(client: &str) -> bool {
+    !client.contains("command terminated with exit code")
+        && [
+            "error reading from error stream",
+            "unexpected eof",
+            "connection reset by peer",
+            "broken pipe",
+            "close 1006",
+            "connection lost",
+            "lost connection",
+            "use of closed network connection",
+        ]
+        .iter()
+        .any(|n| client.contains(n))
+}
+
+/// True when the command may have failed because of the network: trying again later can work.
+pub fn is_network_failure(err: &AppError) -> bool {
+    matches!(
+        err.code(),
+        "k8s.unreachable" | "k8s.connection_lost" | "k8s.timeout" | "k8s.teleport_unreachable"
+    )
 }
 
 /// True when the failing credential plugin is Teleport's `tsh` (`tsh kube credentials`,
@@ -455,11 +484,24 @@ pub fn classify_error(stderr: &str, code: Option<i32>) -> AppError {
         || has("i/o timeout")
         || has("context deadline exceeded")
         || has("tls handshake timeout")
+        || has("the connection to the server")
+        || has("network is unreachable")
+        || has("no route to host")
+        || has("error dialing backend")
     {
         return AppError::NotConnected(with_stderr(
             coded(
                 "k8s.unreachable",
                 "The Kubernetes API server cannot be reached.",
+            ),
+            stderr,
+        ));
+    }
+    if is_connection_lost(&client) {
+        return AppError::NotConnected(with_stderr(
+            coded(
+                "k8s.connection_lost",
+                "The connection to the cluster was lost.",
             ),
             stderr,
         ));
@@ -722,6 +764,30 @@ mod tests {
                 "k8s.missing_tools",
             ),
             ("something odd\n", Some(2), "k8s.command_failed"),
+            (
+                "The connection to the server 127.0.0.1:6443 was refused - did you specify the right host or port?",
+                Some(1),
+                "k8s.unreachable",
+            ),
+            (
+                "E0102 12:43:12.427677   20164 v2.go:168] \"Copying stderr failed\" err=\"next reader: unexpected EOF\"\n\
+                 error: error reading from error stream: next reader: unexpected EOF",
+                Some(1),
+                "k8s.connection_lost",
+            ),
+            // The remote command failed: its stdin was closed, the network is fine.
+            (
+                "dd: error writing 't': No space left on device\n\
+                 E0102 12:43:14.189346   20239 v2.go:105] \"Copying stdin failed\" err=\"write: broken pipe\"\n\
+                 command terminated with exit code 1",
+                Some(1),
+                "k8s.command_failed",
+            ),
+            (
+                "cat: /srv/unexpected EOF: Input/output error",
+                Some(1),
+                "k8s.command_failed",
+            ),
         ];
         for (stderr, code, expected) in cases {
             assert_eq!(
@@ -826,6 +892,15 @@ mod tests {
         // Before the network checks, although kubectl says "Unable to connect to the server".
         let aws = "Unable to connect to the server: getting credentials: exec: executable aws failed with exit code 255";
         assert_eq!(classify_error(aws, Some(1)).code(), "k8s.unauthorized");
+    }
+
+    #[test]
+    fn last_line_prefers_the_error_of_the_container() {
+        let full =
+            "cat: write error: No space left on device\ncommand terminated with exit code 1\n";
+        assert_eq!(last_line(full), "cat: write error: No space left on device");
+        let only = "command terminated with exit code 1\n";
+        assert_eq!(last_line(only), "command terminated with exit code 1");
     }
 
     #[test]

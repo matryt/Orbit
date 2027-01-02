@@ -106,7 +106,8 @@ pub enum ResumePoint {
         local_path: PathBuf,
         partial_path: PathBuf,
         offset: u64,
-        /// Size and version (mtime for SFTP, ETag for S3) of the remote file when it was read:
+        /// Size and version (mtime for SFTP, ETag for S3, inode
+        /// and times for Kubernetes) of the remote file when it was read:
         /// if either changed, the partial data belongs to another revision and is dropped.
         remote_size: u64,
         remote_version: Option<String>,
@@ -117,6 +118,14 @@ pub enum ResumePoint {
         remote_path: String,
         tmp_path: String,
         offset: u64,
+        source: LocalFileStamp,
+    },
+    /// Kubernetes upload whose first bytes are in the staging file `staging` (a name, in the
+    /// directory of the destination). Its size in the container tells how many.
+    K8sUpload {
+        local_path: PathBuf,
+        remote_path: String,
+        staging: String,
         source: LocalFileStamp,
     },
     /// S3 multipart upload: `parts` (number, ETag) are stored server-side under `upload_id`.

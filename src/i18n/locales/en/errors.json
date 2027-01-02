@@ -224,6 +224,7 @@
     "already_exists": "The destination already exists.",
     "bad_output": "Unexpected kubectl output: {{detail}}",
     "command_failed": "kubectl failed: {{detail}}",
+    "connection_lost": "The connection to the cluster was lost: {{detail}}",
     "container_not_found": "This container does not exist (anymore): {{detail}}",
     "container_not_running": "This container is not running: its files cannot be reached ({{detail}}).",
     "context_not_found": "This context does not exist in the kubeconfig: {{detail}}",

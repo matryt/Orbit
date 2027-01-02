@@ -26,6 +26,8 @@ et ce projet adhère à [Semantic Versioning](https://semver.org/lang/fr/).
 * **Aperçu des images** :
   - L'aperçu rapide affiche les images jusqu'à 32 Mo (JPEG, PNG, WebP, GIF, AVIF, SVG...), en local comme sur toutes les connexions, buckets chiffrés avec rclone compris. Les formats pris en charge dépendent du système : HEIC ne s'affiche que sur macOS.
 
+* **Reprise des transferts Kubernetes** : après une coupure réseau, les envois et téléchargements sont relancés automatiquement et reprennent là où ils s'étaient arrêtés, comme en SFTP et en S3, au lieu de repartir de zéro. Si le pod a été recréé ou le fichier modifié entre-temps, le transfert recommence au début.
+
 ### 🐛 Corrections
 
 * **Listes de fichiers** : dans une fenêtre étroite, les permissions, les dates et la barre du bas ne passent plus à la ligne. La colonne des permissions est plus large, et sa valeur complète s'affiche au survol.

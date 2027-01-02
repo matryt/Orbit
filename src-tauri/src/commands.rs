@@ -8,6 +8,7 @@ use crate::connection_log::LogLine;
 use crate::editor_settings::{self, EditorSettingsState};
 use crate::error::{AppError, ErrorDetail, coded, internal};
 use crate::history::{HistoryEntry, HistoryManager, HistorySettings};
+use crate::k8s::kubectl::is_network_failure;
 use crate::keyring_service::KeyringService;
 use crate::local_edit::{LocalEditAction, LocalEditInfo, LocalEditManager};
 use crate::models::{
@@ -850,6 +851,9 @@ async fn run_transfer(
 
         let retry = failures < MAX_AUTO_RETRIES
             && match &provider {
+                // `kubectl` connects for each command and says when the network failed. Whether the
+                // cluster answers now proves nothing: the network may just have come back.
+                Some(_) if is_network_failure(&err) => true,
                 // The attempt reached the server: retry when the connection is gone, or when it
                 // failed mid-stream (a transient glitch) rather than on its first request.
                 Some(provider) if is_network_error(&err) => {
@@ -1455,6 +1459,41 @@ mod retry_tests {
     fn retry_delay_grows_then_caps() {
         let secs: Vec<u64> = (0..7).map(|a| retry_delay(a).as_secs()).collect();
         assert_eq!(secs, vec![2, 4, 8, 16, 30, 30, 30]);
+    }
+
+    /// Runs a download failing once with `error`, before any byte, on a healthy connection.
+    async fn download_failing_once(error: AppError) -> Result<(), AppError> {
+        let provider = crate::session::tests::FakeProvider::new(true);
+        provider.download_errors.lock().unwrap().push(error);
+        let sessions = SessionManager::new();
+        let (generation, _cancel) = sessions.start_connecting("p").await;
+        assert!(
+            sessions
+                .complete_connecting("p", generation, provider, None)
+                .await
+        );
+        let job = TransferJob::Download {
+            remote: "/f".into(),
+            local: PathBuf::from("f"),
+        };
+        run_transfer(
+            &sessions,
+            &TransferManager::new(),
+            Some("p".into()),
+            "t".into(),
+            Channel::new(|_| Ok(())),
+            job,
+        )
+        .await
+    }
+
+    /// The network may come back between the failure and any check of the connection.
+    #[tokio::test]
+    async fn kubernetes_network_failures_are_retried_without_progress() {
+        let lost = AppError::NotConnected(coded("k8s.connection_lost", "x"));
+        assert!(download_failing_once(lost).await.is_ok());
+        let refused = AppError::Kubernetes(coded("k8s.command_failed", "x"));
+        assert!(download_failing_once(refused).await.is_err());
     }
 
     #[test]
