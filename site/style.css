@@ -19,6 +19,8 @@ a{color:inherit}
 .band{padding-block:clamp(56px,7vw,104px);padding-inline:max(20px,calc((100vw - 1200px)/2))}
 .note{font-size:14px;color:var(--muted);line-height:1.55}
 
+.preview{position:relative;z-index:2;padding:10px 20px;background:var(--s3);color:#0c0d12;font-size:15px;font-weight:560;text-align:center}
+
 header.band{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;padding-block:16px}
 nav{display:flex;align-items:center;gap:clamp(16px,2.4vw,32px);font-size:15px}
 nav a{padding-block:10px;text-decoration:none}

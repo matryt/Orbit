@@ -1,8 +1,11 @@
 name: Site
 
+# Publishes two versions of the site together, since GitHub Pages replaces everything at each deployment:
+#   /       from main
+#   /next/  from develop, with every section, including those waiting for the next release
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     paths:
       - 'site/**'
       - '.github/workflows/site.yml'
@@ -20,24 +23,36 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
-    name: Build and deploy
+  build:
+    name: Build
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout repository
+      - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: main
+
+      - name: Checkout develop
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          path: next
 
       - name: Setup Node.js 22 LTS
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+
+      # Until the site reaches main, only /next/ is published, with the scripts of develop.
+      - name: Choose the scripts to use
+        run: |
+          if [ -f main/site/build.mjs ]; then
+            echo "SCRIPTS=main/site" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No site on main yet: only /next/ is published."
+            echo "SCRIPTS=next/site" >> "$GITHUB_ENV"
+          fi
 
       # The newest x.y.z release holding every file the site links to: an unfinished or failed
       # release, or a suffixed tag such as v1.2.3-rc.1, leaves the previous one on the site.
@@ -45,23 +60,73 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ORBIT_VERSION="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" | jq -er -f site/latest-release.jq)"
+          ORBIT_VERSION="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" | jq -er -f "$SCRIPTS/latest-release.jq")"
           echo "ORBIT_VERSION=$ORBIT_VERSION" >> "$GITHUB_ENV"
+
+      # A push to develop reuses the last result for this version instead of a new scan, which can
+      # take 25 minutes. `checked` is there even when the links must stay hidden.
+      - name: Restore the last VirusTotal result
+        id: scan
+        if: github.ref_name == 'develop'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: virustotal
+          key: virustotal-${{ env.ORBIT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: virustotal-${{ env.ORBIT_VERSION }}-
 
       # Optional: without the secret, the site has no VirusTotal links.
       - name: Check the release on VirusTotal
+        if: steps.scan.outputs.cache-matched-key == ''
         env:
           VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
-        run: node site/virustotal.mjs "$ORBIT_VERSION"
+        run: |
+          node "$SCRIPTS/virustotal.mjs" "$ORBIT_VERSION"
+          mkdir virustotal
+          touch virustotal/checked
+          if [ -f "$SCRIPTS/virustotal.json" ]; then mv "$SCRIPTS/virustotal.json" virustotal/; fi
 
-      - name: Build the site
-        run: npm run site
+      - name: Save the VirusTotal result
+        if: steps.scan.outputs.cache-matched-key == ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: virustotal
+          key: virustotal-${{ env.ORBIT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Build the site from main
+        run: |
+          mkdir public
+          if [ -f main/site/build.mjs ]; then
+            if [ -f virustotal/virustotal.json ]; then cp virustotal/virustotal.json main/site/; fi
+            node main/site/build.mjs
+            cp -r main/dist-site/. public/
+          fi
+
+      # A broken preview stops a push to develop, never the publication of main.
+      - name: Build the preview from develop
+        continue-on-error: ${{ github.ref_name != 'develop' }}
+        env:
+          ORBIT_PREVIEW: '1'
+        run: |
+          if [ -f virustotal/virustotal.json ]; then cp virustotal/virustotal.json next/site/; fi
+          node next/site/build.mjs
+          cp -r next/dist-site public/next
 
       - name: Upload the site
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: dist-site
+          path: public
 
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

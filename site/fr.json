@@ -65,5 +65,7 @@
   "prod1": "Donnez un label coloré à chaque connexion. Il reste visible dans la barre latérale et au-dessus des fichiers.",
   "prod2": "Sur les connexions sensibles, Orbit peut demander confirmation avant d’envoyer, de copier ou d’éditer un fichier. Si vous déposez 200 fichiers, il ne pose qu’une question.",
   "prod3": "Définissez le label et la confirmation dans les connexions partagées, et toute l’équipe en profite.",
-  "altProd": "Orbit demande confirmation avant d’envoyer un dossier sur une connexion qui porte le label rouge « prod »"
+  "altProd": "Orbit demande confirmation avant d’envoyer un dossier sur une connexion qui porte le label rouge « prod »",
+  "preview": "Préversion du site : certaines fonctions présentées ne sont pas encore dans la version à télécharger.",
+  "previewLink": "Voir le site actuel"
 }
