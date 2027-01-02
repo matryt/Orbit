@@ -200,6 +200,18 @@ impl Attempt {
         &self,
         proxy: &'a proxy::FaultProxy,
     ) -> impl Future<Output = ()> + use<'a> {
+        let cancel = self.cancel_once_stalled(proxy);
+        async move {
+            cancel.await;
+            proxy.restore();
+        }
+    }
+
+    /// Cancels the running attempt once `proxy` stalls, and leaves it stalled.
+    pub fn cancel_once_stalled<'a>(
+        &self,
+        proxy: &'a proxy::FaultProxy,
+    ) -> impl Future<Output = ()> + use<'a> {
         let manager = self.manager.clone();
         async move {
             // Without a stall, let the caller report how the attempt ended instead of hanging.
@@ -210,7 +222,6 @@ impl Attempt {
                 return;
             }
             manager.cancel(TRANSFER_ID).await.unwrap();
-            proxy.restore();
         }
     }
 

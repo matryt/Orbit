@@ -316,11 +316,13 @@ pub const EXIT_EXISTS: i32 = 17;
 /// Exit code of a shell for a missing command.
 pub const EXIT_MISSING_TOOL: i32 = 127;
 
+/// Last line of `stderr`, but not kubectl's "command terminated with exit code N" when the
+/// command run in the container said more.
 fn last_line(stderr: &str) -> String {
-    stderr
-        .lines()
-        .map(str::trim)
-        .rfind(|l| !l.is_empty())
+    let lines = || stderr.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines()
+        .rfind(|l| !l.starts_with("command terminated with exit code"))
+        .or_else(|| lines().next_back())
         .unwrap_or("")
         .to_string()
 }
@@ -890,6 +892,15 @@ mod tests {
         // Before the network checks, although kubectl says "Unable to connect to the server".
         let aws = "Unable to connect to the server: getting credentials: exec: executable aws failed with exit code 255";
         assert_eq!(classify_error(aws, Some(1)).code(), "k8s.unauthorized");
+    }
+
+    #[test]
+    fn last_line_prefers_the_error_of_the_container() {
+        let full =
+            "cat: write error: No space left on device\ncommand terminated with exit code 1\n";
+        assert_eq!(last_line(full), "cat: write error: No space left on device");
+        let only = "command terminated with exit code 1\n";
+        assert_eq!(last_line(only), "command terminated with exit code 1");
     }
 
     #[test]

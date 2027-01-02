@@ -12,7 +12,7 @@ use std::process::Stdio;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
 
 use crate::connection_log::LogLine;
 use crate::error::{AppError, coded};
@@ -35,6 +35,12 @@ const CHUNK_SIZE: usize = 256 * 1024;
 /// Stat format shared by the scripts: type, size, mtime (epoch), mode string, owner, group,
 /// name. The name comes last so it may contain `|`.
 const STAT_FORMAT: &str = "%F|%s|%Y|%A|%U|%G|%n";
+
+/// Identity of one revision of a file: device, inode, modification and status change times.
+/// The times are compared as text, with their fractions of a second where `stat` gives them.
+/// The size and the modification time in seconds miss a file rewritten within the second, or
+/// the one of a new pod with the same name.
+const REVISION_FORMAT: &str = "%d:%i:%y:%z";
 
 /// Separates the stat lines from the names of the symbolic links in [`LIST_SCRIPT`]'s output.
 /// It contains `/`, which no entry name can.
@@ -102,14 +108,34 @@ t=${d%/*}/$1
     };
 }
 
+/// Line written on stderr by a script that stops reading the upload, see [`stop_upload`].
+const UPLOAD_STOPPED: &str = "//orbit-upload-stopped//";
+
+/// Shell function of the scripts that read an upload, to fail with the exit code `$1`.
+///
+/// Ending while data is still coming blocks `kubectl`, or makes it report a lost connection
+/// that hides the real error (disk full...). The rest is read until Orbit, told by
+/// [`UPLOAD_STOPPED`], stops sending.
+macro_rules! stop_upload {
+    () => {
+        r#"stop() { echo '//orbit-upload-stopped//' >&2; cat > /dev/null; exit "$1"; }
+"#
+    };
+}
+
 /// Streams stdin into the staging file, private from creation: it may sit in a directory
 /// others can read.
 ///
 /// The shell must outlive `cat`: when `cat` replaces it, some clusters (seen with k3s 1.36)
 /// cut stdin after a few tens of KiB. The final `exit` also prevents BusyBox `sh` from doing
 /// that replacement by itself for the last command.
-const SEND_UPLOAD_SCRIPT: &str =
-    concat!(resolve_upload_paths!(), r#"umask 077; cat > "$t"; exit $?"#);
+const SEND_UPLOAD_SCRIPT: &str = concat!(
+    resolve_upload_paths!(),
+    stop_upload!(),
+    r#"umask 077
+cat > "$t" || stop $?
+exit 0"#
+);
 
 /// Block size of `dd` in [`RESUME_UPLOAD_SCRIPT`]: uploads resume on a multiple of it.
 const RESUME_BLOCK: u64 = 64 * 1024;
@@ -128,11 +154,21 @@ exec stat -c %s -- "$t""#
 /// always end it when the connection drops. Writing at a fixed position, rather than
 /// appending, makes that harmless: it can only write the same bytes at the same place.
 ///
+/// The name of the staging file is no longer a secret at this point. It is checked once open:
+/// whoever can write to the directory could have replaced it with a link to another file.
+///
 /// The shell must outlive `dd`, see [`SEND_UPLOAD_SCRIPT`].
 const RESUME_UPLOAD_SCRIPT: &str = concat!(
     resolve_upload_paths!(),
-    r#"[ -f "$t" ] || exit 3
-dd of="$t" bs=65536 seek="$3" conv=notrunc; exit $?"#
+    stop_upload!(),
+    r#"if [ -h "$t" ] || [ ! -f "$t" ]; then stop 3; fi
+exec 3<>"$t" || exit 1
+a=$(stat -L -c %h:%d:%i /proc/self/fd/3) || stop 1
+b=$(stat -c %h:%d:%i -- "$t") || stop 1
+case $a in 1:*) ;; *) a= ;; esac
+if [ "$a" != "$b" ]; then echo "the temporary file was replaced" >&2; stop 1; fi
+dd bs=65536 seek="$3" conv=notrunc >&3 || stop $?
+exit 0"#
 );
 
 /// Removes the staging file of a failed or cancelled upload.
@@ -160,9 +196,6 @@ exec mv -f -- "$t" "$d""#
 
 /// Upper bound for the cleanup after a failed or cancelled upload.
 const CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Upper bound for [`StorageProvider::health_check`].
-const HEALTH_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Fails with [`EXIT_EXISTS`] when `$2` exists (even as a broken link), else runs the rest.
 const IF_ABSENT: &str = r#"if [ -e "$2" ] || [ -h "$2" ]; then exit 17; fi; "#;
@@ -530,6 +563,33 @@ impl K8sProvider {
         })
     }
 
+    /// Like `stat`, with what tells this revision of the file from another one (see
+    /// [`REVISION_FORMAT`]).
+    async fn stat_revision(
+        &self,
+        target: &ExecTarget,
+        path: &str,
+    ) -> Result<(StatLine, String), AppError> {
+        let script = r#"exec stat -L -c "$2
+$ORBIT_FMT" -- "$1""#;
+        let out = self.exec(target, script, &[path, REVISION_FORMAT]).await?;
+        let text = String::from_utf8_lossy(&out);
+        text.split_once('\n')
+            .and_then(|(revision, rest)| {
+                let info = rest.lines().find_map(parse_stat_line)?;
+                Some((info, revision.to_string()))
+            })
+            .ok_or_else(|| {
+                AppError::Kubernetes(
+                    coded(
+                        "k8s.bad_output",
+                        format!("Unexpected stat output: {}", text.trim()),
+                    )
+                    .with("detail", text.trim()),
+                )
+            })
+    }
+
     /// Two paths that must lie in the same container.
     fn locate_pair(&self, src: &str, dst: &str) -> Result<(ExecTarget, String, String), AppError> {
         let (src_target, src_path) = self.locate_file(src)?;
@@ -594,7 +654,8 @@ impl K8sProvider {
             return Ok(None);
         };
         if lp != local_path || rp != remote_path || !src.matches(source) {
-            self.discard_resume_point(point.clone()).await;
+            let (old_target, old_dst) = self.locate_file(rp)?;
+            self.remove_staging(&old_target, staging, &old_dst).await?;
             return Ok(None);
         }
         let out = match self
@@ -609,7 +670,7 @@ impl K8sProvider {
         match size {
             Ok(size) if size <= source.size => Ok(Some(size / RESUME_BLOCK * RESUME_BLOCK)),
             _ => {
-                self.remove_staging(target, staging, dst).await;
+                self.remove_staging(target, staging, dst).await?;
                 Ok(None)
             }
         }
@@ -641,11 +702,22 @@ impl K8sProvider {
         cmd.stdin(Stdio::piped()).stdout(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| self.kubectl.spawn_error(e))?;
         let mut stdin = piped(child.stdin.take())?;
-        let mut stderr = piped(child.stderr.take())?;
+        let stderr = piped(child.stderr.take())?;
+        let (stopped_tx, mut stopped) = tokio::sync::oneshot::channel::<()>();
         let stderr_task = tokio::spawn(async move {
-            let mut buf = String::new();
-            let _ = stderr.read_to_string(&mut buf).await;
-            buf
+            let mut stopped_tx = Some(stopped_tx);
+            let mut lines = BufReader::new(stderr).split(b'\n');
+            let mut text = String::new();
+            while let Ok(Some(line)) = lines.next_segment().await {
+                let line = String::from_utf8_lossy(&line);
+                if line.trim_end() == UPLOAD_STOPPED {
+                    stopped_tx.take().map(|tx| tx.send(()));
+                } else {
+                    text.push_str(&line);
+                    text.push('\n');
+                }
+            }
+            text
         });
 
         let mut buf = vec![0u8; CHUNK_SIZE];
@@ -658,14 +730,18 @@ impl K8sProvider {
                     break;
                 }
                 let chunk = &buf[..n];
-                let write = transfer
-                    .guard(async { stdin.write_all(chunk).await.map_err(AppError::from) })
-                    .await;
-                if let Err(e) = write {
-                    if matches!(e, AppError::Cancelled(_)) {
-                        return Err(e);
-                    }
-                    // The remote side closed the stream: its error is on stderr.
+                let written = transfer
+                    .guard(async {
+                        tokio::select! {
+                            biased;
+                            // Also when kubectl ended.
+                            _ = &mut stopped => Ok(false),
+                            res = stdin.write_all(chunk) => Ok(res.is_ok()),
+                        }
+                    })
+                    .await?;
+                if !written {
+                    // The remote side stopped: its error is on stderr.
                     break;
                 }
                 sent += n as u64;
@@ -687,14 +763,27 @@ impl K8sProvider {
         Ok(sent)
     }
 
-    /// Best-effort removal of an upload's staging file, bounded in time so that cancelling a
-    /// stalled upload does not wait for another slow command.
-    async fn remove_staging(&self, target: &ExecTarget, tmp: &str, dst: &str) {
-        let _ = tokio::time::timeout(
-            CLEANUP_TIMEOUT,
-            self.exec(target, REMOVE_STAGING_SCRIPT, &[tmp, dst]),
-        )
-        .await;
+    /// Removes an upload's staging file, bounded in time so that cancelling a stalled upload
+    /// does not wait for another slow command.
+    ///
+    /// Fails only when the cluster could not be reached: the removal is then worth another try.
+    /// A cluster that answers but refuses (pod gone, read-only volume...) would do so again.
+    async fn remove_staging(
+        &self,
+        target: &ExecTarget,
+        tmp: &str,
+        dst: &str,
+    ) -> Result<(), AppError> {
+        let args = [tmp, dst];
+        let removal = self.exec(target, REMOVE_STAGING_SCRIPT, &args);
+        match tokio::time::timeout(CLEANUP_TIMEOUT, removal).await {
+            Ok(Err(e)) if is_network_failure(&e) => Err(e),
+            Ok(_) => Ok(()),
+            Err(_) => Err(AppError::NotConnected(coded(
+                "k8s.timeout",
+                "kubectl did not answer in time.",
+            ))),
+        }
     }
 
     /// Streams `path` from the container, from `offset` on, into the local `.part` file.
@@ -945,16 +1034,15 @@ impl StorageProvider for K8sProvider {
         }
         .await;
         if let Err(e) = result {
-            if is_network_failure(&e) {
-                // The staging file cannot be reached now, and a retry carries on from it.
+            // After a lost connection, a retry carries on from the staging file. Otherwise it is
+            // removed; if that fails, the point lets the transfer manager do it later.
+            if is_network_failure(&e) || self.remove_staging(&target, &tmp, &dst).await.is_err() {
                 transfer.save_resume_point(ResumePoint::K8sUpload {
                     local_path,
                     remote_path,
                     staging: tmp,
                     source,
                 });
-            } else {
-                self.remove_staging(&target, &tmp, &dst).await;
             }
             return Err(e);
         }
@@ -970,8 +1058,9 @@ impl StorageProvider for K8sProvider {
     ) -> Result<(), AppError> {
         let previous = transfer.take_resume_from();
         let (target, fs_path) = self.locate_file(&remote_path)?;
-        let info = match transfer.guard(self.stat(&target, &fs_path)).await {
-            Ok(info) => info,
+        let stat = self.stat_revision(&target, &fs_path);
+        let (info, revision) = match transfer.guard(stat).await {
+            Ok(found) => found,
             Err(e) => {
                 // Keep the previous attempt's data for the next retry.
                 if let Some(point) = previous {
@@ -986,7 +1075,7 @@ impl StorageProvider for K8sProvider {
             }
             return Err(not_a_directory(&remote_path));
         }
-        let remote_version = Some(info.mtime.to_string());
+        let remote_version = Some(revision);
 
         let partial_path = crate::transfer::partial_download_path(&local_path, transfer.id());
         let offset = download_resume_offset(
@@ -1028,19 +1117,6 @@ impl StorageProvider for K8sProvider {
         Ok(())
     }
 
-    /// Asks the API server for its version. Only a network failure counts: a server that
-    /// refuses to answer is reachable.
-    async fn health_check(&self) -> bool {
-        let args = ["get", "--raw", "/version"];
-        match tokio::time::timeout(HEALTH_CHECK_TIMEOUT, self.kubectl.run(&args)).await {
-            Ok(Ok(out)) => {
-                out.success() || !is_network_failure(&classify_error(&out.stderr, out.code))
-            }
-            Ok(Err(e)) => !is_network_failure(&e),
-            Err(_) => false,
-        }
-    }
-
     async fn discard_resume_point(&self, point: ResumePoint) -> bool {
         crate::provider::discard_local_partial(&point).await;
         let ResumePoint::K8sUpload {
@@ -1054,15 +1130,7 @@ impl StorageProvider for K8sProvider {
         let Ok((target, dst)) = self.locate_file(remote_path) else {
             return true;
         };
-        match self
-            .exec(&target, REMOVE_STAGING_SCRIPT, &[staging, &dst])
-            .await
-        {
-            Ok(_) => true,
-            // Pod gone, or refused by a cluster that answers: nothing a later attempt could do
-            // better.
-            Err(e) => !is_network_failure(&e),
-        }
+        self.remove_staging(&target, staging, &dst).await.is_ok()
     }
 
     async fn set_permissions(

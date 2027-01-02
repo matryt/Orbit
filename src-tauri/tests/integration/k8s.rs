@@ -7,6 +7,7 @@ use orbit_lib::error::AppError;
 use orbit_lib::k8s::client::K8sProvider;
 use orbit_lib::models::K8sConnectConfig;
 use orbit_lib::provider::StorageProvider;
+use orbit_lib::transfer::ResumePoint;
 
 use crate::common::proxy::{Fault, FaultProxy};
 use crate::common::*;
@@ -369,5 +370,149 @@ async fn file_shorter_than_its_size_is_downloaded() {
         let remote = format!("/files/{container}{inside}");
         let received = get(&cluster.provider, &cluster.local, &remote).await;
         assert_eq!(String::from_utf8(received).unwrap(), expected);
+    }
+}
+
+/// Uploads `big.bin` to `remote` until the connection is lost. Returns where to resume and the
+/// name of the staging file.
+async fn lose_upload(cluster: &Cluster, proxy: &FaultProxy, remote: &str) -> (ResumePoint, String) {
+    let local = cluster.local.join("big.bin");
+    std::fs::write(&local, random_content(SIZE, 1)).unwrap();
+    proxy.break_after(BREAK_AT, Fault::Cut);
+    let mut attempt = Attempt::new(None).await;
+    attempt
+        .upload(&cluster.provider, &local, remote)
+        .await
+        .unwrap_err();
+    proxy.restore();
+    let point = attempt.resume_point().unwrap();
+    let ResumePoint::K8sUpload { staging, .. } = &point else {
+        panic!("{point:?}");
+    };
+    let staging = staging.clone();
+    (point, staging)
+}
+
+/// Someone else with access to the folder puts another file in place of the staging file.
+#[tokio::test]
+#[ignore = "needs the servers of tests/docker-compose.yml"]
+async fn resumed_upload_never_writes_to_another_file() {
+    let direct = Cluster::connect().await;
+    for container in CONTAINERS {
+        for link in ["ln -s", "ln"] {
+            let proxy = FaultProxy::start(K8S_PORT).await;
+            let proxied = Cluster::through(&proxy).await;
+            let (path, inside) = direct.folder(container).await;
+            let remote = format!("{path}/big.bin");
+            let (point, staging) = lose_upload(&proxied, &proxy, &remote).await;
+            let sum = format!("cd {inside} && md5sum victim");
+            let setup = format!(
+                "cd {inside} && head -c 1000000 /dev/zero > victim && {link} -f victim {staging}"
+            );
+            direct.sh(container, &setup).await;
+            let before = direct.sh(container, &sum).await;
+
+            let local = proxied.local.join("big.bin");
+            let result = Attempt::new(Some(point))
+                .await
+                .upload(&proxied.provider, &local, &remote)
+                .await;
+            // A symbolic link is seen at once: the upload starts over in a new file.
+            assert_eq!(result.is_ok(), link == "ln -s", "{result:?}");
+            assert_eq!(direct.sh(container, &sum).await, before, "{link}");
+            direct.provider.delete(&path, true).await.unwrap();
+        }
+    }
+}
+
+/// Cancelling while the cluster is out of reach: the staging file is removed later.
+#[tokio::test]
+#[ignore = "needs the servers of tests/docker-compose.yml"]
+async fn staging_file_that_cannot_be_removed_is_remembered() {
+    let direct = Cluster::connect().await;
+    let proxy = FaultProxy::start(K8S_PORT).await;
+    let proxied = Cluster::through(&proxy).await;
+    let (path, _) = direct.folder("debian").await;
+    let remote = format!("{path}/big.bin");
+    let local = proxied.local.join("big.bin");
+    std::fs::write(&local, random_content(SIZE, 1)).unwrap();
+
+    proxy.break_after(BREAK_AT, Fault::Stall);
+    let mut attempt = Attempt::new(None).await;
+    let cancel = attempt.cancel_once_stalled(&proxy);
+    let (result, ()) = tokio::join!(attempt.upload(&proxied.provider, &local, &remote), cancel);
+    assert!(matches!(result, Err(AppError::Cancelled(_))), "{result:?}");
+    let point = attempt.resume_point().expect("the cleanup must be kept");
+    assert_eq!(names(&direct.provider, &path).await.len(), 1);
+    assert!(!proxied.provider.discard_resume_point(point.clone()).await);
+    assert!(direct.provider.discard_resume_point(point).await);
+    assert!(names(&direct.provider, &path).await.is_empty());
+    direct.provider.delete(&path, true).await.unwrap();
+}
+
+/// Same size, same modification time: only the identity of the file tells.
+#[tokio::test]
+#[ignore = "needs the servers of tests/docker-compose.yml"]
+async fn download_restarts_when_only_the_revision_differs() {
+    let direct = Cluster::connect().await;
+    for container in CONTAINERS {
+        let proxy = FaultProxy::start(K8S_PORT).await;
+        let proxied = Cluster::through(&proxy).await;
+        let (path, inside) = direct.folder(container).await;
+        let remote = format!("{path}/big.bin");
+        let same_time = format!("touch -d @1700000000 {inside}/big.bin");
+        put(
+            &direct.provider,
+            &direct.local,
+            &remote,
+            &random_content(SIZE, 1),
+        )
+        .await;
+        direct.sh(container, &same_time).await;
+
+        let local = proxied.local.join("down.bin");
+        proxy.break_after(BREAK_AT, Fault::Cut);
+        let mut attempt = Attempt::new(None).await;
+        let result = attempt.download(&proxied.provider, &remote, &local).await;
+        assert!(result.is_err());
+        proxy.restore();
+        let point = attempt.resume_point().unwrap();
+
+        let changed = random_content(SIZE, 2);
+        put(&direct.provider, &direct.local, &remote, &changed).await;
+        direct.sh(container, &same_time).await;
+        Attempt::new(Some(point))
+            .await
+            .download(&proxied.provider, &remote, &local)
+            .await
+            .unwrap();
+        assert_same_content(&std::fs::read(&local).unwrap(), &changed, container);
+        direct.provider.delete(&path, true).await.unwrap();
+    }
+}
+
+/// The error of the container is reported at once, not as a lost connection to retry.
+#[tokio::test]
+#[ignore = "needs the servers of tests/docker-compose.yml"]
+async fn full_disk_is_reported_and_leaves_nothing() {
+    let cluster = Cluster::connect().await;
+    let local = cluster.local.join("big.bin");
+    // `/dev/shm` holds 64 MiB.
+    std::fs::write(&local, random_content(100 * 1024 * 1024, 1)).unwrap();
+    for container in CONTAINERS {
+        let folder = format!("/files/{container}/dev/shm/{}", unique_name("full"));
+        cluster.provider.create_dir(&folder).await.unwrap();
+        let mut attempt = Attempt::new(None).await;
+        let started = std::time::Instant::now();
+        let err = attempt
+            .upload(&cluster.provider, &local, &format!("{folder}/big.bin"))
+            .await
+            .unwrap_err();
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+        assert_eq!(err.code(), "k8s.command_failed", "{err:?}");
+        assert!(err.message().contains("No space left"), "{err:?}");
+        assert_eq!(attempt.resume_point(), None);
+        assert!(names(&cluster.provider, &folder).await.is_empty());
+        cluster.provider.delete(&folder, true).await.unwrap();
     }
 }

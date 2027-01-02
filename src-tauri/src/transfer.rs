@@ -106,7 +106,8 @@ pub enum ResumePoint {
         local_path: PathBuf,
         partial_path: PathBuf,
         offset: u64,
-        /// Size and version (mtime for SFTP and Kubernetes, ETag for S3) of the remote file when it was read:
+        /// Size and version (mtime for SFTP, ETag for S3, inode
+        /// and times for Kubernetes) of the remote file when it was read:
         /// if either changed, the partial data belongs to another revision and is dropped.
         remote_size: u64,
         remote_version: Option<String>,
